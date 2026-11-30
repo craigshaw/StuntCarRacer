@@ -223,14 +223,13 @@ verify the faithful baseline; they do not establish a player compatibility featu
 | Shared folder ownership | Two accounts with ordinary read/write access see the same saves/settings/records; one account's autosave is visible to the other; competing processes/accounts cannot write together | Automated alias/crash/lock/ACL checks plus a short real-account pass |
 | Packaging and update | A clean install contains only the player/notices; updating an installed copy preserves all existing `data/` content; verification identifies sources, fixtures and the staged EXE | CMake Install and release checks |
 
-Run `scripts/check_native_game.py --verify-original --verify-portable --jobs 1` for the identified
+Run `scripts/check_native_game.py --verify-original --verify-portable --jobs 1 --evidence-dir <directory>` for the identified
 release/fidelity pass. Its portable-save checks cover the current player routes;
 original slot-codec checks remain a separately identified baseline regression.
-Keep generated fixtures and acceptance copies under ignored `analysis/`/`build/`.
-The identified automated report is `analysis/native-game/check-results.json`;
-the retained stage-6 report and install-update proof are under
-`analysis/portable-player-data/stage-6/`. The report identifies a populated player
-copy for the hands-on pass; it is test data, not a release distribution.
+Choose a fresh evidence directory under `analysis/`. Its `check-results.json`
+identifies the populated test player for the hands-on pass. The historical
+stage-6 report and install-update proof remain under
+`analysis/portable-player-data/stage-6/`.
 `manual-signoff.json` records maintainer acceptance separately from the automated
 report, without per-environment details.
 

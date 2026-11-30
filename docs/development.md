@@ -88,21 +88,20 @@ headers and links no Musashi code.
 ```powershell
 . .\scripts\env.ps1
 git config core.hooksPath .githooks
-& $AmigaPython scripts/import_native_assets.py --adf 'C:/path/to/game.adf'
 & $AmigaPython scripts/check_native_game.py
-.\scripts\start-native-game.ps1 -SkipBuild
+& '.\dist\Stunt Car Racer.exe' --data-dir "$PWD\working\player-data"
 ```
 
-`Drive Native.cmd` is a provisional build/check/launch helper. It uses checkout-local
-assets and `working/player-data/`; ordinary launches use the executable's `data/`.
-`-Adf <path>` imports through the helper; otherwise a missing pack uses the default
-root ADF filename. Development imports stay under `analysis/`.
+Run the staged player directly for ordinary play. It uses the `data/` directory
+beside the executable. The example selects isolated playtest data.
+The verifier accepts `--adf <path>` and imports the default root ADF if the
+development pack is missing.
 
 `--data-dir` overrides the complete layout: assets, `settings.ini`, careers,
 named `multiplayer/` games and both `hall-of-fame/` categories. The player no longer
 accepts `--asset-pack`, `--settings-file` or `--save-file`; direct-race/replay tools
-keep their separate interfaces. `--recordings-dir` explicitly enables recording;
-the development launch helper records only when `-RecordingsDirectory` is supplied.
+keep their separate interfaces. Pass `--recordings-dir <directory>` to the player
+to record a development session.
 All roots discover self-contained `careers/<label>/career.scr-career` and
 `multiplayer/<label>/game.scr-multiplayer` folders by convention. Copy/rename
 complete folders with the game closed; each copy loads independently, even when
@@ -113,12 +112,22 @@ retain their separate codec interfaces.
 See [scripts](../scripts/README.md), [player data](playing.md#data-and-recovery)
 and [asset import](components/assets.md).
 
-`-SkipBuild` still checks source/executable identities and runs verification.
-Omit it after changes. Each wrapper retains its own build log, results and receipt
-beside its reports under `analysis/`; source identities include CMake files and
-presets. The game wrapper installs only after passing, verifies the staged copy's
-hash, and records the build/staged identities plus the artwork hash. A bare CMake
-build does not create a wrapper receipt. Run one wrapper at a time per shared tree.
+`check_native_game.py` writes routine output under
+`build/windows/test-output/native-game/`. Its `runs.json` names the folders for
+the latest passing and failing runs. Open `check-results.json` in the passing
+folder or `failure.txt` and the logs in the failing folder. Each attempt starts
+in a fresh folder.
+A later pass replaces the previous pass, and a later failure replaces the previous
+failure. The shared `build-receipt.json` supports `--skip-build`, which checks
+source and executable identities and still runs verification. Run without this
+option after source changes or a clean build.
+
+For a release sign-off, pass `--evidence-dir <directory>` to write the report,
+logs, build receipt and generated fixtures directly into a new or empty directory.
+With `--verify-portable`, the report also identifies the populated player for
+hands-on checks. Use a fresh directory under `analysis/` for each sign-off.
+The verifier checks the clean installation against the staged executable.
+Run one wrapper at a time per shared build tree.
 
 ## Choose verification by change
 
@@ -150,9 +159,9 @@ refresh its receipt. Install once after the selected checks pass.
 
 | Changed area | Command | Receipt directory |
 | --- | --- | --- |
-| Game flow, Hall browser, settings, launcher, persistence | `check_native_game.py` | `analysis/native-game/` |
-| Same routes against original rules, screens and driving | `check_native_game.py --verify-original` | `analysis/native-game/` |
-| Final portable-save acceptance plus original comparisons | `check_native_game.py --verify-original --verify-portable --jobs 1` | `analysis/native-game/` |
+| Game flow, Hall browser, settings, launcher, persistence | `check_native_game.py` | `build/windows/test-output/native-game/` |
+| Same routes against original rules, screens and driving | `check_native_game.py --verify-original` | `build/windows/test-output/native-game/` |
+| Final portable-save acceptance plus original comparisons | `check_native_game.py --verify-original --verify-portable --jobs 1 --evidence-dir <directory>` | Selected evidence directory |
 | Fresh track/race state and steering | `check_native_startup.py --verify-original` | `analysis/native-startup/` |
 | Opening, raw keyboard/name editor, startup pixels | `check_native_opening.py` | `analysis/native-opening/` |
 | Cockpit events, wheel state, first/repeated races, three-lap fixture | `check_native_cockpit.py` | `analysis/native-cockpit/` |

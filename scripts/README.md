@@ -6,11 +6,10 @@ and test interface; see [development](../docs/development.md).
 | Command | Purpose |
 | --- | --- |
 | `env.ps1` | Load optional local tool configuration/discovery |
-| `start-native-game.ps1` | Build/check and launch the player with development data |
 | `start-native-race.ps1`, `start-native-replay.ps1` | Development viewer launch paths |
 | `import_native_assets.py` | Import a supported ADF to the local asset pack |
 | `check_native_*.py` | Focused native integration/original-code checks and receipts |
-| `check_native_game.py --verify-original --verify-portable --jobs 1` | Final game/fidelity acceptance, current convention-based saves and a populated portable-player copy for hands-on checks |
+| `check_native_game.py --verify-original --verify-portable --jobs 1 --evidence-dir <directory>` | Retained game/fidelity acceptance and a populated player for hands-on checks |
 | `check_native_ghost.py` | Static-track ghost rendering proof, CTest checks and identified visual previews |
 | `check_native_ghost_bridge.py` | Draw Bridge geometry matching, local fades, native league approach and identified previews |
 | `check_native_laps.py` | Saved player ghosts, controls, feedback, storage and timing; `--verify-original` adds original timing/full-race comparisons |
@@ -30,10 +29,9 @@ Optional disk inspection, emulator preparation, REA/Ghidra checks and reference
 analysis recipes live in [tools/research](../tools/research/README.md). Their
 existing output and evidence paths under `analysis/` are unchanged.
 
-`start-native-game.ps1` uses one `-DataDirectory` (default `working/player-data/`).
-`-RecordingsDirectory`
-explicitly enables development recordings. Asset/settings/save file overrides are
-retired from the player helper. `check_native_game.py` verifies a separate clean
+`check_native_game.py` keeps its latest routine pass and failure under
+`build/windows/test-output/native-game/`. Use `--evidence-dir` with a new or
+empty directory to retain a run. The script verifies a separate clean
 CMake Install prefix before updating `dist/`, preserving an existing `dist/data/`.
 Its optional `--verify-portable` pass adds current career/multiplayer, PB/Hall,
 recovery and populated-copy/shortcut checks. It records physical-controller,

@@ -15,7 +15,7 @@ evidence together at these locations.
 | Portable data and multiplayer continuation | `analysis/portable-player-data/` | Retain checkpoint/store/session/host receipts and the final stage-6 automated results, update-preservation proof and separate maintainer manual sign-off |
 | Enhanced timing release | `analysis/enhanced-release/` | Retain the scoped final receipt, full Release and affected Debug results, Original comparisons, storage interruption proofs, inspected previews and staged-player identities |
 | Toolchain and cleanup records | `analysis/toolchain/`, `analysis/cleanup/` | Recorded diagnostics and retention receipts |
-| Current disposable outputs | `build/windows/`, `build/windows-oracle/` | Compiler output, CTest logs and synthetic test artifacts can be recreated |
+| Current disposable outputs | `build/windows/`, `build/windows-oracle/` | Compiler output, CTest logs and synthetic test artifacts can be recreated. The game verifier keeps its latest pass and failure under `build/windows/test-output/native-game/`. Use `--evidence-dir` for a retained run. |
 
 Use the [component index](../README.md) to find contracts and the
 [development guide](../development.md#choose-verification-by-change) to choose

@@ -17,8 +17,8 @@ guide. Inspect Git status and preserve existing work before editing.
 - Use CMake presets and CTest; native Release/Debug share build/windows/ and
   original-code tests use build/windows-oracle/. Stage the player with CMake
   Install to dist/Stunt Car Racer.exe. Keep research evidence under analysis/.
-  Drive Native.cmd remains a provisional build/check/launch helper. Direct-race
-  and captured replay viewers are development tools with different controls.
+  Launch the staged player directly. Direct-race and captured replay viewers
+  are development tools with different controls.
 - Shared runtime adapters belong in src/state/, development entry points in
   tools/replay/, and tests in unit/, integration/, oracle/ and support/ under
   tests/. Production must not include test headers or link oracle code.

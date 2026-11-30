@@ -6,13 +6,13 @@ import json
 from pathlib import Path
 import subprocess
 import shutil
-import uuid
 
 from native_build import NATIVE_BUILD, ORACLE_BUILD, build_sources, configure_command
 from check_native_startup import sources as startup_sources
 from check_driving_replay import verify_replay_result
 from import_native_assets import DEFAULT_PACK, ROOT, import_assets
 from check_release import check_release
+from game_check_output import game_check_output, write_json
 
 
 # Current convention-based player acceptance; original slot regressions remain
@@ -55,7 +55,7 @@ def portable_checks(output, pack, executable, ownership_test):
         raise RuntimeError('Named multiplayer player acceptance is incomplete')
     # Assemble only freshly generated convention-format test data. This is not a
     # player import/conversion facility and never reads a real player's data.
-    fixture = output / ('portable-fixture-' + uuid.uuid4().hex)
+    fixture = output / 'portable-fixture'
     (fixture / 'assets').mkdir(parents=True)
     shutil.copyfile(pack, fixture / 'assets/stunt-car-racer.scr-assets')
     provenance = Path(str(pack) + '.json')
@@ -80,7 +80,7 @@ def portable_checks(output, pack, executable, ownership_test):
         selections[prefix] = next(line for line in (source / 'settings.ini').read_text().splitlines() if line.startswith(prefix))
     settings = [line for line in settings if not any(line.startswith(key) for key in selections)]
     (fixture / 'settings.ini').write_bytes(('\n'.join(settings + list(selections.values())) + '\n').encode('utf-8'))
-    host = run_json([ownership_test, output / ('portable-host-' + uuid.uuid4().hex), executable, fixture], output / 'portable-host-results.json')
+    host = run_json([ownership_test, output / 'portable-host', executable, fixture], output / 'portable-host-results.json')
     if host.get('populated_player_data') is not True or host.get('shortcut_other_working_directory') is not True:
         raise RuntimeError('Populated installation/shortcut acceptance is incomplete')
     files = [{'path': path.relative_to(fixture).as_posix(), 'sha256': hashlib.sha256(path.read_bytes()).hexdigest()}
@@ -91,12 +91,14 @@ def portable_checks(output, pack, executable, ownership_test):
 
 
 def identity(path):
-    return {'path': str(path.relative_to(ROOT)), 'sha256': hashlib.sha256(path.read_bytes()).hexdigest()}
+    name = path.relative_to(ROOT) if path.is_relative_to(ROOT) else path
+    return {'path': str(name), 'sha256': hashlib.sha256(path.read_bytes()).hexdigest()}
 
 
 def sources():
     paths = {ROOT / record['path'] for record in startup_sources()}
     paths.add(Path(__file__).resolve())
+    paths.add(ROOT / 'scripts/game_check_output.py')
     paths.update(ROOT / name for name in PORTABLE_CHECKS.values())
     paths.add(ROOT / "tests/integration/player_data_ownership_tests.cpp")
     paths.add(ROOT / 'tests/integration/native_game_session_tests.cpp')
@@ -171,14 +173,25 @@ def main():
     parser.add_argument('--skip-build', action='store_true')
     parser.add_argument('--verify-original', action='store_true')
     parser.add_argument('--verify-portable', action='store_true', help='Run current save/folder/continuation acceptance and populated-installation probes')
+    parser.add_argument('--evidence-dir', type=Path, help='Retain this run in a new or empty directory')
     parser.add_argument('--jobs', type=int, default=4, help='MSBuild worker count; use 1 for serialized verification')
     args = parser.parse_args()
+    scratch = NATIVE_BUILD / 'test-output/native-game'
+    with game_check_output(scratch, args.evidence_dir) as output:
+        try:
+            summary = check_game(args, output, scratch / 'build-receipt.json')
+        except Exception as exc:
+            (output / 'failure.txt').write_text(f'{type(exc).__name__}: {exc}\n', encoding='utf-8')
+            raise
+    print(json.dumps(summary))
+
+
+def check_game(args, output, receipt):
     pack = args.pack.resolve()
     if args.adf:
         import_assets(args.adf, pack)
     elif not pack.exists():
         import_assets(ROOT / 'Stunt Car Racer (MicroStyle).adf', pack)
-    output = ROOT / 'analysis/native-game';output.mkdir(parents=True, exist_ok=True)
     binary_dir = NATIVE_BUILD
     executable = binary_dir / 'Release/Stunt Car Racer.exe'
     test = binary_dir / 'Release/native_game_session_tests.exe'
@@ -198,7 +211,6 @@ def main():
     browser_test = binary_dir / 'Release/native_hall_browser_tests.exe'
     browser_model_test = binary_dir / 'Release/hall_browser_tests.exe'
     artwork = identity(ROOT / 'logo.png') if (ROOT / 'logo.png').exists() else None
-    receipt = output / 'build-receipt.json'
     records = sources()
     executables = {'game': executable, 'test': test, 'opening_test': opening_test, 'startup_test': startup_test,
                    'bridge_test': bridge_test, 'season_test': season_test, 'multiplayer_test': multiplayer_test,
@@ -206,6 +218,8 @@ def main():
     portable_targets = [*PORTABLE_CHECKS, 'player_data_ownership_tests'] if args.verify_portable else []
     executables.update({name: binary_dir / 'Release' / (name + '.exe') for name in portable_targets})
     if args.skip_build:
+        if not receipt.is_file():
+            raise RuntimeError('No native game build receipt; rerun without --skip-build')
         old = json.loads(receipt.read_text())
         if old['sources'] != records or old.get('artwork') != artwork or any(old.get(key) != identity(path) for key, path in executables.items()):
             raise RuntimeError('Native game build is stale; rerun without --skip-build')
@@ -215,7 +229,9 @@ def main():
                 'native_game', 'native_game_session_tests', 'native_opening_session_tests', 'native_startup_tests', 'draw_bridge_driving_tests',
                 'native_opponent_session_tests', 'native_multiplayer_session_tests', 'native_career_session_tests',
                 'native_save_session_tests', 'native_save_store_tests', 'native_display_tests', 'native_launcher_tests', 'native_navigation_tests', 'native_autosave_tests', 'native_hall_browser_tests', 'hall_browser_tests', 'drive_input_tests', *portable_targets, '--parallel', str(max(1,args.jobs)), '--', '/nr:false']], output / 'build.log')
-        receipt.write_text(json.dumps({'sources': records, 'artwork': artwork, **{key: identity(path) for key, path in executables.items()}}, indent=2) + '\n')
+        write_json(receipt, {'sources': records, 'artwork': artwork, **{key: identity(path) for key, path in executables.items()}})
+    if args.evidence_dir is not None:
+        shutil.copyfile(receipt, output / 'build-receipt.json')
     launcher_args = [launcher_test, pack, output / 'launcher']
     disk = args.adf or ROOT / 'Stunt Car Racer (MicroStyle).adf'
     if disk.exists():
@@ -392,7 +408,7 @@ def main():
         raise RuntimeError('Sources changed during native game checks')
     if (identity(ROOT / 'logo.png') if (ROOT / 'logo.png').exists() else None) != artwork:
         raise RuntimeError('Launcher artwork changed during native game checks')
-    clean_release = output / ('release-' + uuid.uuid4().hex)
+    clean_release = output / 'release'
     build([['cmake', '--install', binary_dir, '--config', 'Release', '--prefix', clean_release]], output / 'install-release.log')
     release = check_release(clean_release)
     if release['status'] != 'passed':
@@ -404,7 +420,7 @@ def main():
     if identity(clean_release / 'Stunt Car Racer.exe')['sha256'] != identity(staged)['sha256']:
         raise RuntimeError('Clean distribution and installed player differ')
     if portable:
-        manual_player = output / ('portable-player-' + uuid.uuid4().hex)
+        manual_player = output / 'portable-player'
         shutil.copytree(clean_release, manual_player)
         shutil.copytree(Path(portable['fixture']), manual_player / 'data')
         portable['manual_player'] = str(manual_player / 'Stunt Car Racer.exe')
@@ -415,8 +431,8 @@ def main():
     (output / 'check-results.json').write_text(json.dumps(report, indent=2) + '\n')
     if original:
         (output / 'original-check-results.json').write_text(json.dumps(report, indent=2) + '\n')
-    print(json.dumps({'status': 'passed', 'integration': integration, 'opening': opening, 'startup': startup, 'bridge_driving': bridge, 'season': season, 'multiplayer': multiplayer, 'career': career, 'saves': saves, 'save_store': storage,
-                      'display': display, 'controls': controls, 'original_checks': bool(original), 'report': str(output / 'check-results.json')}))
+    return {'status': 'passed', 'integration': integration, 'opening': opening, 'startup': startup, 'bridge_driving': bridge, 'season': season, 'multiplayer': multiplayer, 'career': career, 'saves': saves, 'save_store': storage,
+            'display': display, 'controls': controls, 'original_checks': bool(original), 'report': str(output / 'check-results.json')}
 
 
 if __name__ == '__main__':

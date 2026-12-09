@@ -149,22 +149,27 @@ bool gameMenuShortcut(unsigned key,bool textEntry,bool raceScreen,bool modeChoos
     return key==VK_ESCAPE?(raceScreen||modeChooser):key=='P'&&!textEntry;
 }
 unsigned NativeDisplaySettings::optionCount()const noexcept{
-    return page_==NativeDisplayPage::Settings?displayPreferenceCount+2:page_==NativeDisplayPage::Pause?(canLeaveRace_?4:3)+(clearGhost_?1:0):
-        (page_==NativeDisplayPage::QuitConfirmation||page_==NativeDisplayPage::ClearGhostConfirmation)?2:0;
+    switch(page_){
+    case NativeDisplayPage::Pause:return 3u+canLeaveRace()+canRestartPractice()+clearGhost_;
+    case NativeDisplayPage::Settings:return displayPreferenceCount+2;
+    case NativeDisplayPage::QuitConfirmation:
+    case NativeDisplayPage::ClearGhostConfirmation:return 2;
+    default:return 0;
+    }
 }
-void NativeDisplaySettings::openGameMenu(bool allowLeaveRace,unsigned held,NativeQuitContext context){
-    canLeaveRace_=allowLeaveRace;quitContext_=context;page_=NativeDisplayPage::Pause;selected_=0;previous_=held;action_=NativeDisplayAction::None;
+void NativeDisplaySettings::openGameMenu(NativeRaceMenu race,unsigned held,NativeQuitContext context){
+    raceMenu_=race;quitContext_=context;page_=NativeDisplayPage::Pause;selected_=0;previous_=held;action_=NativeDisplayAction::None;
 }
-void NativeDisplaySettings::pause(unsigned held){openGameMenu(true,held);}
-void NativeDisplaySettings::suspendRace(unsigned held,bool allowLeaveRace,NativeQuitContext context){
-    canLeaveRace_=allowLeaveRace;quitContext_=context;
+void NativeDisplaySettings::pause(unsigned held){openGameMenu(NativeRaceMenu::Competitive,held);}
+void NativeDisplaySettings::suspendRace(unsigned held,NativeRaceMenu race,NativeQuitContext context){
+    raceMenu_=race;quitContext_=context;
     if(page_==NativeDisplayPage::Settings){returnPage_=NativeDisplayPage::Pause;previous_=held;}
-    else if(page_!=NativeDisplayPage::QuitConfirmation&&page_!=NativeDisplayPage::ClearGhostConfirmation)openGameMenu(allowLeaveRace,held,context);
+    else if(page_!=NativeDisplayPage::QuitConfirmation&&page_!=NativeDisplayPage::ClearGhostConfirmation)openGameMenu(race,held,context);
 }
 void NativeDisplaySettings::back(){
     if(page_==NativeDisplayPage::Settings){preferences_=before_;page_=returnPage_;selected_=page_==NativeDisplayPage::Pause?1:0;}
     else if(page_==NativeDisplayPage::QuitConfirmation){page_=NativeDisplayPage::Pause;selected_=optionCount()-1;}
-    else if(page_==NativeDisplayPage::ClearGhostConfirmation){page_=NativeDisplayPage::Pause;selected_=canLeaveRace_?3:2;}
+    else if(page_==NativeDisplayPage::ClearGhostConfirmation){page_=NativeDisplayPage::Pause;selected_=optionCount()-2;}
     else if(page_==NativeDisplayPage::Pause)page_=NativeDisplayPage::Closed;
 }
 void NativeDisplaySettings::applied(){
@@ -181,8 +186,9 @@ bool NativeDisplaySettings::navigate(unsigned controls){
         if(pressed&16){
             if(selected_==0)back();
             else if(selected_==1)openSettings(controls);
-            else if(canLeaveRace_&&selected_==2){action_=NativeDisplayAction::LeaveRace;page_=NativeDisplayPage::Closed;}
-            else if(clearGhost_&&selected_==(canLeaveRace_?3u:2u)){page_=NativeDisplayPage::ClearGhostConfirmation;selected_=0;}
+            else if(canRestartPractice()&&selected_==2){action_=NativeDisplayAction::RestartPractice;page_=NativeDisplayPage::Closed;}
+            else if(canLeaveRace()&&selected_==2u+canRestartPractice()){action_=NativeDisplayAction::LeaveRace;page_=NativeDisplayPage::Closed;}
+            else if(clearGhost_&&selected_==count-2){page_=NativeDisplayPage::ClearGhostConfirmation;selected_=0;}
             else{page_=NativeDisplayPage::QuitConfirmation;selected_=0;}
         }
         return false;

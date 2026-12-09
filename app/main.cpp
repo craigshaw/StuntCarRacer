@@ -95,7 +95,8 @@ private:
     WindowsLauncher launcherView_;
     std::wstring settingsError_;
     bool muted_{},focused_{true},suppressInput_{},freshGame_{},showFps_{},displayEditing_{};
-    bool leaveRaceRequested_{},closeFromMenu_{};
+    NativeDisplayAction pendingRaceAction_{NativeDisplayAction::None};
+    bool closeFromMenu_{};
     PlayerDataLayout dataLayout_;
     HANDLE timer_{};
     std::wstring instanceName_;
@@ -131,6 +132,10 @@ private:
         }
     }
     bool canLeaveRace()const{return inRace()&&!game_->raceEnded();}
+    NativeRaceMenu raceMenu()const{
+        if(game_->canRestartPractice())return NativeRaceMenu::Practice;
+        return canLeaveRace()?NativeRaceMenu::Competitive:NativeRaceMenu::None;
+    }
     NativeQuitContext quitContext()const{
         if(game_->multiplayer())return NativeQuitContext::Multiplayer;
         if(game_->activeCareer())return canLeaveRace()&&game_->competitive()?NativeQuitContext::CareerRace:NativeQuitContext::Career;
@@ -138,7 +143,7 @@ private:
     }
     void openGameMenu(HWND window){
         syncGhostMenu();
-        settings_.openGameMenu(canLeaveRace(),navigation(),quitContext());clearGameInput();syncDisplay(window);
+        settings_.openGameMenu(raceMenu(),navigation(),quitContext());clearGameInput();syncDisplay(window);
     }
     void toggleGameMenu(HWND window){
         if(settings_.blocksGame()){settings_.back();clearGameInput();syncDisplay(window);}
@@ -152,7 +157,8 @@ private:
     }
     NativeGameInput input()const{
         NativeGameInput value;
-        value.leaveRace=leaveRaceRequested_;
+        value.leaveRace=pendingRaceAction_==NativeDisplayAction::LeaveRace;
+        value.restartPractice=pendingRaceAction_==NativeDisplayAction::RestartPractice;
         value.drivePreset=settings_.preferences().controls;
         if(suppressInput_)return value;
         value.rawKeys=rawKeys_;
@@ -183,13 +189,13 @@ private:
         value.quit=(p.connected&&(p.buttons&0x0020));return value;
     }
     void update(HWND window,double elapsed){
-        const bool active=focused_&&!settings_.blocksGame();
-        if(!active)return;
-        if(active){game_->setNavigation(settings_.preferences().navigation);game_->setTimingCategory(settings_.preferences().timing);}
-        const auto changes=game_->update(active?elapsed:0,active?input():NativeGameInput{});
+        if(!focused_||settings_.blocksGame())return;
+        game_->setNavigation(settings_.preferences().navigation);
+        game_->setTimingCategory(settings_.preferences().timing);
+        const auto changes=game_->update(elapsed,input());
+        pendingRaceAction_=NativeDisplayAction::None;
         if(game_->closeReady()){DestroyWindow(window);return;}
         if(closeFromMenu_&&!game_->closePending()){closeFromMenu_=false;openGameMenu(window);return;}
-        if(changes.raceStarted||changes.raceExited||game_->raceEnded())leaveRaceRequested_=false;
         rawKeys_.clear();
         if(changes.raceStarted){
             if(audio_)audio_->reset(game_->race().audioSeed());
@@ -213,7 +219,7 @@ private:
         const bool wasConnected=pad_.pad.connected;pad_=controller_.poll();
         if(!wasConnected&&pad_.pad.connected)clearGameInput();
         if(pad_.disconnected){
-            if(inRace())settings_.suspendRace(navigation(),canLeaveRace(),quitContext());clearGameInput();
+            if(inRace())settings_.suspendRace(navigation(),raceMenu(),quitContext());clearGameInput();
         }
         if(focused_&&pad_.pausePressed){
             toggleGameMenu(window);
@@ -276,7 +282,7 @@ private:
         if(settings_.page()!=before)clearGameInput();
         syncDisplay(window,applied);
         const auto action=settings_.takeAction();
-        if(action==NativeDisplayAction::LeaveRace){leaveRaceRequested_=true;clearGameInput();}
+        if(action==NativeDisplayAction::LeaveRace||action==NativeDisplayAction::RestartPractice)pendingRaceAction_=action;
         else if(action==NativeDisplayAction::Quit)closeApplication(window);
         else if(action==NativeDisplayAction::ClearGhost){game_->clearPracticeGhost();syncGhostMenu();settings_.releaseNavigation();clearGameInput();}
     }
@@ -329,7 +335,7 @@ private:
             if(!game_)launcherAction(window,launcherView_.navigate(unsigned(key),launcher_));return 0;
         case WM_ACTIVATEAPP:
             focused_=key!=0;
-            if(!focused_){if(inRace())settings_.suspendRace(0,canLeaveRace(),quitContext());clearGameInput();blockedKeys_.fill(false);settings_.releaseNavigation();launcherView_.releaseNavigation();}
+            if(!focused_){if(inRace())settings_.suspendRace(0,raceMenu(),quitContext());clearGameInput();blockedKeys_.fill(false);settings_.releaseNavigation();launcherView_.releaseNavigation();}
             else if(responsiveMenu())for(unsigned n=0;n<blockedKeys_.size();++n)blockedKeys_[n]=(GetAsyncKeyState(int(n))&0x8000)!=0;
             return 0;
         case WM_SYSKEYDOWN:

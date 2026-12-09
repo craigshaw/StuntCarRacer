@@ -254,32 +254,36 @@ void gameMenu(){
     require(gameMenuShortcut(VK_ESCAPE,false,true,false)&&gameMenuShortcut(VK_ESCAPE,false,false,true),"Esc did not open the Game menu in a race or at the mode chooser");
     require(!gameMenuShortcut(VK_ESCAPE,false,false,false)&&!gameMenuShortcut(VK_ESCAPE,true,false,false),"Esc intercepted Back in a nested menu or name editor");
     require(gameMenuShortcut('P',false,false,false)&&gameMenuShortcut('P',false,true,false)&&!gameMenuShortcut('P',true,false,false),"P shortcut interfered with name entry or stopped opening the Game menu");
-    NativeDisplaySettings menu;menu.openGameMenu(false,16,NativeQuitContext::Multiplayer);
+    NativeDisplaySettings menu;menu.openGameMenu(NativeRaceMenu::None,16,NativeQuitContext::Multiplayer);
     menu.navigate(16);require(menu.optionCount()==3&&menu.selected()==0&&menu.takeAction()==NativeDisplayAction::None,"Held confirm activated the newly opened non-race menu");
     menu.navigate(0);tap(menu,1);require(menu.selected()==2,"Non-race menu did not expose Quit as its final action");
     menu.navigate(16);menu.navigate(16);
     require(menu.page()==NativeDisplayPage::QuitConfirmation&&menu.selected()==0&&menu.quitContext()==NativeQuitContext::Multiplayer,"Quit confirmation did not start on Cancel or retained confirm activated it");
     menu.navigate(0);tap(menu,16);require(menu.page()==NativeDisplayPage::Pause&&menu.selected()==2&&menu.takeAction()==NativeDisplayAction::None,"Cancel did not restore the Quit selection");
     tap(menu,16);tap(menu,32);require(menu.page()==NativeDisplayPage::Pause&&menu.selected()==2,"Escape did not cancel Quit");
-    tap(menu,16);menu.suspendRace(0,false,NativeQuitContext::Career);menu.releaseNavigation();menu.navigate(16);
+    tap(menu,16);menu.suspendRace(0,NativeRaceMenu::None,NativeQuitContext::Career);menu.releaseNavigation();menu.navigate(16);
     require(menu.page()==NativeDisplayPage::QuitConfirmation&&menu.selected()==0,"Focus loss dismissed or confirmed Quit");
     menu.navigate(0);tap(menu,2);tap(menu,16);
     require(!menu.blocksGame()&&menu.takeAction()==NativeDisplayAction::Quit&&menu.takeAction()==NativeDisplayAction::None,"Confirmed Quit was missing or dispatched more than once");
-    menu.openGameMenu(true,0,NativeQuitContext::CareerRace);require(menu.optionCount()==4,"Race menu did not expose Leave Race");
+    menu.openGameMenu(NativeRaceMenu::Competitive,0,NativeQuitContext::CareerRace);require(menu.optionCount()==4,"Race menu did not expose Leave Race");
     tap(menu,2);tap(menu,16);require(menu.page()==NativeDisplayPage::Settings,"Game menu did not open Settings");
     const auto original=menu.preferences();tap(menu,8);menu.back();
     require(menu.page()==NativeDisplayPage::Pause&&menu.selected()==1&&menu.preferences()==original&&menu.canLeaveRace(),"Settings Cancel did not return to the same Game menu");
     tap(menu,2);tap(menu,16);require(!menu.blocksGame()&&menu.takeAction()==NativeDisplayAction::LeaveRace,"Leave Race did not dispatch the original race-exit request");
-    menu.openGameMenu(false,32);menu.navigate(32);require(menu.blocksGame(),"Held Esc immediately closed the Game menu");
+    menu.openGameMenu(NativeRaceMenu::None,32);menu.navigate(32);require(menu.blocksGame(),"Held Esc immediately closed the Game menu");
     menu.navigate(0);tap(menu,32);require(!menu.blocksGame(),"Fresh Esc could not resume from the Game menu");
-    menu.setPracticeGhostContext(true,L"1:23.45",true);menu.openGameMenu(true);
-    require(menu.optionCount()==5&&menu.bestTime()==L"1:23.45","Practice menu omitted its target and clear action");
-    tap(menu,2);tap(menu,2);tap(menu,2);menu.navigate(16);menu.navigate(16);
+    menu.openGameMenu(NativeRaceMenu::Practice);
+    tap(menu,2);tap(menu,2);tap(menu,16);
+    require(!menu.blocksGame()&&menu.takeAction()==NativeDisplayAction::RestartPractice&&menu.takeAction()==NativeDisplayAction::None,
+        "Restart Practice must dispatch once, including without a ghost");
+    menu.setPracticeGhostContext(true,L"1:23.45",true);menu.openGameMenu(NativeRaceMenu::Practice);
+    require(menu.optionCount()==6&&menu.bestTime()==L"1:23.45","Practice menu omitted its target and clear action");
+    tap(menu,1);tap(menu,1);menu.navigate(16);menu.navigate(16);
     require(menu.page()==NativeDisplayPage::ClearGhostConfirmation&&menu.selected()==0&&menu.takeAction()==NativeDisplayAction::None,"Held confirm cleared a ghost without confirmation");
-    tap(menu,16);require(menu.page()==NativeDisplayPage::Pause&&menu.selected()==3,"Clear Cancel did not restore its menu row");
+    tap(menu,16);require(menu.page()==NativeDisplayPage::Pause&&menu.selected()==4,"Clear Cancel did not restore its menu row");
     tap(menu,16);tap(menu,2);tap(menu,16);
     require(menu.page()==NativeDisplayPage::Pause&&menu.takeAction()==NativeDisplayAction::ClearGhost&&menu.takeAction()==NativeDisplayAction::None,"Confirmed ghost clear did not dispatch exactly once");
-    menu.setPracticeGhostContext(true,L"Not set",false);require(menu.optionCount()==4,"Empty target retained a clear action");
+    menu.setPracticeGhostContext(true,L"Not set",false);require(menu.optionCount()==5,"Empty target retained a clear action");
 }
 double filterMilliseconds{};
 unsigned scaling(WindowsGameDisplay& display){
@@ -388,7 +392,7 @@ void leaveRaceStates(const std::filesystem::path& pack){
         const auto ticks=game.race().liveTicks(),restarts=game.race().frames().back().restarts;
         const auto pose=game.race().frames().back().pose.worldPosition;
         game.render(true,false,view);
-        NativeDisplaySettings settings;settings.openGameMenu(true);tap(settings,2);tap(settings,2);tap(settings,16);
+        NativeDisplaySettings settings;settings.openGameMenu(NativeRaceMenu::Practice);tap(settings,1);tap(settings,1);tap(settings,16);
         require(settings.takeAction()==NativeDisplayAction::LeaveRace&&!settings.blocksGame(),"Leave Race menu action was lost");
         game.releaseInput();NativeGameInput command;command.leaveRace=true;
         const auto result=game.update(0,command);
@@ -430,7 +434,7 @@ void timing(const std::filesystem::path& pack,const std::filesystem::path& outpu
             viewed.update(0.06,{});twin.update(0.06,{});const auto before=viewed.race().liveTicks();const auto image=viewed.render(true);
             settings.openSettings();
             for(unsigned n=0;n<120;++n){
-                if(n==40){settings.back();settings.openGameMenu(true,0,NativeQuitContext::CareerRace);}
+                if(n==40){settings.back();settings.openGameMenu(NativeRaceMenu::Practice);}
                 if(n==80){tap(settings,1);tap(settings,16);require(settings.page()==NativeDisplayPage::QuitConfirmation,"Paused presentation fixture missed quit confirmation");}
                 if(!settings.blocksGame())viewed.update(1.0/60,{});
                 auto presentation=settings.preferences();presentation.scaling=NativeScaling(n%3);presentation.filtering=NativeFiltering(n%2);presentation.integerScale=n%4;
@@ -446,7 +450,7 @@ void timing(const std::filesystem::path& pack,const std::filesystem::path& outpu
         viewed.update(0.12,{{},17,false});twin.update(0.12,{{},17,false});
         require(viewed.race().liveTicks()==twin.race().liveTicks(),"Display settings changed later physics scheduling");
     }
-    settings.openGameMenu(true);tap(settings,2);tap(settings,2);tap(settings,16);
+    settings.openGameMenu(NativeRaceMenu::Practice);tap(settings,1);tap(settings,1);tap(settings,16);
     const bool leave=settings.takeAction()==NativeDisplayAction::LeaveRace;require(leave&&!settings.blocksGame(),"Practice could not leave via the Game menu");
     NativeGameInput command;command.leaveRace=leave;viewed.update(0,command);twin.update(0,command);settle(viewed);settle(twin);
     require(viewed.page()==NativeMenuPage::Track&&twin.page()==NativeMenuPage::Track,"Display test did not return through Leave Race cleanup");

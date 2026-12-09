@@ -39,7 +39,7 @@ void image(NativeGameSession& g,const fs::path& path){std::ofstream out(path,std
 void pauseImage(NativeGameSession& g,const fs::path& path){
     const auto dc=CreateCompatibleDC(nullptr);BITMAPINFO info{};info.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);info.bmiHeader.biWidth=1280;info.bmiHeader.biHeight=-720;info.bmiHeader.biPlanes=1;info.bmiHeader.biBitCount=32;
     std::uint32_t* pixels{};const auto bitmap=CreateDIBSection(dc,&info,DIB_RGB_COLORS,reinterpret_cast<void**>(&pixels),nullptr,0);require(bitmap&&pixels,"Cannot allocate Hall pause preview");const auto old=SelectObject(dc,bitmap);
-    NativeDisplaySettings settings;const auto time=g.practiceGhostTime(),target=g.practiceGhostTarget();settings.setPracticeGhostContext(true,std::wstring(time.begin(),time.end()),g.canClearPracticeGhost(),std::wstring(target.begin(),target.end()));settings.openGameMenu(true);
+    NativeDisplaySettings settings;const auto time=g.practiceGhostTime(),target=g.practiceGhostTarget();settings.setPracticeGhostContext(true,std::wstring(time.begin(),time.end()),g.canClearPracticeGhost(),std::wstring(target.begin(),target.end()));settings.openGameMenu(NativeRaceMenu::Practice);
     require(settings.practiceTarget().find(L"Hall rival:")==0&&settings.bestTime()==L"0:01.23","Pause merged rival identity/time with the career PB");
     WindowsGameDisplay display;auto prefs=settings.preferences();prefs.scaling=NativeScaling::Fit;display.paint(dc,1280,720,g.render(true,true),prefs);display.overlay(dc,1280,720,settings,L"");GdiFlush();
     std::ofstream out(path,std::ios::binary);out<<"P6\n1280 720\n255\n";for(unsigned n=0;n<1280*720;++n)for(unsigned shift:{16u,8u,0u})out.put(char(pixels[n]>>shift));SelectObject(dc,old);DeleteObject(bitmap);DeleteDC(dc);require(bool(out),"Cannot save Hall pause preview");
@@ -74,6 +74,10 @@ void journeys(const fs::path& pack,const fs::path& root,NativeMenuNavigation pol
             require(archive.readGhost(archive.read().hall->entries({track,HallLeague(league),HallRecordKind::Lap}).front().attempt).state==HallGhostState::Valid,"Challenge PB clear removed Hall storage");
         }else require(g->personalBestLaps().size()==0,"Starting a challenge imported its rival as a PB");
         auto baseline=std::make_unique<RaceScene>();baseline->loadNativeState(g->memory(),startup.payload,{});
+        g->update(.12,{});
+        NativeGameInput restart;restart.restartPractice=true;
+        require(g->update(.12,restart).raceStarted&&g->race().liveTicks()==0&&g->practiceGhostTarget().find("RIVAL1234567")!=std::string::npos,
+            "Restart did not return the selected Hall challenge to its starting grid");
         // Check the complete live world after recording/rendering/toggles, in
         // both leagues and every track, including the dynamic bridge.
         for(unsigned n=0;n<48;++n){NativeGameInput input;input.driveControls=1;g->update(.12,input);baseline->stepLive(1);

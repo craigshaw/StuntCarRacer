@@ -137,7 +137,17 @@ void challenge(const fs::path& pack,const NativeMemory& captured,const std::vect
     check(g->page()==NativeMenuPage::Race,"Asynchronous Enhanced challenge did not enter Practice");
     std::shared_ptr<const PinnedEnhancedHallGhost> resolved;
     for(unsigned n=0;n<512&&!resolved;++n){NativeGameInput input;input.driveControls=1;g->update(.12,input);const auto playback=g->race().lapGhostPlayback(1);if(playback)resolved=playback->enhancedHallTarget;}
-    check(resolved&&resolved->attempt.id==pinned->attempt.id,"Off-thread Enhanced target was not bound to the live scene");handoff(*g,captured,payload,resolved);drive(*g,plan,1);
+    check(resolved&&resolved->attempt.id==pinned->attempt.id,"Off-thread Enhanced target was not bound to the live scene");
+    handoff(*g,captured,payload,resolved);drive(*g,plan,1);
+    const auto bestTime=g->practiceGhostTime();
+    NativeGameInput restart;restart.restartPractice=true;
+    check(g->update(0,restart).raceStarted&&g->race().liveTicks()==0&&g->practiceGhostTime()==bestTime&&
+        entries(g->sharedHall())==1&&entries(g->enhancedHall())==2,"Restart did not retain the earned PB and completed Hall laps");
+    for(unsigned n=0;n<512&&!g->race().lapGhostPlayback(1);++n){NativeGameInput input;input.driveControls=1;g->update(.12,input);}
+    const auto playback=g->race().lapGhostPlayback(1);
+    check(playback&&playback->enhancedHallTarget==resolved&&g->effectiveTimingCategory()==TimingCategory::Enhanced,
+        "Restart lost the pinned Enhanced rival or its timing category");
+    handoff(*g,captured,payload,resolved);drive(*g,plan,1);
     check(g->race().lapGhostPlayback(1)->enhancedHallTarget==resolved&&g->effectiveTimingCategory()==TimingCategory::Enhanced,"Challenge target changed after PB capture");
     auto& scene=const_cast<RaceScene&>(g->race());
     for(unsigned n=0;n<300&&viewMask!=15;++n){

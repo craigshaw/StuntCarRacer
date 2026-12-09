@@ -85,7 +85,12 @@ void liveFlow(const fs::path& pack,const fs::path& root,NativeMenuNavigation nav
     }
     check(game->page()==NativeMenuPage::Matchup&&game->memory()[0x5eb79]==10,"Completed turn was applied twice or current human was lost");
     const auto before=std::make_unique<NativeMemory>(game->memory());back(*game);choose(*game,1);press(*game);check(!game->hasSuspendedSeason(),"MP Practice borrowed a career season");
-    for(unsigned n=0;n<8&&game->page()!=NativeMenuPage::Race;++n)press(*game);check(game->page()==NativeMenuPage::Race,"MP Practice did not start");for(unsigned n=0;n<4;++n)game->update(.12,{});game->update(0,leave);settle(*game);ready(*game);
+    for(unsigned n=0;n<8&&game->page()!=NativeMenuPage::Race;++n)press(*game);check(game->page()==NativeMenuPage::Race,"MP Practice did not start");
+    const auto grid=game->render();
+    for(unsigned n=0;n<4;++n)game->update(.12,controls);
+    NativeGameInput restart;restart.restartPractice=true;
+    check(game->update(0,restart).raceStarted&&game->race().liveTicks()==0&&game->render()==grid,"MP Practice did not return to the same grid");
+    game->update(0,leave);settle(*game);ready(*game);
     for(unsigned n=0;n<4&&!game->multiplayerHome();++n)back(*game);check(game->multiplayerHome()&&game->hasSuspendedChampionship()&&game->memory()==*before,"Practice advanced/replaced a suspended championship");
     choose(*game,2);press(*game);check(game->multiplayerSelection(),"Home did not return to saved-game selection");choose(*game,2);press(*game);image(*game,root/L"browse.ppm");press(*game);check(game->multiplayerHome(),"Chooser did not directly load game");
     check(game->requestClose()&&fileBytes(root/L"saves/legacy.scr-save")==legacy,"Native journey touched the legacy virtual disk");

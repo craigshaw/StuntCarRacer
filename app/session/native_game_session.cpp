@@ -110,6 +110,11 @@ void NativeGameSession::startRace(){
     }
     previewPrepared_=false;
     restoreCockpit(*data_.memory);initializeNativeRace(*data_.memory);
+    startRaceAttempt();
+}
+void NativeGameSession::startRaceAttempt(){
+    // The scene advances its own copy. The session still holds the prepared
+    // starting grid, RNG and bridge state for another attempt at this fixture.
     race_.loadNativeState(*data_.memory,data_.payload,recordings_);
     lapKey_.reset();lapImprovements_=lapOverflows_=0;ghostConditionsDiffer_=false;ghostNotice_.clear();ghostNoticeSeconds_=0;
     if(activeCareer_&&!multiplayer()){
@@ -348,6 +353,12 @@ NativeGameUpdate NativeGameSession::updateImpl(double elapsed,const NativeGameIn
         return result;
     }
     if(page()==NativeMenuPage::Race){
+        if(input.restartPractice&&canRestartPractice()){
+            (void)flushStores();
+            startRaceAttempt();
+            result.raceStarted=true;
+            return result;
+        }
         if(input.leaveRace){
             race_.quitLive();
             if(careerStore_){saveCheckpoint(true);(void)flushStores();}

@@ -46,7 +46,8 @@ void changeDisplayPreference(NativeDisplayPreferences&,unsigned row,int directio
 unsigned displayPadNavigation(const DrivePad&)noexcept;
 bool gameMenuShortcut(unsigned virtualKey,bool textEntry,bool raceScreen,bool modeChooser)noexcept;
 enum class NativeDisplayPage { Closed, Pause, Settings, QuitConfirmation, ClearGhostConfirmation };
-enum class NativeDisplayAction { None, LeaveRace, Quit, ClearGhost };
+enum class NativeDisplayAction { None, RestartPractice, LeaveRace, Quit, ClearGhost };
+enum class NativeRaceMenu { None, Practice, Competitive };
 enum class NativeQuitContext { General, Career, CareerRace, Multiplayer };
 class NativeDisplaySettings {
 public:
@@ -56,7 +57,8 @@ public:
     bool blocksGame()const noexcept{return page_!=NativeDisplayPage::Closed;}
     unsigned selected()const noexcept{return selected_;}
     unsigned optionCount()const noexcept;
-    bool canLeaveRace()const noexcept{return canLeaveRace_;}
+    bool canLeaveRace()const noexcept{return raceMenu_!=NativeRaceMenu::None;}
+    bool canRestartPractice()const noexcept{return raceMenu_==NativeRaceMenu::Practice;}
     NativeQuitContext quitContext()const noexcept{return quitContext_;}
     void setPracticeGhostContext(bool active,std::wstring time={},bool canClear=false,std::wstring target=L"Career PB",TimingCategory timing=TimingCategory::Original){practice_=active;bestTime_=std::move(time);target_=std::move(target);practiceTiming_=timing;clearGhost_=active&&canClear;if(page_==NativeDisplayPage::Pause&&selected_>=optionCount())selected_=0;}
     TimingCategory practiceTiming()const noexcept{return practiceTiming_;}
@@ -66,9 +68,9 @@ public:
     const std::wstring& practiceTarget()const noexcept{return target_;}
     NativeDisplayAction takeAction()noexcept{const auto action=action_;action_=NativeDisplayAction::None;return action;}
     void openSettings(unsigned held=0);
-    void openGameMenu(bool allowLeaveRace,unsigned held=0,NativeQuitContext context=NativeQuitContext::General);
+    void openGameMenu(NativeRaceMenu,unsigned held=0,NativeQuitContext context=NativeQuitContext::General);
     void pause(unsigned held=0);
-    void suspendRace(unsigned held=0,bool allowLeaveRace=true,NativeQuitContext context=NativeQuitContext::General);
+    void suspendRace(unsigned held=0,NativeRaceMenu race=NativeRaceMenu::Competitive,NativeQuitContext context=NativeQuitContext::General);
     void back();
     // True requests an atomic preference save. Call applied only on success.
     bool navigate(unsigned controls);
@@ -80,7 +82,8 @@ private:
     NativeDisplayPreferences preferences_,before_;
     NativeDisplayPage page_{NativeDisplayPage::Closed},returnPage_{NativeDisplayPage::Closed};
     unsigned selected_{},previous_{};
-    bool waitForRelease_{},canLeaveRace_{};
+    bool waitForRelease_{};
+    NativeRaceMenu raceMenu_{NativeRaceMenu::None};
     bool practice_{},clearGhost_{};
     std::wstring bestTime_,target_;
     TimingCategory practiceTiming_{TimingCategory::Original};

@@ -178,7 +178,12 @@ the mode chooser. Focus loss or controller disconnection pauses driving and
 requires explicit resume.
 
 Resume returns to the underlying screen. Settings opens the shared display and
-control options. Leave Race appears only while unfinished and exits immediately,
+control options. **Restart Practice** takes you straight back to the start of
+the same track, including during a crash or lift. It discards the unfinished
+lap and keeps completed records. A Hall challenge keeps its selected rival.
+Restart is also available in local multiplayer Practice.
+
+Leave Race appears only while unfinished and exits immediately,
 including during crash/lift/recovery; original damage and scoring still apply.
 Back/View retains a separate original quit shortcut that can wait for recovery.
 At a finish message, release fire and press again to continue.

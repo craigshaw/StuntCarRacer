@@ -189,6 +189,7 @@ void WindowsGameDisplay::overlay(HDC dc,int width,int height,const NativeDisplay
     const auto text=[&](int x,int y,const wchar_t* value,COLORREF colour){SetTextColor(dc,colour);TextOutW(dc,left+px(x),top+px(y),value,int(wcslen(value)));};
     text(24,18,menu?L"Settings":clear?(settings.practiceTiming()==TimingCategory::Enhanced?L"Clear Enhanced PB?":L"Clear Original PB?"):confirmation?L"Quit to Desktop?":L"Game menu",RGB(245,247,250));
     std::vector<const wchar_t*> actions{L"Resume",L"Settings"};
+    if(settings.canRestartPractice())actions.push_back(L"Restart Practice");
     if(settings.canLeaveRace())actions.push_back(L"Leave Race");
     if(settings.canClearGhost())actions.push_back(settings.practiceTiming()==TimingCategory::Enhanced?L"Clear Enhanced PB...":L"Clear career PB...");actions.push_back(L"Quit to Desktop");
     const wchar_t* confirmActions[]{L"Cancel",clear?(settings.practiceTiming()==TimingCategory::Enhanced?L"Clear Enhanced PB":L"Clear career PB"):L"Quit to Desktop"};

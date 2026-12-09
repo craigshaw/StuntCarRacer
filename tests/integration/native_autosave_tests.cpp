@@ -191,7 +191,18 @@ void practicePolicies(const std::filesystem::path& pack,const std::filesystem::p
         select(1);confirm();require(game->page()==NativeMenuPage::Division,"Practice division missing with navigation policy");confirm();confirm();
         require(game->page()==NativeMenuPage::Preview,"Practice preview missing with navigation policy");confirm();
         require(game->page()==NativeMenuPage::Race,"Practice did not start with navigation policy");
-        NativeGameInput driving;driving.drivePreset=preset;
+        const auto grid=game->render();
+        NativeGameInput driving;driving.drivePreset=preset;driving.driveControls=21;
+        for(unsigned n=0;n<1200&&!game->race().frames().back().restarts;++n)game->update(.12,driving);
+        require(game->race().frames().back().restarts!=0,"Practice fixture did not reach a recovery");
+        game->update(.06,driving);
+        NativeGameInput restart;restart.restartPractice=true;
+        const auto result=game->update(.12,restart);
+        require(result.raceStarted&&!result.raceExited&&result.audio.empty()&&game->race().liveTicks()==0&&game->render()==grid,
+            "Restart Practice did not restore the starting grid immediately after recovery");
+        game->update(.06,{});
+        require(!game->race().liveTicks(),"Restart Practice carried over a partial tick");
+        driving.driveControls=0;
         for(unsigned n=0;n<48;++n)game->update(.12,driving);
         driving.quit=true;for(unsigned n=0;n<600&&game->page()==NativeMenuPage::Race;++n){game->update(.12,driving);if(game->raceEnded()&&!game->transitioning())tap(*game);}
         settle();require(game->page()==NativeMenuPage::Track,"Practice exit lost original track return");
@@ -213,6 +224,8 @@ void leaveRacePersistence(const std::filesystem::path& pack,const std::filesyste
         for(unsigned n=0;crash&&!crashed()&&n<1200&&!game->raceEnded();++n)game->update(.12,driving);
         require(!crash||crashed(),"Leave Race career fixture missed crash");
         const auto ticks=game->race().liveTicks(),damage=unsigned(game->race().frames().back().damage);
+        NativeGameInput restart;restart.restartPractice=true;
+        require(!game->canRestartPractice()&&!game->update(0,restart).raceStarted&&game->race().liveTicks()==ticks,"Career fixture accepted Restart Practice");
         game->render(true,false,NativeView::Ultrawide);NativeGameInput leave;leave.leaveRace=true;game->update(0,leave);
         for(unsigned n=0;game->transitioning()&&n<20;++n)game->update(1,{});
         require(game->page()==NativeMenuPage::Results&&game->race().liveTicks()==ticks,"Career Leave Race waited for recovery or skipped results");

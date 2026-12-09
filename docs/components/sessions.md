@@ -25,6 +25,10 @@ overlays or focus changes. Text entry owns its keys. Host Leave Race selects
 the normal quit outcome immediately; original recorded/controller quit inputs
 retain their timing gates. Computer Link remains disabled and deferred.
 
+Restart Practice reloads the live scene from the session's prepared race-entry
+state. Each attempt starts a fresh clock and recording run, rebinds the current
+PBs or pinned Hall rival, and keeps the existing season or championship continuation.
+
 ## Careers and records
 
 - A career has an independent random identity; driver names can be duplicated.

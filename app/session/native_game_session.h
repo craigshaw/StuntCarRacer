@@ -26,7 +26,7 @@ struct NativeGameInput {
     std::vector<NativeRawKeyEvent> rawKeys;
     DriveControlPreset drivePreset{DriveControlPreset::Original};
     // Host Game menu command; independent of the original keyboard quit gates.
-    bool leaveRace{};
+    bool leaveRace{},restartPractice{};
 };
 enum class NativeGameUnavailable { none,menuRoute };
 enum class NativeGameStart { OriginalOpening,EstablishedMenu };
@@ -116,6 +116,7 @@ public:
     bool flushRecords();
     const HallBrowser* hallBrowser()const noexcept{return hallBrowserActive_?&hallBrowser_:nullptr;}
     bool raceEnded()const noexcept{return page()==NativeMenuPage::Race&&(finishPending_||race_.liveTerminal());}
+    bool canRestartPractice()const noexcept{return page()==NativeMenuPage::Race&&!transitioning()&&!competitive()&&!raceEnded();}
     bool transitioning()const noexcept{return transition_!=Transition::None;}
     void releaseInput(const NativeMenuInput& held={})noexcept;
 private:
@@ -269,6 +270,7 @@ private:
     void advanceTransition(double,NativeGameUpdate&);
     void preparePreview();
     void startRace();
+    void startRaceAttempt();
     void leaveRace();
     NativeMenuImage menuImage()const;
     void updateOpening(const NativeGameInput&,double,NativeGameUpdate&);

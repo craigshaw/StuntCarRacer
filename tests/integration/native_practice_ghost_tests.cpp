@@ -96,8 +96,8 @@ void player(const std::filesystem::path& pack,const std::filesystem::path& root,
     require(counts.visibleQueries&&counts.viewMask==15,"Ghost was not visible through all four player apertures");
     NativeDisplaySettings settings;settings.openSettings();for(unsigned n=0;n<7;++n)tap(settings,2);image(*game,display,settings,output/"settings.ppm");
     const auto bestTime=game->practiceGhostTime();menu.setPracticeGhostContext(true,std::wstring(bestTime.begin(),bestTime.end()),true);
-    menu.openGameMenu(true);const auto paused=game->render(true,true,NativeView::Widescreen);require(game->render(true,true,NativeView::Widescreen)==paused,"Paused ghost advanced");
-    image(*game,display,menu,output/"pause.ppm");tap(menu,2);tap(menu,2);tap(menu,2);tap(menu,16);
+    menu.openGameMenu(NativeRaceMenu::Practice);const auto paused=game->render(true,true,NativeView::Widescreen);require(game->render(true,true,NativeView::Widescreen)==paused,"Paused ghost advanced");
+    image(*game,display,menu,output/"pause.ppm");tap(menu,1);tap(menu,1);tap(menu,16);
     require(menu.page()==NativeDisplayPage::ClearGhostConfirmation,"Practice clear confirmation missing");image(*game,display,menu,output/"clear-confirmation.ppm");
     tap(menu,16);require(bool(game->personalBestLaps().best(key)),"Cancelling clear removed the target");
     tap(menu,16);tap(menu,2);tap(menu,16);require(menu.takeAction()==NativeDisplayAction::ClearGhost&&game->clearPracticeGhost(),"Confirmed Practice clear failed");++counts.clearChecks;

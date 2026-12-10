@@ -154,6 +154,16 @@ int main(int argc,char** argv)try{
     recovery(draft,inputs,out);
     writeDraft(local,2,1);
     const auto revised=loadLittleRampDraft(argv[1],local);
+    using scr::replay::littleRampProfile;
+    using scr::replay::RampPiece;
+    check(littleRampProfile(*revised.memory,RampPiece::Takeoff)==littleRampProfile(*draft.memory,RampPiece::Takeoff),
+          "Editing the landing changed the displayed takeoff profile");
+    const auto before=littleRampProfile(*draft.memory,RampPiece::Landing),after=littleRampProfile(*revised.memory,RampPiece::Landing);
+    check(after.front()==before.front()+10&&after.back()==before.back(),"Landing profile missed the raised lip or moved its seam");
+    bool stale=false;
+    scr::replay::saveLittleRampDraft(local,{2,1},{3,1});
+    try{scr::replay::saveLittleRampDraft(local,{2,0},{3,0});}catch(const std::runtime_error&){stale=true;}
+    check(stale&&scr::replay::readLittleRampDraft(local)==scr::replay::LittleRampDraft{3,1},"Stale editor overwrote a newer draft");
     NativeTrackPreview landing;landing.load(*revised.memory);
     check(landing.pixels()!=raised.pixels(),"Reopened landing edit did not reach the preview");
     writeDraft(local,5,0);

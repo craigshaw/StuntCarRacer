@@ -164,6 +164,12 @@ endif()
 # Python is a verification tool, never a dependency of the player executable.
 find_package(Python3 COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
+  if(WIN32 AND TARGET native_replay_viewer)
+    add_test(NAME little_ramp_editor_ui COMMAND "${Python3_EXECUTABLE}"
+      "${PROJECT_SOURCE_DIR}/tests/integration/little_ramp_editor_ui.py" "$<TARGET_FILE:native_replay_viewer>"
+      "${SCR_TEST_ASSET_PACK}" "${test_output}/little_ramp_editor_ui")
+    set_tests_properties(little_ramp_editor_ui PROPERTIES LABELS "native;assets;ui" SKIP_RETURN_CODE 77 TIMEOUT 45)
+  endif()
   add_test(NAME repository_asset_policy COMMAND "${Python3_EXECUTABLE}"
     "${PROJECT_SOURCE_DIR}/scripts/check_repository_assets.py" --worktree)
   foreach(suite asset_policy driving_replay_wrapper game_check_output replay_lap release_policy)

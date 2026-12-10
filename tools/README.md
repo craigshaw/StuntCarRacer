@@ -31,7 +31,9 @@ tools live separately in [research/](research/README.md).
 
 ### Little Ramp prototype
 
-From the repository root, make a working copy and open it in the direct Practice runner.
+Open stock Little Ramp with `.\scripts\start-native-race.ps1 -Track 0` to edit
+it for the current session. To keep edits between launches, open a working copy
+of the raised-crest draft. Run the copy command once from the repository root.
 
 ```powershell
 New-Item -ItemType Directory -Force analysis/little-ramp-prototype | Out-Null
@@ -39,24 +41,33 @@ Copy-Item tools/replay/tracks/little-ramp-raised.txt analysis/little-ramp-protot
 .\scripts\start-native-race.ps1 -TrackDraft .\analysis\little-ramp-prototype\my-little-ramp.txt
 ```
 
-Press **P** to drive. Edit and save the working copy, then press **R** in
-the runner to reload it and start a fresh attempt. Both settings accept whole
-numbers from 0 through 4. `crest-steps` steepens the takeoff and
-`landing-steps` raises the lip of the landing. Two zeros reproduce stock
-Little Ramp. The example uses `2` and `0`. The runner writes its input and
-telemetry CSVs under `analysis/little-ramp-prototype/drives/`. Draft runs use
-development recordings only and cannot submit player records.
+1. Click **Edit Draft** or press **E**. Select **Takeoff** or **Landing** and
+   use **− / +** to change its height from 0 through 4. The track overview and
+   the selected piece’s side profile update immediately.
+2. Click **Test Drive** or press **Enter** for a fresh Practice start with
+   those heights. When launched with `-TrackDraft`, this also saves the file.
+3. Press **Esc** during a test drive to return to the same piece. **Back**
+   leaves the editor and discards adjustments made since the last test drive.
+
+On the keyboard, **↑ / ↓** select the piece and **← / →** adjust its height.
+On a controller, **Y** opens the editor, the D-pad selects and adjusts,
+**A** starts a test drive and **B** goes back. In the cockpit, **P** pauses
+and **R** restarts, reloading the file if one was supplied.
+
+Two zeros reproduce stock Little Ramp. The example uses takeoff 2 and landing 0.
+With `-TrackDraft`, drive recordings go under `analysis/little-ramp-prototype/drives/`.
+Practice runner drives cannot submit player records.
 
 The draft adjusts the compact height profiles used by both road edges of
 segments 33 and 35 (profiles `0x29` and `0x2a`, runtime addresses `0x1f557`
 and `0x1f563` for the supported pack). The native track builder constructs
 the road from that private copy, including the geometry for the preview.
 
-Build `little_ramp_draft_tests` with the Windows Release preset and run
-`ctest --preset windows-release -R little_ramp_draft_tests -V` to repeat
-the jump comparison, the timed lap and the off-road crane recovery. The test
-writes stock and edited previews, cockpit images at the stock landing, and
-per-update traces under `build/windows/test-output/Release/little_ramp_draft_tests/`.
+Build `native_replay_viewer` and `little_ramp_draft_tests` with the Windows
+Release preset and run `ctest --preset windows-release -R little_ramp -V`.
+The native test covers the jump, timed lap and crane recovery, with previews,
+cockpit images and traces under `build/windows/test-output/Release/little_ramp_draft_tests/`.
+The Python UI test drives the actual editor controls in a hidden viewer using a disposable draft.
 
 ## Crossing estimation proof
 

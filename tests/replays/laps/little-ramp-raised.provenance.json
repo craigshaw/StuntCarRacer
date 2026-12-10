@@ -1,0 +1,17 @@
+{
+  "provenance": "Authored driving inputs for one timed lap of the raised Little Ramp Practice draft.",
+  "input_file": "little-ramp-raised.csv",
+  "input_sha256_lf": "6559bfcf3fffce07baaf5f97eac5b1e38d22822de5a8637721238943751f73af",
+  "ticks": 586,
+  "draft": "tools/replay/tracks/little-ramp-raised.txt",
+  "pack_sha256": "62095396708e299d05f0bb90c203a0bd8f05e645c06d268e61ed114772e2363e",
+  "native_entry_sha256": "ad4f7ea48378ce664c5d9fa38894aca798c0f3c56964b7c644057dea111f9811",
+  "authoring": {
+    "source": "analysis/lap-authoring/author.cpp",
+    "source_sha256": "745880d1d1d6b107815fe9dd3c3195300351a003194e5b06adfe59ff136198b6",
+    "executable_sha256": "631219a5a892ef73799af44cea14c6f973cf7997010ef62ebfc13e2e61c5a321",
+    "command": "author.exe draft-entry.bin regenerated.csv 16384 24 2 2 1",
+    "description": "Replan steering every two updates with a 24-update lookahead. Accelerate or brake toward the target speed of 16384. Regeneration from the fresh draft entry reproduced all 586 controls."
+  },
+  "verification": "little_ramp_draft_tests starts from the validated pack and replays the controls in RaceScene. The entry snapshot is an authoring output and is never a test input."
+}

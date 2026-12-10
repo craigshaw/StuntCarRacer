@@ -3,6 +3,7 @@
 #include <windows.h>
 #include <shellapi.h>
 #include "race/race_scene.h"
+#include "little_ramp_draft.h"
 #include "platform/windows/drive_input.h"
 #include "platform/windows/audio_output.h"
 #include <algorithm>
@@ -20,6 +21,7 @@
 namespace {
 using Scene=scr::runtime::RaceScene;
 struct Options {
+    std::filesystem::path trackDraft;
     std::filesystem::path chip,payload,assetPack,inputs,reference,trace,report,framesDirectory,audioWav,recordingsDirectory=L"analysis/live-driving";
     std::vector<unsigned> snapshots;std::vector<double> smoothSnapshots;
     unsigned startTick{},track{},startupSteps=256;bool headless{},paused{},interpolate{true},live{};
@@ -65,12 +67,28 @@ Options parse(){
         else if(key==L"--audio-wav")o.audioWav=value;
         else if(key==L"--asset-pack"){o.assetPack=value;o.live=true;o.paused=true;}
         else if(key==L"--track")o.track=unsigned(std::stoul(value));
+        else if(key==L"--track-draft")o.trackDraft=value;
         else if(key==L"--steps")o.startupSteps=unsigned(std::stoul(value));
         else if(key==L"--start-tick")o.startTick=unsigned(std::stoul(value));else throw std::runtime_error("Unknown command-line option: "+utf8(key));
     }}catch(...){LocalFree(args);throw;}LocalFree(args);
     if((o.assetPack.empty()&&(o.chip.empty()||o.payload.empty()||((!o.live||o.headless)&&(o.inputs.empty()||o.reference.empty()))))||o.trace.empty()||o.report.empty())
         throw std::runtime_error("Use scripts/start-native-replay.ps1 to prepare the verified replay assets and trace");
+    if(!o.trackDraft.empty()&&(o.assetPack.empty()||o.track!=0))throw std::runtime_error("A Little Ramp draft requires --asset-pack and track 0");
     return o;
+}
+bool loadLiveScene(Scene& scene,const Options& options,HWND reloadWindow=nullptr){
+    if(!options.trackDraft.empty()){
+        scr::runtime::NativeStartupData draft;
+        try{draft=scr::replay::loadLittleRampDraft(options.assetPack,options.trackDraft);}
+        catch(const std::exception& e){
+            if(!reloadWindow)throw;
+            MessageBoxA(reloadWindow,e.what(),"Cannot reload Little Ramp draft",MB_ICONWARNING|MB_OK);
+            return false;
+        }
+        scene.loadNativeState(*draft.memory,draft.payload,options.recordingsDirectory);
+    }else if(options.assetPack.empty())scene.loadLive(options.chip,options.payload,options.recordingsDirectory);
+    else scene.loadNative(options.assetPack,options.recordingsDirectory,options.track);
+    return true;
 }
 void report(const Options& o,const Scene* scene,const std::vector<ExportedFrame>& images,unsigned renderedFrames=0,const std::string& error={},const RenderCoverage& coverage={},const InterpolationCheck& smooth={},const std::vector<ExportedSmoothFrame>& smoothImages={}) {
     if(o.report.empty())return;
@@ -104,6 +122,7 @@ void report(const Options& o,const Scene* scene,const std::vector<ExportedFrame>
     for(unsigned n=0;n<smoothImages.size();++n){if(n)out<<',';const auto& image=smoothImages[n];
         out<<"{\"position\":"<<image.position<<",\"path\":"<<jsonString(image.path.generic_string())<<'}';}
     out<<"]}";if(o.live&&scene)out<<",\n  \"live_recording\":"<<jsonString(scene->liveRecording().generic_string());
+    if(!o.trackDraft.empty())out<<",\n  \"track_draft\":"<<jsonString(utf8(o.trackDraft.wstring()));
     if(!error.empty())out<<",\n  \"error\":"<<jsonString(error);out<<"\n}\n";
 }
 HFONT makeFont(int size,int weight=FW_NORMAL){return CreateFontW(-size,0,0,0,weight,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,L"Segoe UI");}
@@ -133,7 +152,7 @@ void text(HDC dc,RECT r,const std::wstring& value,HFONT font,COLORREF color,UINT
 }
 class Window {
 public:
-    Window(Scene& scene,const Options& options):scene_(scene),position_(std::min(options.startTick,unsigned(scene.frames().size()-1))),paused_(options.paused),interpolate_(options.interpolate),live_(options.live){
+    Window(Scene& scene,const Options& options):scene_(scene),options_(options),position_(std::min(options.startTick,unsigned(scene.frames().size()-1))),paused_(options.paused),interpolate_(options.interpolate),live_(options.live){
         titleFont_=makeFont(22,FW_SEMIBOLD);bodyFont_=makeFont(15);smallFont_=makeFont(13);buttonFont_=makeFont(15,FW_SEMIBOLD);
         if(live_)audio_=std::make_unique<scr::runtime::WindowsAudioOutput>(scene_.audioSeed());
     }
@@ -142,7 +161,9 @@ public:
         WNDCLASSEXW wc{};wc.cbSize=sizeof(wc);wc.hInstance=instance;wc.lpfnWndProc=procedure;wc.lpszClassName=L"StuntCarRacerNativeReplay";
         wc.hCursor=LoadCursorW(nullptr,IDC_ARROW);wc.hIcon=LoadIconW(nullptr,IDI_APPLICATION);RegisterClassExW(&wc);
         RECT rect{0,0,1024,800};AdjustWindowRect(&rect,WS_OVERLAPPEDWINDOW,FALSE);
-        auto window=CreateWindowExW(0,wc.lpszClassName,live_?L"Stunt Car Racer — Native driving":L"Stunt Car Racer — Native replay",WS_OVERLAPPEDWINDOW,CW_USEDEFAULT,CW_USEDEFAULT,rect.right-rect.left,rect.bottom-rect.top,nullptr,nullptr,instance,this);
+        std::wstring title=live_?L"Stunt Car Racer — Native driving":L"Stunt Car Racer — Native replay";
+        if(!options_.trackDraft.empty())title+=L" — "+options_.trackDraft.stem().wstring();
+        auto window=CreateWindowExW(0,wc.lpszClassName,title.c_str(),WS_OVERLAPPEDWINDOW,CW_USEDEFAULT,CW_USEDEFAULT,rect.right-rect.left,rect.bottom-rect.top,nullptr,nullptr,instance,this);
         if(!window)throw std::runtime_error("Cannot create the native replay window");
         // A one-shot high-resolution timer retains fractional60Hz deadlines;
         // WM_TIMER's millisecond/coalesced cadence was about39FPS on this host.
@@ -180,7 +201,7 @@ public:
         }
     }
 private:
-    Scene& scene_;double position_{};bool paused_{},dragging_{},wireframe_{},interpolate_{true},live_{};unsigned speedIndex_=1;
+    Scene& scene_;const Options& options_;double position_{};bool paused_{},dragging_{},wireframe_{},interpolate_{true},live_{};unsigned speedIndex_=1;
     scr::runtime::WindowsDriveInput driveInput_;
     scr::runtime::PolledDrivePad drivePad_;
     scr::runtime::DriveInputLatch driveLatch_;
@@ -198,11 +219,16 @@ private:
     unsigned driveMask()const{
         return scr::runtime::mapDriveControls({keys_['W']||keys_[VK_UP],keys_['S']||keys_[VK_DOWN],keys_['A']||keys_[VK_LEFT],keys_['D']||keys_[VK_RIGHT],keys_[VK_SPACE]},drivePad_.pad);
     }
-    void resetLive(){scene_.resetLive();driveClock_.reset();driveLatch_.clear();keys_.fill(false);paused_=false;resetFrameCounter();audio_->reset(scene_.audioSeed());audio_->setPlaying(true);}
+    void resetLive(HWND window){
+        driveClock_.reset();driveLatch_.clear();keys_.fill(false);
+        paused_=true;audio_->setPlaying(false);
+        if(!loadLiveScene(scene_,options_,window))return;
+        paused_=false;resetFrameCounter();audio_->reset(scene_.audioSeed());audio_->setPlaying(true);
+    }
     void updateLive(HWND window,double elapsed){
         const bool connected=drivePad_.pad.connected;drivePad_=driveInput_.poll();const bool focused=GetForegroundWindow()==window;
         if(drivePad_.disconnected){paused_=true;driveLatch_.clear();keys_.fill(false);}
-        if(focused&&drivePad_.resetPressed)resetLive();else if(focused&&drivePad_.pausePressed)toggle();
+        if(focused&&drivePad_.resetPressed)resetLive(window);else if(focused&&drivePad_.pausePressed)toggle();
         if(!paused_&&focused){
             driveLatch_.sample(driveMask());const auto steps=driveClock_.advance(elapsed);
             for(unsigned n=0;n<steps;++n){
@@ -286,7 +312,7 @@ private:
             if(live_){
                 if(w<keys_.size())keys_[w]=true;
                 if(!(l&0x40000000)){
-                    if(w=='P'||w==VK_ESCAPE)toggle();else if(w=='R')resetLive();else if(w=='I')interpolate_=!interpolate_;else if(w==VK_F2)wireframe_=!wireframe_;
+                    if(w=='P'||w==VK_ESCAPE)toggle();else if(w=='R')resetLive(window);else if(w=='I')interpolate_=!interpolate_;else if(w==VK_F2)wireframe_=!wireframe_;
                     else if(w=='M'){muted_=!muted_;audio_->setMuted(muted_);}
                 }
                 if(!paused_)driveLatch_.sample(driveMask());InvalidateRect(window,nullptr,FALSE);return 0;
@@ -298,7 +324,7 @@ private:
             InvalidateRect(window,nullptr,FALSE);return 0;
         case WM_LBUTTONDOWN:{const POINT p{int(short(LOWORD(l))),int(short(HIWORD(l)))};
             if(live_){
-                for(unsigned n=0;n<3;++n)if(PtInRect(&buttons_[n],p)){if(!n)toggle();else if(n==1)resetLive();else interpolate_=!interpolate_;}
+                for(unsigned n=0;n<3;++n)if(PtInRect(&buttons_[n],p)){if(!n)toggle();else if(n==1)resetLive(window);else interpolate_=!interpolate_;}
                 InvalidateRect(window,nullptr,FALSE);return 0;
             }
             if(PtInRect(&timeline_,p)){dragging_=true;SetCapture(window);seek(p.x);}
@@ -326,8 +352,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
         options=parse();std::filesystem::create_directories(options.trace.parent_path());
         scene=std::make_unique<Scene>();
         if(options.live){
-            if(options.assetPack.empty())scene->loadLive(options.chip,options.payload,options.recordingsDirectory);
-            else scene->loadNative(options.assetPack,options.recordingsDirectory,options.track);
+            loadLiveScene(*scene,options);
             unsigned presentations=0;
             if(options.headless){
                 if(options.assetPack.empty())presentations=scene->verifyLiveReplay(options.inputs,options.reference,options.trace);

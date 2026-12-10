@@ -61,6 +61,9 @@ scr_test(player_data_layout_tests "native;unit;storage" "" "${test_output}/playe
 scr_test(software_renderer_tests "native;assets" "${SCR_TEST_PAYLOAD}" "${SCR_TEST_PAYLOAD}")
 
 if(WIN32)
+  scr_test(little_ramp_draft_tests "native;assets;timing" "${SCR_TEST_ASSET_PACK}"
+    "${SCR_TEST_ASSET_PACK}" "${PROJECT_SOURCE_DIR}/tools/replay/tracks/little-ramp-raised.txt"
+    "${PROJECT_SOURCE_DIR}/tests/replays/laps/little-ramp-raised.csv" "${test_output}/little_ramp_draft_tests")
   scr_test(native_multiplayer_store_tests "native;unit;storage" "" "${test_output}/native_multiplayer_store_tests")
   set_tests_properties(native_multiplayer_store_tests PROPERTIES RUN_SERIAL TRUE)
   scr_test(native_multiplayer_saved_session_tests "native;assets;storage;ui" "${SCR_TEST_ASSET_PACK}"

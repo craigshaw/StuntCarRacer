@@ -3,6 +3,8 @@
 #include "race/race_scene.h"
 #include "state/replay_io.h"
 #include "state/track_mesh_adapter.h"
+#include "state/track_progress_adapter.h"
+#include "render/near_track_geometry.h"
 #include <algorithm>
 #include <cmath>
 #include <fstream>
@@ -138,6 +140,96 @@ void recovery(const NativeStartupData& draft,const std::vector<ReplayInput>& inp
     }
     throw std::runtime_error("No return to driving after the fall");
 }
+void freeform(const fs::path& pack,const NativeStartupData& stock,const std::vector<ReplayInput>& inputs,const fs::path& out){
+    using namespace scr::replay;
+    const LittleRampMap original(*stock.memory);
+    LittleRampDraft climb;
+    climb.setHeight(17,8,5);
+    climb.setHeight(18,8,10);
+    climb.setHeight(19,3,13);
+    climb.setHeight(19,8,7);
+    check(climb.height(18,0)==5&&climb.height(19,0)==10&&climb.height(20,0)==7,"Missing shared endpoint");
+    check(climb.height(19,5)<13&&climb.height(19,3)==13,"Off-centre peak was mirrored");
+    auto reverse=climb;
+    reverse.setHeight(19,0,4);
+    check(reverse.height(18,8)==4&&reverse.points.size()==climb.points.size(),"Entry did not update preceding exit");
+    reverse.release(19,3);
+    check(reverse.height(19,3)==5,"Released point did not follow the slope");
+    reverse.reset(19);
+    check(!reverse.modified(19)&&!reverse.height(18,8)&&!reverse.height(20,0)&&reverse.height(18,0)==5,
+          "Reset must clear linked ends without moving the far join");
+    const auto local=out/"freeform.txt";
+    writeDraft(local,0,0);
+    saveLittleRampDraft(local,{},climb);
+    check(readLittleRampDraft(local)==climb,"Lost freeform elevation on reload");
+    const auto edited=loadLittleRampDraft(pack,local);
+    const auto mesh=scr::state::mesh::decodeTrackMesh(*edited.memory);
+    check(std::any_of(mesh.sections.begin(),mesh.sections.end(),[](const auto& s){
+        return s.segment==19&&s.points[0][2]==53*32;
+    }),"Off-centre peak missing from distant mesh");
+    const LittleRampMap road(*edited.memory);
+    for(unsigned i=0;i<road.pieces.size();++i){
+        const auto& after=road.pieces[i].profile;
+        const auto& before=original.pieces[i].profile;
+        if(i<17||i>20){check(after==before,"Climb escaped the selected stretch");continue;}
+        for(unsigned j=0;j<after.size();++j)
+            check(after[j]==before[j]+climb.height(i,j),"Graph and native road differ");
+    }
+    RaceScene scene;
+    scene.loadNativeState(*edited.memory,edited.payload,{});
+    bool climbed=false,returned=false;
+    for(const auto& input:inputs){
+        check(scene.stepLive(input.controls),"Freeform drive stopped");
+        const auto& frame=scene.frames().back();
+        check(!frame.restarts,"Freeform climb caused a restart");
+        if(segment(frame)==19&&frame.pose.worldPosition[1]>45*65536)climbed=true;
+        if(segment(frame)==21&&onRoad(frame)&&!frame.nearInputs.progress.offRoadSide){returned=true;break;}
+    }
+    check(climbed&&returned&&scene.timingStatistics()->crossings==1,"Did not drive over the multi-piece climb");
+    std::cout<<"Freeform climb over J16 to G16, back on flat road at update "<<scene.liveTicks()<<'\n';
+
+    const auto baseline=scr::state::trackProgress::readData(*stock.memory);
+    for(int sign:{-1,1}){
+        LittleRampDraft all;
+        for(unsigned i=0;i<original.pieces.size();++i)if(straightSegment(i)){
+            all.setHeight(i,0,sign*maximumOffset);
+            all.setHeight(i,lastPoint(i),sign*maximumOffset);
+            all.setHeight(i,2,sign*7);
+            all.setHeight(i,lastPoint(i)-1,0);
+        }
+        const auto jump=all.forJumpTest();
+        check(jump.height(31,0)==0&&jump.height(31,2)==sign*7&&!jump.modified(30)&&!jump.modified(16),
+              "Jump run-up retained an edited join or lost a later point");
+        const auto seed=buildLittleRampDraft(pack,all);
+        const auto data=scr::state::trackProgress::readData(*seed.memory);
+        NativeTrackPreview preview;preview.load(*seed.memory);
+        scr::TrackProgressState camera{};camera.viewX=8;camera.viewZ=8;
+        for(unsigned i=0;i<original.pieces.size();++i){
+            const auto a=scr::buildDetailedTrackDepth(data,camera,std::uint8_t(i));
+            const auto b=scr::buildDetailedTrackDepth(baseline,camera,std::uint8_t(i));
+            for(unsigned j=0;j<a.size();++j)for(unsigned side=0;side<2;++side){
+                const auto k=2*side;
+                check(a[j][k].down-a[j][k+1].down==b[j][k].down-b[j][k+1].down,"Join changed banking");
+            }
+            if(straightSegment(i)||straightSegment(i+1)){
+                const auto next=scr::buildDetailedTrackDepth(data,camera,std::uint8_t(i+1));
+                for(unsigned side=0;side<2;++side){
+                    const auto end=a.back()[3-side].down;
+                    check(end==next.front()[side].down&&end==b.back()[3-side].down-sign*maximumOffset/2.0,
+                          "Discontinuous road edge at a straight join");
+                }
+            }
+        }
+    }
+    const auto bad=out/"invalid-freeform.txt";
+    for(const char* entries:{"point 20 10 1","point 20 0 3","point 20 2 -21","point 20 2 21","point 35 1 2",
+                             "point 20 9 1\npoint 21 1 2","point 20 3 2\npoint 20 3 3","point 20 1","point 20 9 0"}){
+        std::ofstream(bad)<<"little-ramp-v3\ncrest-steps 0\nlanding-steps 0\n"<<entries<<'\n';
+        bool rejected=false;
+        try{(void)readLittleRampDraft(bad);}catch(const std::exception&){rejected=true;}
+        check(rejected,"Malformed freeform profile was accepted");
+    }
+}
 void straights(const fs::path& pack,const NativeStartupData& stock,const std::vector<ReplayInput>& inputs,const fs::path& out){
     using namespace scr::replay;
     const LittleRampMap original(*stock.memory);
@@ -145,7 +237,7 @@ void straights(const fs::path& pack,const NativeStartupData& stock,const std::ve
     writeDraft(local,0,0);
     LittleRampDraft hill;
     const unsigned target=original.at(7,15).value(); // H16, on the start straight
-    hill.steps(target)=3;
+    hill.setHeight(target,centrePoint(target),3*hillStepHeight);
     saveLittleRampDraft(local,{},hill);
     check(readLittleRampDraft(local)==hill,"Lost hill on reload");
     const auto edited=loadLittleRampDraft(pack,local);
@@ -162,7 +254,7 @@ void straights(const fs::path& pack,const NativeStartupData& stock,const std::ve
     check(flat.pixels()!=raised.pixels(),"Hill missing from the preview");
     savePreview(out/"hill.ppm",raised);
     auto dip=hill;
-    dip.steps(target)=-2;
+    dip.setHeight(target,centrePoint(target),-2*hillStepHeight);
     const auto lowered=buildLittleRampDraft(pack,dip);
     RaceScene baseline,climb,descent;
     baseline.loadNativeState(*stock.memory,stock.payload,{});
@@ -202,7 +294,7 @@ void straights(const fs::path& pack,const NativeStartupData& stock,const std::ve
     LittleRampDraft all{2,1};
     unsigned count=0;
     for(unsigned i=0;i<original.pieces.size();++i)if(straightSegment(i)){
-        all.steps(i)=++count%2?maximumHillSteps:-maximumHillSteps;
+        all.setHeight(i,centrePoint(i),++count%2?maximumOffset:-maximumOffset);
     }
     check(count==15,"Expected fifteen flat straights");
     saveLittleRampDraft(local,hill,all);
@@ -221,7 +313,7 @@ void straights(const fs::path& pack,const NativeStartupData& stock,const std::ve
             check(after[j]==after[after.size()-1-j],"Asymmetric hill");
             if(j<2)check(before[j]==after[j],"Hill moved a seam");
         }
-        check(after[after.size()/2]==before.front()+hillStepHeight*all.steps(i),"Wrong hill or dip height");
+        check(after[after.size()/2]==before.front()+all.height(i,centrePoint(i)),"Wrong hill or dip height");
         const auto peaks=std::count_if(mesh.sections.begin(),mesh.sections.end(),[&](const auto& section){
             return section.segment==i&&section.points[0][2]==after[after.size()/2]*32&&
                    section.points[1][2]==section.points[0][2];
@@ -232,8 +324,8 @@ void straights(const fs::path& pack,const NativeStartupData& stock,const std::ve
     check(*loadLittleRampDraft(pack,local).memory==*stock.memory,"Reset left a modified road");
     const auto jump=all.forJumpTest();
     check(jump.takeoff==2&&jump.landing==1,"Jump test dropped ramp edits");
-    for(unsigned i=0;i<all.hills.size();++i)
-        check(jump.hills[i]==(i>=original.startLine&&i<jumpApproachSegment?0:all.hills[i]),
+    for(unsigned i=0;i<original.pieces.size();++i)
+        check(jump.modified(i)==(i>=original.startLine&&i<jumpApproachSegment?false:all.modified(i)),
               "Test Jump must isolate only the recorded run-up");
     const auto bad=out/"invalid-hill.txt";
     for(const char* invalid:{"straight 35 2","straight 34 1","straight 12 1","straight 20 5","straight 20 -5",
@@ -262,6 +354,7 @@ int main(int argc,char** argv)try{
     drive(stock,copy,draft,inputs,out);
     recovery(draft,inputs,out);
     straights(argv[1],stock,inputs,out);
+    freeform(argv[1],stock,inputs,out);
     writeDraft(local,2,1);
     const auto revised=loadLittleRampDraft(argv[1],local);
     using scr::replay::LittleRampMap;

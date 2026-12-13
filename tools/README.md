@@ -44,35 +44,43 @@ Copy-Item tools/replay/tracks/little-ramp-raised.txt analysis/little-ramp-protot
 1. Click **Edit Draft** or press **E**. Click any of the 44 pieces on the
    16×16 map or use **PgUp / PgDn** to follow the course. The lower panel
    shows the selected piece’s grid cell, type and elevation profile.
-2. Try **H16** (piece 20), on the bottom row just left of the chequered
-   line. Drag the orange handle up to **+3** for a hill, or down for a dip.
-   All 15 flat straights, including diagonals, support **−4** through **+4**.
-   Each edit holds the ends level and updates the profile and 3D preview.
-3. Use **− / +** or **← / →** for single steps. **↑ / ↓** jump to **Takeoff**
-   (G8) and **Landing** (I6), which still use 0 through 4. Other pieces are
-   read-only. **Reset piece** (**R**) restores just this piece. **Undo** (**Z**)
-   and **Redo** (**Y**) cover one step or a whole drag, including after a test.
+2. Select any of the 15 teal straights. The graph runs left to right in
+   driving order, with 9 points on a straight and 12 on a diagonal. Drag
+   any point up or down by up to 20 units from stock. Teal ends move the
+   adjoining road. Orange points are set by hand. Hollow points follow the
+   slope automatically. Moving only the centre gives a rounded hill or dip.
+3. Try a climb along the bottom row. Set the **J16** exit to **45**, then
+   the **I16** exit to **50**. On **H16**, raise point **4** to **53** and
+   set the exit to **47**. **G16** slopes back down to the original road.
 4. Choose **Test Drive** (**Enter**) to drive the complete draft from the grid.
-   Accelerate along the starting straight to try the H16 hill. **Test Jump**
-   (**J**) gives you a rolling start about four seconds before takeoff.
+   **Test Jump** (**J**) gives you a rolling start about four seconds before takeoff.
    Both tests save all edits to a supplied `-TrackDraft` file.
-5. Press **R** to repeat the same test or **Esc** to return to the selected
-   piece. **Back** leaves the editor and discards edits since the last test.
+5. Press **R** to repeat the same test or **Esc** to return to the same
+   point. **Back** leaves the editor and discards edits since the last test.
 
-On a controller, **Y** opens the editor, **LB / RB** cycle through pieces and
-the D-pad selects the ramps and adjusts the selected piece. **X** tests the jump, **A** starts
-a full drive and **B** goes back. In the cockpit, **P** pauses. Restarting
-with **R** reloads the draft file if one was supplied.
+Use **[** and **]** to select points, **− / +** or **← / →** to adjust by
+five units, or drag for single units. Right-click a point or press **Delete**
+to clear it. **Reset piece** (**R**) clears the piece including its shared ends.
+**Undo** (**Z**) and **Redo** (**Y**) cover one step or a whole drag, even
+after a test. **↑ / ↓** select **Takeoff** (G8) and **Landing** (I6), which
+still use steps 0 through 4. Other pieces are read-only.
 
-Test Jump uses the original run-up from the start line through D11 so the
-recorded steering still reaches E10. This test leaves those earlier straights
-flat for the run. Edits from E10 onwards, including the jump, remain active.
-The lap clock and recording include the approach.
+On a controller, **Y** opens the editor and **LB / RB** cycle through pieces.
+D-pad up/down selects points on a straight or the ramps elsewhere. Left/right
+adjusts height. **X** tests the jump, **A** starts a full drive and **B** goes
+back. In the cockpit, **P** pauses. Restarting with **R** reloads the draft
+file if one was supplied.
 
-All zeros reproduce stock Little Ramp. The example uses takeoff 2 and landing 0.
-Ramp-only drafts keep the `little-ramp-v1` format. A hill or dip saves as
-`little-ramp-v2` with one line per modified straight, using the displayed
-piece number and signed setting (for example, `straight 20 3`).
+Test Jump uses the original run-up from the start line through the join into
+E10 so the recorded steering still reaches the handoff. Later edits, including
+points inside E10 and the jump, remain active. The lap clock and recording
+include the approach.
+
+Ramp-only drafts keep `little-ramp-v1`. Centre-only edits in five-unit steps
+keep `little-ramp-v2` (for example, `straight 20 3` raises the centre by 15).
+Freeform drafts use `little-ramp-v3`. Each row such as `point 20 4 13` gives
+the displayed piece and point numbers, both starting at 1, then the signed
+offset from stock. A join between straights saves once as the next entry.
 With `-TrackDraft`, drive recordings go under `analysis/little-ramp-prototype/drives/`.
 Practice runner drives cannot submit player records.
 
@@ -81,14 +89,15 @@ segments 33 and 35 (profiles `0x29` and `0x2a`, runtime addresses `0x1f557`
 and `0x1f563` for the supported pack). The native track builder constructs
 the road from that private copy, including the geometry for the preview.
 Flat straights normally share profile zero with other pieces. Each modified
-straight gets a separate unused compact profile on both edges before race
-initialization. The first and last two samples stay level at the original
-height. The distant mesh retains the centre of each edited straight so even
-shallow hills and dips survive the normal simplification.
+straight gets a private compact profile before race initialization. At a
+read-only neighbour, the shared change tapers to zero at its far end. Both
+edges move equally to preserve banking. The distant mesh retains set points
+so shallow hills and dips survive the normal simplification.
 
 Build `native_replay_viewer` and `little_ramp_draft_tests` with the Windows
 Release preset and run `ctest --preset windows-release -R little_ramp -V`.
-The native test covers the hill drive, isolated profiles, jump, timed lap and crane recovery, with previews,
+The native test covers multi-piece climbs, joins, banking, the jump, a timed
+lap and crane recovery, with previews,
 cockpit images and traces under `build/windows/test-output/Release/little_ramp_draft_tests/`.
 The Python UI test uses a disposable draft in a hidden viewer. It checks map
 selection, dragging, undo/redo, reset, saved edits, the recorded approach,

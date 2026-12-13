@@ -44,9 +44,12 @@ def run(viewer, pack, folder):
         send(0x201, 1, point)
         send(0x202, 0, point)
 
-    def drag_profile(*steps):
-        x = (403 + bounds.right - 32) // 2
-        points = [x | ((bounds.bottom - 124 - step * 6) << 16) for step in steps]
+    def point_at(index, height, last=8):
+        x = 412 + round((bounds.right - 41 - 412) * index / last)
+        return x | ((bounds.bottom - 142 - height * 2) << 16)
+
+    def drag_profile(index, *heights, last=8):
+        points = [point_at(index, h, last) for h in heights]
         send(0x201, 1, points[0])
         for point in points[1:]:
             send(0x200, 1, point)
@@ -98,15 +101,15 @@ def run(viewer, pack, folder):
         assert user.GetClientRect(window, ctypes.byref(bounds))
         click(405, bounds.bottom - 43)  # Edit Draft
         send(0x000f)
-        cell = min((bounds.right - 88) * 46 // 100 // 16, (bounds.bottom - 312) // 16)
-        top = 104 + (bounds.bottom - 310 - 16 * cell) // 2
+        cell = min((bounds.right - 88) * 46 // 100 // 16, (bounds.bottom - 348) // 16)
+        top = 104 + (bounds.bottom - 346 - 16 * cell) // 2
 
         def select_cell(column, row):
             click(32 + column * cell + cell // 2, top + row * cell + cell // 2)
             send(0x000f)
 
         select_cell(8, 5)  # Landing
-        click(360, bounds.bottom - 127)  # Raise
+        click(360, bounds.bottom - 157)  # Raise
         click(90, bounds.bottom - 65)    # Test Drive
         check_drive(2, 1, 2)
         press(0x1b)  # Return directly from the drive, still on Landing.
@@ -137,7 +140,7 @@ def run(viewer, pack, folder):
         press(0x27)
         select_cell(15, 14)  # Banked bend, read-only
         press(0x27)
-        click(360, bounds.bottom - 127)
+        click(360, bounds.bottom - 157)
         previous = set(drives.glob('*-native.csv'))
         click(230, bounds.bottom - 65)  # Test Jump
         check_drive(2, 4, 6)
@@ -180,7 +183,7 @@ def run(viewer, pack, folder):
         press(0x1b)
         send(0x000f)
         select_cell(7, 15)  # H16, piece 20
-        drag_profile(0, 1, 2, 3)
+        drag_profile(4, 0, 5, 10, 15)
         select_cell(10, 3)  # K4, diagonal straight
         press(0x25)
         previous = set(drives.glob('*-native.csv'))
@@ -221,6 +224,59 @@ def run(viewer, pack, folder):
         press(ord('Y'))
         press(0x0d)
         assert draft.read_text().splitlines() == ['little-ramp-v1', 'crest-steps 4', 'landing-steps 4']
+        press(0x1b)
+        send(0x000f)
+        select_cell(7, 15)  # H16, 9 points
+        drag_profile(2, 0, 8, 12)
+        drag_profile(8, 0, 3, 7)
+        press(0x0d)
+        shape = ['little-ramp-v3', 'crest-steps 4', 'landing-steps 4', 'point 20 3 12', 'point 21 1 7']
+        assert draft.read_text().splitlines() == shape
+        press(0x1b)
+        press(0x27)  # Still at the exit after the drive
+        press(0x22)  # G16, the following piece
+        send(0x000f)
+        drag_profile(0, 12, 8, 4, 9)  # Same join, edited from the other side
+        press(0x0d)
+        assert draft.read_text().splitlines() == shape[:-1] + ['point 21 1 9']
+        press(0x1b)
+        press(ord('Z'))
+        press(0x0d)
+        assert draft.read_text().splitlines() == shape[:-1] + ['point 21 1 12']
+        press(0x1b)
+        press(ord('R'))  # Reset clears the shared join but leaves H16's peak
+        press(0x0d)
+        assert draft.read_text().splitlines() == shape[:-1]
+        press(0x1b)
+        press(ord('Z'))
+        press(ord('Z'))
+        press(0x0d)
+        assert draft.read_text().splitlines() == shape
+        press(ord('R'))  # Reload v3
+        press(0x1b)
+        send(0x000f)
+        select_cell(7, 15)
+        send(0x204, 2, point_at(2, 12))  # Right-click to release just one point
+        send(0x205, 0, point_at(2, 12))
+        select_cell(10, 3)  # K4, 12 points
+        drag_profile(9, 0, -8, -12, last=11)
+        drag_profile(11, 0, 5, last=11)
+        press(0x0d)
+        diagonal = shape[:3] + ['point 21 1 7', 'point 38 10 -12', 'point 39 1 5']
+        assert draft.read_text().splitlines() == diagonal
+        press(0x1b)
+        press(0xdd)  # ] wraps from exit to entry
+        press(0xdb)  # [ wraps back to exit
+        press(0x2e)  # Delete clears only the shared height
+        send(0x000f)
+        select_cell(3, 10)  # D11, immediately before the jump handoff
+        drag_profile(11, 0, -10, -20, last=11)
+        previous = set(drives.glob('*-native.csv'))
+        press(ord('J'))
+        assert check_jump(previous) == first_jump
+        assert draft.read_text().splitlines() == diagonal[:4] + ['point 32 1 -20', 'point 38 10 -12']
+        press(0x1b)
+        press(0x0d)  # Resume a full drive on the saved road
         send(0x10)  # WM_CLOSE
         assert process.wait(timeout=5) == 0
         result = json.loads(report.read_text())

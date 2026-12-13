@@ -1,28 +1,41 @@
 #pragma once
 #include "assets/native_startup.h"
 #include <array>
+#include <map>
 #include <optional>
 #include <vector>
 
 namespace scr::replay {
 inline constexpr unsigned jumpApproachSegment=31,takeoffSegment=33,gapSegment=34,landingSegment=35;
 inline constexpr int maximumRampSteps=4,maximumHillSteps=4,hillStepHeight=5;
+inline constexpr int maximumOffset=maximumHillSteps*hillStepHeight;
 bool straightSegment(unsigned segment);
+unsigned lastPoint(unsigned segment);
+unsigned centrePoint(unsigned segment);
 inline bool editableSegment(unsigned segment){
     return segment==takeoffSegment||segment==landingSegment||straightSegment(segment);
 }
 struct LittleRampDraft {
     int takeoff{},landing{};
-    std::array<int,44> hills{};
-    int& steps(unsigned segment);
+    // Signed native height offsets, indexed by segment and sample. Adjacent
+    // straights share one key at their join. Unset interior samples interpolate.
+    using Point=std::pair<unsigned,unsigned>;
+    std::map<Point,int> points;
+    bool pinned(unsigned segment,unsigned sample)const;
+    bool modified(unsigned segment)const;
+    std::vector<int> profile(unsigned segment)const;
+    int height(unsigned segment,unsigned sample)const;
+    void setHeight(unsigned segment,unsigned sample,int height);
+    void release(unsigned segment,unsigned sample);
+    void reset(unsigned segment);
     LittleRampDraft forJumpTest()const;
     bool operator==(const LittleRampDraft& other)const{
-        return takeoff==other.takeoff&&landing==other.landing&&hills==other.hills;
+        return takeoff==other.takeoff&&landing==other.landing&&points==other.points;
     }
 };
 LittleRampDraft readLittleRampDraft(const std::filesystem::path&);
 void saveLittleRampDraft(const std::filesystem::path&,LittleRampDraft expected,LittleRampDraft draft);
-runtime::NativeStartupData buildLittleRampDraft(const std::filesystem::path& pack,LittleRampDraft);
+runtime::NativeStartupData buildLittleRampDraft(const std::filesystem::path& pack,const LittleRampDraft&);
 struct MapSample {
     double x,y; // Grid units from the top left, independent of the window size.
     double elevation; // Centre of the road in native height steps.

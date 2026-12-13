@@ -417,6 +417,57 @@ def run(viewer, pack, folder):
         drag_profile(4, 0, -60)  # Down to ground level, height 16
         press(0x0d)
         assert draft.read_text().splitlines() == before + ['point 20 5 -24'] + after
+        press(0x1b)
+        send(0x000f)
+        drag_cells((9, 15), (5, 15))
+        press(ord('R'))
+        send(0x000f)
+        drag_profile(20, 0, 20, last=40)
+        drag_profile(32, 0, -4, last=40)
+        split = 56 + 16 * cell
+        slot_width = (bounds.right - 32 - split + 8) // 4
+        tools_y = top + 16 * cell - 20
+        click(split + slot_width // 2, tools_y)  # Smooth through the peak
+        press(0x0d)
+        smooth = draft.read_text().splitlines()
+        curve = ['point 19 1 7', 'point 20 1 18', 'point 20 5 20', 'point 21 1 18', 'point 22 1 7']
+        assert [line for line in smooth if not line.startswith('auto ')] == (
+            ['little-ramp-v4'] + before[1:] + curve + after), smooth
+        assert 'auto 18 5 2' in smooth
+        press(ord('R'))  # Reload from disk and resume at the same stretch
+        press(0x1b)
+        press(ord('Z'))  # Undo the entire curve
+        press(0x0d)
+        assert draft.read_text().splitlines() == before + ['point 19 1 -4', 'point 20 5 20'] + after
+        press(0x1b)
+        press(ord('S'))
+        press(0x0d)
+        assert draft.read_text().splitlines() == smooth
+        press(0x1b)
+        send(0x000f)
+        click(split + 3 * slot_width // 2, tools_y)  # Flatten all five pieces
+        press(0x0d)
+        assert draft.read_text().splitlines() == before + after
+        press(0x1b)
+        press(ord('Z'))
+        press(0x0d)
+        assert draft.read_text().splitlines() == smooth
+        press(0x1b)
+        press(ord('Y'))
+        send(0x000f)
+        select_cell(7, 15)
+        drag_profile(0, 0, 16)
+        drag_profile(5, 6, 12)
+        press(ord('F'))  # One piece, unequal ends
+        press(0x0d)
+        assert draft.read_text().splitlines() == before + ['point 21 1 16'] + after
+        press(0x1b)
+        send(0x000f)
+        select_cell(6, 7)  # Neither tool should touch the takeoff
+        press(ord('S'))
+        press(ord('F'))
+        press(0x0d)
+        assert draft.read_text().splitlines() == before + ['point 21 1 16'] + after
         send(0x10)  # WM_CLOSE
         assert process.wait(timeout=5) == 0
         result = json.loads(report.read_text())

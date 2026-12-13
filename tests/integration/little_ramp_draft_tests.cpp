@@ -244,6 +244,99 @@ void stretchSelection(const scr::replay::LittleRampMap& map){
     range.shape(changes,19,0,240);
     check(!range.hasPins(changes)&&changes.height(19,4)==187,"Released points did not follow a stretch edit");
 }
+void terrainTools(const fs::path& pack,const std::vector<ReplayInput>& inputs,const fs::path& out){
+    using namespace scr::replay;
+    ElevationStretch run(21);
+    check(run.extend(17),"Could not select a reversed stretch");
+    LittleRampDraft hill;
+    hill.setHeight(18,0,-15);
+    hill.setHeight(19,4,60);
+    hill.setHeight(20,0,96);
+    run.smooth(hill);
+    check(hill.height(17,4)==6&&hill.height(18,0)==21&&hill.height(19,0)==54&&hill.height(19,4)==60,
+          "Smooth missed the pin or left a kink at an old join");
+    check(hill.points.size()==5&&!hill.samples.empty(),"Smooth created extra pins");
+    for(unsigned i=0;i<=20;++i){
+        const int y=hill.height(17+i/8,i%8);
+        check(y>=0&&y<=60&&y==hill.height(21-i/8,8-i%8),"Asymmetric or overshooting crest");
+    }
+    const auto once=hill;
+    run.smooth(hill);
+    check(hill==once,"Repeated smoothing changed the curve");
+    const auto path=out/"smooth.txt";
+    writeDraft(path,0,0);
+    saveLittleRampDraft(path,{},hill);
+    check(readLittleRampDraft(path)==hill,"Smooth lost its curve or gained pins on reload");
+    const auto edited=loadLittleRampDraft(pack,path);
+    const LittleRampMap road(*edited.memory);
+    for(unsigned s=17;s<=21;++s)for(unsigned p=0;p<=8;++p)
+        check(road.pieces[s].profile.at(p)==40+hill.height(s,p),"Practice did not use the smoothed profile");
+    RaceScene scene;
+    scene.loadNativeState(*edited.memory,edited.payload,{});
+    bool climbed=false,returned=false;
+    for(const auto& input:inputs){
+        check(scene.stepLive(input.controls),"Smoothed drive stopped");
+        const auto& frame=scene.frames().back();
+        check(!frame.restarts,"Smoothed hill caused a restart");
+        if(segment(frame)==19&&frame.pose.worldPosition[1]>=95*65536)climbed=true;
+        if(segment(frame)==23&&onRoad(frame)&&!frame.nearInputs.progress.offRoadSide){returned=true;break;}
+    }
+    check(climbed&&returned&&scene.timingStatistics()->crossings==1,"Did not drive over smoothed crest");
+
+    run.shape(hill,19,4,80);
+    check(hill.height(17,4)==10&&!hill.pinned(17,4),"Shift-drag lost the curve or pinned it");
+    run.unpinAll(hill);
+    const auto joins=hill.points;
+    run.smooth(hill);
+    check(joins==hill.points&&!run.hasPins(hill)&&hill.height(19,0)>0,"Smooth erased a hill made of joins");
+    hill.setHeight(17,4,11);
+    hill.release(17,4);
+    check(!hill.pinned(17,4)&&hill.height(17,4)==(hill.height(18,0)+1)/2,"Edited point did not return to automatic");
+    run.reset(hill);
+    check(hill==LittleRampDraft{},"Reset left generated samples");
+
+    LittleRampDraft grade{1,2};
+    grade.setHeight(16,4,20);
+    grade.setHeight(17,0,-7);
+    grade.setHeight(21,8,12);
+    grade.setHeight(22,4,-10);
+    const auto outside=grade;
+    grade.setHeight(17,5,960);
+    grade.setHeight(18,2,950);
+    grade.setHeight(19,3,-24);
+    grade.setHeight(20,5,0);
+    grade.setHeight(21,2,200);
+    run.smooth(grade);
+    for(unsigned s=17;s<=21;++s)for(int y:grade.profile(s))
+        check(y>=-24&&y<=960,"Smoothed road exceeded the driving limits");
+    check(grade.height(17,5)==960&&grade.height(19,3)==-24&&grade.height(21,2)==200,"Smooth moved a pin");
+    run.flatten(grade);
+    check(!run.hasPins(grade)&&grade.profile(16)==outside.profile(16)&&grade.profile(22)==outside.profile(22)&&
+          grade.takeoff==1&&grade.landing==2,"Flatten moved a neighbour, modified a ramp or kept a pin");
+    for(unsigned s=17;s<=21;++s)for(unsigned p=0;p<=8;++p){
+        const auto distance=(s-17)*8+p;
+        check(grade.height(s,p)==std::lround((-280+19*int(distance))/40.0),"Uneven grade across a join");
+    }
+    saveLittleRampDraft(path,once,grade);
+    check(readLittleRampDraft(path)==grade,"Fractional grade lost precision on reload");
+    run.flatten(grade);
+    check(readLittleRampDraft(path)==grade,"Repeated Flatten changed the grade");
+    ElevationStretch diagonal(31);
+    check(diagonal.extend(29),"Could not select diagonals");
+    grade.setHeight(30,3,48);
+    diagonal.smooth(grade);
+    check(grade.height(30,3)==48&&grade.height(31,1)>0&&grade.forJumpTest().height(31,0)==0,
+          "Smoothed diagonal did not respect the jump handoff");
+    diagonal.flatten(grade);
+    check(readLittleRampDraft(path)==grade,"Level flatten left a bump or touched another stretch");
+    for(const char* rows:{"auto 20 1 8","auto 20 9 8","auto 20 3 961","auto 20 3 -25","auto 20 3 1\nauto 20 3 2",
+                          "auto 20 4 7\npoint 20 4 9","auto 35 4 1","auto 20 4"}){
+        std::ofstream(path)<<"little-ramp-v4\ncrest-steps 0\nlanding-steps 0\n"<<rows<<'\n';
+        bool rejected=false;
+        try{(void)readLittleRampDraft(path);}catch(const std::exception&){rejected=true;}
+        check(rejected,"Invalid shaped sample was accepted");
+    }
+}
 void tallHills(const fs::path& pack,const std::vector<ReplayInput>& inputs,const fs::path& out){
     using namespace scr::replay;
     const auto path=out/"tall-hill.txt";
@@ -505,6 +598,7 @@ int main(int argc,char** argv)try{
     graphOrientation(argv[1]);
     freeform(argv[1],stock,inputs,out);
     tallHills(argv[1],inputs,out);
+    terrainTools(argv[1],inputs,out);
     writeDraft(local,2,1);
     const auto revised=loadLittleRampDraft(argv[1],local);
     using scr::replay::LittleRampMap;

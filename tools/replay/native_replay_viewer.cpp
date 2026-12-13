@@ -164,7 +164,8 @@ struct DraftView {
         preview.load(*race.memory);
     }
 };
-enum class EditAction {Takeoff,Landing,Previous,Next,PreviousPoint,NextPoint,Lower,Raise,Release,UnpinAll,Reset,Undo,Redo,TestDrive,TestJump,Back,Count};
+enum class EditAction {Takeoff,Landing,Previous,Next,PreviousPoint,NextPoint,Lower,Raise,Release,UnpinAll,
+                       Smooth,Flatten,Reset,Undo,Redo,TestDrive,TestJump,Back,Count};
 struct HeightEdit {ElevationStretch stretch;unsigned segment,point;LittleRampDraft values;};
 enum class DriveMode {Practice,TestDrive,TestJump};
 
@@ -257,6 +258,7 @@ private:
     bool selecting_{},blockedExtension_{};
     scr::replay::LittleRampMapView mapView_;
     std::optional<unsigned> hoveredSegment_;
+    std::optional<EditAction> hoveredTool_;
     std::unique_ptr<DraftView> editor_;
     std::array<RECT,unsigned(EditAction::Count)> editButtons_{};
     std::vector<HeightEdit> undo_,redo_;
@@ -308,7 +310,7 @@ private:
     }
     void editDraft(HWND window){
         if(!canEditDraft(options_))return;
-        hoveredSegment_.reset();hillGraph_={};blockedExtension_=false;
+        hoveredSegment_.reset();hoveredTool_.reset();hillGraph_={};blockedExtension_=false;
         paused_=true;driveLatch_.clear();keys_.fill(false);audio_->setPlaying(false);
         try{editor_=std::make_unique<DraftView>(options_.assetPack,applied_);}
         catch(const std::exception& e){MessageBoxA(window,e.what(),"Cannot open draft editor",MB_OK|MB_ICONWARNING);}
@@ -373,12 +375,14 @@ private:
                 selectPoint(stretch_.pointAt(editor_->map,(index+step)%count));
                 break;}
             case EditAction::Lower:case EditAction::Raise:case EditAction::Reset:
-            case EditAction::Release:case EditAction::UnpinAll:{
+            case EditAction::Release:case EditAction::UnpinAll:case EditAction::Smooth:case EditAction::Flatten:{
                 if(!editableSegment(selectedSegment_))break;
                 const auto before=editor_->values;
                 auto next=before;
                 const bool straight=straightSegment(selectedSegment_);
                 if(action==EditAction::Reset)stretch_.reset(next);
+                else if(action==EditAction::Smooth)stretch_.smooth(next);
+                else if(action==EditAction::Flatten)stretch_.flatten(next);
                 else if(action==EditAction::UnpinAll)stretch_.unpinAll(next);
                 else if(action==EditAction::Release){
                     if(straight)next.release(selectedSegment_,selectedPoint_);
@@ -592,7 +596,8 @@ private:
         const auto button=[&](EditAction action,RECT rect,const std::wstring& label,bool selected=false,bool enabled=true){
             editButtons_[unsigned(action)]=enabled?rect:RECT{};
             fill(dc,rect,selected?accent:rgb(44,54,65));
-            text(dc,rect,label,buttonFont_,enabled?ink:rgb(128,143,155),DT_CENTER|DT_SINGLELINE|DT_VCENTER);
+            const bool narrowRamp=(action==EditAction::Takeoff||action==EditAction::Landing)&&rect.right-rect.left<96;
+            text(dc,rect,label,narrowRamp?smallFont_:buttonFont_,enabled?ink:rgb(128,143,155),DT_CENTER|DT_SINGLELINE|DT_VCENTER);
         };
         button(EditAction::Undo,{right-300,15,right-218,49},L"Undo",false,!undo_.empty());
         button(EditAction::Redo,{right-210,15,right-128,49},L"Redo",false,!redo_.empty());
@@ -606,18 +611,34 @@ private:
             editButtons_[unsigned(EditAction::UnpinAll)]={};
         }
         const auto shortcut=[&](EditAction action,unsigned segment,RECT rect,int steps){
-            const auto label=scr::replay::pieceName(map,segment)+L"   "+std::to_wstring(steps);
+            const auto label=scr::replay::pieceName(map,segment)+(rect.right-rect.left<96?L" ":L"   ")+std::to_wstring(steps);
             button(action,rect,label,selectedSegment_==segment);
             fill(dc,{rect.left,rect.top,rect.left+4,rect.bottom},
                  selectedSegment_==segment?rgb(255,186,96):rgb(99,207,192));
         };
-        const int quick=top+side-40,mid=(split+right)/2;
+        const int quick=top+side-40;
         const auto tip=blockedExtension_?L"Choose adjoining teal straights":
+            hill&&hoveredTool_==EditAction::Smooth?(stretch_.hasPins(draft)?
+                L"S  ·  Curve through pins and both ends":L"S  ·  Round the road through its joins"):
+            hill&&hoveredTool_==EditAction::Flatten?L"F  ·  Clear pins and grade between both ends":
             multiple?L"Shift-drag to shape  ·  Pull above the graph":
             hill?L"Shift-click to extend  ·  Pull above the graph":L"Drag across teal straights to select a stretch";
         text(dc,{split,quick-32,right,quick-5},tip,bodyFont_,blockedExtension_?rgb(255,186,96):rgb(99,207,192));
-        shortcut(EditAction::Takeoff,takeoffSegment,{split,quick,mid-5,quick+40},editor_->values.takeoff);
-        shortcut(EditAction::Landing,landingSegment,{mid+5,quick,right,quick+40},editor_->values.landing);
+        const int columns=hill?4:2;
+        const auto slot=[&](int i){
+            const int span=right-split+8;
+            return RECT{split+span*i/columns,quick,split+span*(i+1)/columns-8,quick+40};
+        };
+        if(hill){
+            const bool showKeys=right-split>=400;
+            button(EditAction::Smooth,slot(0),showKeys?L"Smooth  (S)":L"Smooth",hoveredTool_==EditAction::Smooth);
+            button(EditAction::Flatten,slot(1),showKeys?L"Flatten  (F)":L"Flatten",hoveredTool_==EditAction::Flatten);
+        }else{
+            editButtons_[unsigned(EditAction::Smooth)]={};
+            editButtons_[unsigned(EditAction::Flatten)]={};
+        }
+        shortcut(EditAction::Takeoff,takeoffSegment,slot(columns-2),editor_->values.takeoff);
+        shortcut(EditAction::Landing,landingSegment,slot(columns-1),editor_->values.landing);
 
         fill(dc,{0,panelTop,client.right,client.bottom},rgb(23,29,36));
         fill(dc,{0,panelTop,client.right,panelTop+1},rgb(55,65,76));
@@ -722,6 +743,8 @@ private:
                 case VK_OEM_6:editAction(window,EditAction::NextPoint);break;
                 case VK_DELETE:editAction(window,EditAction::Release);break;
                 case 'U':editAction(window,EditAction::UnpinAll);break;
+                case 'S':editAction(window,EditAction::Smooth);break;
+                case 'F':editAction(window,EditAction::Flatten);break;
                 case VK_UP:editAction(window,EditAction::Takeoff);break;
                 case VK_DOWN:editAction(window,EditAction::Landing);break;
                 case VK_LEFT:editAction(window,EditAction::Lower);break;
@@ -814,12 +837,16 @@ private:
                 if(dragStart_||PtInRect(&hillGraph_,mouse)){
                     SetCursor(LoadCursorW(nullptr,IDC_SIZENS));
                     if(dragStart_&&(w&MK_LBUTTON))dragHill(window,mouse.y);
-                    if(hoveredSegment_){hoveredSegment_.reset();InvalidateRect(window,nullptr,FALSE);}
+                    if(hoveredSegment_||hoveredTool_){hoveredSegment_.reset();hoveredTool_.reset();InvalidateRect(window,nullptr,FALSE);}
                     return 0;
                 }
                 const auto hit=mapView_.hit(editor_->map,mouse);
-                if(hit!=hoveredSegment_){
+                std::optional<EditAction> tool;
+                for(auto action:{EditAction::Smooth,EditAction::Flatten})
+                    if(PtInRect(&editButtons_[unsigned(action)],mouse))tool=action;
+                if(hit!=hoveredSegment_||tool!=hoveredTool_){
                     hoveredSegment_=hit;
+                    hoveredTool_=tool;
                     TRACKMOUSEEVENT track{sizeof(track),TME_LEAVE,window,0};
                     TrackMouseEvent(&track);
                     InvalidateRect(window,nullptr,FALSE);
@@ -829,7 +856,7 @@ private:
             }else if(dragging_){seek(int(short(LOWORD(l))));InvalidateRect(window,nullptr,FALSE);}
             return 0;
         case WM_MOUSELEAVE:
-            hoveredSegment_.reset();InvalidateRect(window,nullptr,FALSE);return 0;
+            hoveredSegment_.reset();hoveredTool_.reset();InvalidateRect(window,nullptr,FALSE);return 0;
         case WM_CAPTURECHANGED:
             selecting_=false;
             if(dragStart_){finishHillDrag();InvalidateRect(window,nullptr,FALSE);}

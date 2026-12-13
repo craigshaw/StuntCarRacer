@@ -73,6 +73,20 @@ the slope again, like the hollow points. **Unpin all** (**U**) releases all
 orange points in the selection in one step, keeping the teal joins intact.
 Right-click or **Delete** clears a single point, including a shared join.
 
+Select one straight or a stretch and use the buttons below the preview.
+
+- **Smooth (S)** draws a curve through the orange pins and both ends.
+  It recalculates the internal joins without overshooting the pins. With
+  no orange pins it curves through the existing joins, keeping hills built
+  from joins alone. Try setting a crest on piece 20, selecting pieces 18–22
+  and pressing **S**.
+- **Flatten (F)** removes interior pins and sets a uniform grade between
+  the two ends. Equal ends give a level road.
+
+Both keep the end heights fixed and undo in one step. Generated points
+stay hollow. Editing a point by hand restores ordinary interpolation to
+the nearest pins or joins on either side. Press **S** again to refit the curve.
+
 **Shift + PgUp / PgDn** extends or shrinks the selection. Use **[** and **]**
 to move along the graph, **− / +** or **← / →** to adjust by five units, or
 **Ctrl + ← / →** for single units at any scale.
@@ -99,7 +113,9 @@ the centre by 15). Larger or freeform edits use `little-ramp-v3`.
 Each row such as `point 20 4 13` gives
 the displayed piece and point numbers, both starting at 1 in driving order,
 then the signed offset from stock. A join between straights saves once as
-the next entry.
+the next entry. When a shape needs extra heights, `little-ramp-v4` adds
+`auto` rows with the same numbering and units for unpinned interior samples.
+Earlier runners cannot read v4. The current runner still reads v1 to v3.
 With `-TrackDraft`, drive recordings go under `analysis/little-ramp-prototype/drives/`.
 Practice runner drives cannot submit player records.
 
@@ -116,11 +132,11 @@ so shallow hills and dips survive the normal simplification.
 
 Build `native_replay_viewer` and `little_ramp_draft_tests` with the Windows
 Release preset and run `ctest --preset windows-release -R little_ramp -V`.
-The native test covers multi-piece climbs, joins, banking, the jump, a timed
+The native test covers smoothed climbs, uniform grades, joins, banking, the jump, a timed
 lap and crane recovery, with previews,
 cockpit images and traces under `build/windows/test-output/Release/little_ramp_draft_tests/`.
 The Python UI test uses a disposable draft in a hidden viewer. It checks
-single pieces and stretches, shared joins, dragging, undo/redo, reset, saved
+single pieces and stretches, shared joins, both terrain tools, dragging, undo/redo, reset, saved
 edits, the recorded approach, retry and returning to the same selection.
 
 ## Crossing estimation proof

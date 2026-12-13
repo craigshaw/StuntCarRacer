@@ -22,9 +22,12 @@ inline bool editableSegment(unsigned segment){
 struct LittleRampDraft {
     int takeoff{},landing{};
     // Signed native height offsets, indexed by segment and sample. Adjacent
-    // straights share one key at their join. Unset interior samples interpolate.
+    // straights share one key at their join.
     using Point=std::pair<unsigned,unsigned>;
     std::map<Point,int> points;
+    // Only the automatic samples that differ from ordinary interpolation.
+    // They shape the road without creating extra orange pins.
+    std::map<Point,int> samples;
     bool pinned(unsigned segment,unsigned sample)const;
     bool modified(unsigned segment)const;
     std::vector<int> profile(unsigned segment)const;
@@ -34,7 +37,7 @@ struct LittleRampDraft {
     void reset(unsigned segment);
     LittleRampDraft forJumpTest()const;
     bool operator==(const LittleRampDraft& other)const{
-        return takeoff==other.takeoff&&landing==other.landing&&points==other.points;
+        return takeoff==other.takeoff&&landing==other.landing&&points==other.points&&samples==other.samples;
     }
 };
 LittleRampDraft readLittleRampDraft(const std::filesystem::path&);
@@ -80,6 +83,8 @@ public:
     bool hasPins(const LittleRampDraft&)const;
     void unpinAll(LittleRampDraft&)const;
     void reset(LittleRampDraft&)const;
+    void smooth(LittleRampDraft&)const;
+    void flatten(LittleRampDraft&)const;
     void shape(LittleRampDraft&,unsigned segment,unsigned point,int height)const;
     // Straight profile positions run from 0 to lastIndex() in map order.
     unsigned lastIndex()const{return size()*lastPoint(first());}
@@ -89,7 +94,7 @@ public:
 private:
     unsigned anchor_,tip_;
 };
-// The draft contains only authored adjustments. All geometry comes from the
+// The draft contains only elevation adjustments. All geometry comes from the
 // user's validated pack and is changed only in this direct Practice world.
 runtime::NativeStartupData loadLittleRampDraft(const std::filesystem::path& pack,
                                               const std::filesystem::path& draft);

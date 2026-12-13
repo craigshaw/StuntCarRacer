@@ -473,11 +473,12 @@ def run(viewer, pack, folder):
         drag_cells((3, 15), (2, 11))  # D16 around the bank to C12
         press(ord('R'))
         send(0x000f)
-        drag_profile(29, 0, 20, last=66, shift=True)  # A15 in driving order
+        drag_profile(37, 0, 20, last=66, shift=True)  # A15 with D16 anchored on the right
         previous = set(drives.glob('*-native.csv'))
         press(ord('J'))
         assert check_jump(previous) == first_jump
-        start = ['little-ramp-v5'] + before[1:] + ['point 21 1 16']
+        base = ['little-ramp-v5'] + before[1:]
+        start = base + ['point 21 1 16']
         bend = ['point 25 1 6', 'point 26 1 11', 'point 27 1 17', 'point 27 5 20',
                 'point 28 1 17', 'point 29 1 13', 'point 30 1 6']
         assert draft.read_text().splitlines() == start + bend + after[1:], draft.read_text()
@@ -512,6 +513,25 @@ def run(viewer, pack, folder):
         press(0x25)
         press(0x0d)
         assert draft.read_text().splitlines() == start + ['point 27 1 10', 'point 27 6 -5'] + after[1:]
+        press(0x1b)
+        send(0x000f)
+        drag_cells((9, 15), (3, 15))  # J16 to D16
+        select_cell(1, 12, shift=True)  # Extend to B13, keeping J16 on the right
+        for index in (103, 99, 47, 26, 0):
+            send(0x200, 0, point_at(index, 0, 103))  # Hover the road without selecting or editing it
+            send(0x000f)
+        press(0x27)  # Raise the selected centre of B13, even with the mouse at its exit
+        send(0x2a3)  # WM_MOUSELEAVE
+        drag_profile(99, 0, 12, last=103)
+        press(0x0d)
+        kept = ['point 21 1 16', 'point 27 1 10', 'point 27 6 -5', 'point 29 8 5'] + after[1:]
+        assert draft.read_text().splitlines() == base + ['point 18 5 12'] + kept
+        press(0x1b)
+        send(0x000f)
+        drag_cells((1, 12), (9, 15))  # A fresh selection from B13 places J16 on the left
+        drag_profile(4, 12, 8, last=103)
+        press(0x0d)
+        assert draft.read_text().splitlines() == base + ['point 18 5 8'] + kept
         send(0x10)  # WM_CLOSE
         assert process.wait(timeout=5) == 0
         result = json.loads(report.read_text())

@@ -6,7 +6,8 @@
 namespace scr::replay {
 class LittleRampMapView {
 public:
-    void draw(HDC,RECT bounds,const LittleRampMap&,const ElevationStretch&,unsigned selected,std::optional<unsigned> hover);
+    void draw(HDC,RECT bounds,const LittleRampMap&,const ElevationStretch&,unsigned selected,
+              std::optional<unsigned> hover,std::optional<LittleRampDraft::Point> marker);
     std::optional<unsigned> hit(const LittleRampMap&,POINT)const;
 private:
     RECT bounds_{};

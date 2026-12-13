@@ -617,11 +617,8 @@ LittleRampDraft::Point ElevationStretch::atDistance(unsigned distance)const{
     throw std::out_of_range("Point outside the elevation stretch");
 }
 bool ElevationStretch::reversed(const LittleRampMap& map)const{
-    // Keep map order on a single heading. Around a turn, use driving
-    // order throughout, independent of selection direction or active piece.
-    for(unsigned s=first();s<=last();++s)
-        if(!map.pieces[s].profileReversed())return false;
-    return true;
+    // Extending around a bend or moving the active point must not mirror the graph.
+    return map.pieces.at(anchor_).profileReversed();
 }
 std::array<ProfileEnd,2> ElevationStretch::profileEnds(const LittleRampMap& map)const{
     if(size()==1)return map.profileEnds(first());

@@ -256,6 +256,7 @@ private:
     bool selecting_{},blockedExtension_{};
     scr::replay::LittleRampMapView mapView_;
     std::optional<unsigned> hoveredSegment_;
+    std::optional<LittleRampDraft::Point> hoveredPoint_;
     std::optional<EditAction> hoveredTool_;
     std::unique_ptr<DraftView> editor_;
     std::array<RECT,unsigned(EditAction::Count)> editButtons_{};
@@ -308,7 +309,7 @@ private:
     }
     void editDraft(HWND window){
         if(!canEditDraft(options_))return;
-        hoveredSegment_.reset();hoveredTool_.reset();hillGraph_={};blockedExtension_=false;
+        hoveredSegment_.reset();hoveredPoint_.reset();hoveredTool_.reset();hillGraph_={};blockedExtension_=false;
         paused_=true;driveLatch_.clear();keys_.fill(false);audio_->setPlaying(false);
         try{editor_=std::make_unique<DraftView>(options_.assetPack,applied_);}
         catch(const std::exception& e){MessageBoxA(window,e.what(),"Cannot open draft editor",MB_OK|MB_ICONWARNING);}
@@ -317,6 +318,7 @@ private:
     void selectPiece(unsigned segment,bool extend=false){
         blockedExtension_=extend&&!stretch_.extend(segment);
         if(blockedExtension_)return;
+        hoveredPoint_.reset();
         if(!extend)stretch_=ElevationStretch(segment);
         selectedSegment_=segment;
         selectedPoint_=elevationSegment(segment)?scr::replay::centrePoint(segment):0;
@@ -325,6 +327,28 @@ private:
         blockedExtension_=false;
         selectedSegment_=point.first;
         selectedPoint_=point.second;
+    }
+    std::optional<LittleRampDraft::Point> graphPoint(POINT mouse)const{
+        if(!elevationSegment(selectedSegment_)||!PtInRect(&hillGraph_,mouse))return std::nullopt;
+        return scr::replay::elevationPointAt(hillGraph_,editor_->map,stretch_,mouse.x);
+    }
+    void updateEditorHover(HWND window,POINT mouse){
+        const auto point=graphPoint(mouse);
+        const auto hit=mapView_.hit(editor_->map,mouse);
+        std::optional<EditAction> tool;
+        for(auto action:{EditAction::Smooth,EditAction::Flatten})
+            if(PtInRect(&editButtons_[unsigned(action)],mouse))tool=action;
+        if(point!=hoveredPoint_||hit!=hoveredSegment_||tool!=hoveredTool_){
+            hoveredPoint_=point;
+            hoveredSegment_=hit;
+            hoveredTool_=tool;
+            TRACKMOUSEEVENT track{sizeof(track),TME_LEAVE,window,0};
+            TrackMouseEvent(&track);
+            InvalidateRect(window,nullptr,FALSE);
+        }
+        if(point)SetCursor(LoadCursorW(nullptr,IDC_SIZENS));
+        else if(hit||std::any_of(editButtons_.begin(),editButtons_.end(),[&](const RECT& rect){return PtInRect(&rect,mouse);}))
+            SetCursor(LoadCursorW(nullptr,IDC_HAND));
     }
     void preview(const LittleRampDraft& values){
         if(!(values==editor_->values))editor_=std::make_unique<DraftView>(options_.assetPack,values);
@@ -401,6 +425,7 @@ private:
                 const auto previous=editor_->values;
                 preview(edit.values);
                 stretch_=edit.stretch;
+                hoveredPoint_.reset();
                 selectedSegment_=edit.segment;
                 selectedPoint_=edit.point;
                 (undo?redo_:undo_).push_back({stretch_,selectedSegment_,selectedPoint_,previous});
@@ -580,12 +605,14 @@ private:
         const int height=editable?draft.height(selectedSegment_,selectedPoint_):0;
         const auto [low,high]=hill?scr::replay::centreLimits(selectedSegment_,selectedPoint_):
                                    std::pair<int,int>{0,scr::replay::maximumRampSteps};
-        const auto hovered=hoveredSegment_.value_or(selectedSegment_);
+        auto marker=hoveredPoint_;
+        if(dragStart_)marker=LittleRampDraft::Point{selectedSegment_,selectedPoint_};
+        const auto hovered=marker?marker->first:hoveredSegment_.value_or(selectedSegment_);
         text(dc,{32,top-34,180,top-6},L"Track map",buttonFont_,ink);
         const auto caption=scr::replay::cellName(map.pieces[hovered])+L"  ·  "+scr::replay::pieceName(map,hovered);
         text(dc,{114,top-34,32+side,top-6},caption,smallFont_,muted,DT_RIGHT|DT_VCENTER|DT_SINGLELINE);
         const bool multiple=stretch_.size()>1;
-        mapView_.draw(dc,{32,top,32+side,top+side},map,stretch_,selectedSegment_,hoveredSegment_);
+        mapView_.draw(dc,{32,top,32+side,top+side},map,stretch_,selectedSegment_,hoveredSegment_,marker);
 
         text(dc,{split,top-34,right,top-6},L"Track preview",buttonFont_,ink);
         // Crop the original preview's menu instructions below the chequered frame.
@@ -733,7 +760,7 @@ private:
         switch(message){
         case WM_ERASEBKGND:return 1;
         case WM_GETMINMAXINFO:{auto* p=reinterpret_cast<MINMAXINFO*>(l);p->ptMinTrackSize={690,650};return 0;}
-        case WM_SIZE:InvalidateRect(window,nullptr,FALSE);return 0;
+        case WM_SIZE:hoveredPoint_.reset();InvalidateRect(window,nullptr,FALSE);return 0;
         case WM_ACTIVATEAPP:if(live_&&!w){paused_=true;keys_.fill(false);driveLatch_.clear();audio_->setPlaying(false);InvalidateRect(window,nullptr,FALSE);}return 0;
         case WM_KEYUP:if(live_&&w<keys_.size()){keys_[w]=false;if(!paused_)driveLatch_.sample(driveMask());}return 0;
         case WM_KEYDOWN:
@@ -779,16 +806,19 @@ private:
             InvalidateRect(window,nullptr,FALSE);return 0;
         case WM_RBUTTONDOWN:{
             const POINT p{int(short(LOWORD(l))),int(short(HIWORD(l)))};
-            if(editor_&&!dragStart_&&!selecting_&&elevationSegment(selectedSegment_)&&PtInRect(&hillGraph_,p)){
-                selectPoint(scr::replay::elevationPointAt(hillGraph_,editor_->map,stretch_,p.x));
-                editAction(window,EditAction::Release);
+            if(editor_&&!dragStart_&&!selecting_){
+                if(const auto point=graphPoint(p)){
+                    selectPoint(*point);
+                    editAction(window,EditAction::Release);
+                }
             }
             return 0;}
         case WM_LBUTTONDOWN:{const POINT p{int(short(LOWORD(l))),int(short(HIWORD(l)))};
             if(editor_){
                 if(dragStart_||selecting_)return 0;
-                if(elevationSegment(selectedSegment_)&&PtInRect(&hillGraph_,p)){
-                    selectPoint(scr::replay::elevationPointAt(hillGraph_,editor_->map,stretch_,p.x));
+                if(const auto point=graphPoint(p)){
+                    selectPoint(*point);
+                    hoveredPoint_.reset();
                     dragStart_=editor_->values;
                     shapeStretch_=stretch_.size()>1&&(w&MK_SHIFT);
                     SetCapture(window);
@@ -838,29 +868,16 @@ private:
                     }
                     return 0;
                 }
-                if(dragStart_||PtInRect(&hillGraph_,mouse)){
+                if(dragStart_){
                     SetCursor(LoadCursorW(nullptr,IDC_SIZENS));
-                    if(dragStart_&&(w&MK_LBUTTON))dragHill(window,mouse.y);
-                    if(hoveredSegment_||hoveredTool_){hoveredSegment_.reset();hoveredTool_.reset();InvalidateRect(window,nullptr,FALSE);}
+                    if(w&MK_LBUTTON)dragHill(window,mouse.y);
                     return 0;
                 }
-                const auto hit=mapView_.hit(editor_->map,mouse);
-                std::optional<EditAction> tool;
-                for(auto action:{EditAction::Smooth,EditAction::Flatten})
-                    if(PtInRect(&editButtons_[unsigned(action)],mouse))tool=action;
-                if(hit!=hoveredSegment_||tool!=hoveredTool_){
-                    hoveredSegment_=hit;
-                    hoveredTool_=tool;
-                    TRACKMOUSEEVENT track{sizeof(track),TME_LEAVE,window,0};
-                    TrackMouseEvent(&track);
-                    InvalidateRect(window,nullptr,FALSE);
-                }
-                if(hit||std::any_of(editButtons_.begin(),editButtons_.end(),[&](const RECT& rect){return PtInRect(&rect,mouse);}))
-                    SetCursor(LoadCursorW(nullptr,IDC_HAND));
+                updateEditorHover(window,mouse);
             }else if(dragging_){seek(int(short(LOWORD(l))));InvalidateRect(window,nullptr,FALSE);}
             return 0;
         case WM_MOUSELEAVE:
-            hoveredSegment_.reset();hoveredTool_.reset();InvalidateRect(window,nullptr,FALSE);return 0;
+            hoveredSegment_.reset();hoveredPoint_.reset();hoveredTool_.reset();InvalidateRect(window,nullptr,FALSE);return 0;
         case WM_CAPTURECHANGED:
             selecting_=false;
             if(dragStart_){finishHillDrag();InvalidateRect(window,nullptr,FALSE);}
@@ -873,7 +890,11 @@ private:
                 ReleaseCapture();
                 InvalidateRect(window,nullptr,FALSE);
             }
-            if(dragStart_){finishHillDrag();ReleaseCapture();InvalidateRect(window,nullptr,FALSE);}
+            if(dragStart_){
+                finishHillDrag();ReleaseCapture();
+                updateEditorHover(window,{int(short(LOWORD(l))),int(short(HIWORD(l)))});
+                InvalidateRect(window,nullptr,FALSE);
+            }
             if(dragging_){dragging_=false;ReleaseCapture();}return 0;
         case WM_PAINT:paint(window);return 0;
         case WM_DESTROY:PostQuitMessage(0);return 0;

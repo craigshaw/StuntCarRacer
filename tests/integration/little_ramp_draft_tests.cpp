@@ -186,17 +186,18 @@ void stretchSelection(const scr::replay::LittleRampMap& map){
     using namespace scr::replay;
     for(const auto [first,last]:{LittleRampDraft::Point{6,7},{16,31},{37,38}}){
         ElevationStretch forward(first),backward(last);
-        check(forward.extend(last)&&backward.extend(first),"Cannot select full run of straights");
+        check(forward.extend(last)&&backward.extend(first),"Cannot select full run of road");
         check(!forward.extend(last+1)&&!backward.extend(first-1),"Selection crossed an uneditable piece");
         check(forward.first()==first&&forward.last()==last&&backward.tip()==first,"Invalid extension lost range");
         unsigned length=0;
         for(unsigned s=first;s<=last;++s)length+=unsigned(map.pieces[s].profile.size()-1);
         check(forward.lastIndex()==length,"Incorrect stretch length");
+        const bool mirror=map.pieces[first].profileReversed()!=map.pieces[last].profileReversed();
         for(unsigned i=0;i<=forward.lastIndex();++i){
             const auto [segment,sample]=forward.pointAt(map,i);
             check(forward.contains(segment)&&sample<=lastPoint(segment)&&forward.indexOf(map,segment,sample)==i,
                   "Stretch handle did not round trip");
-            check(forward.pointAt(map,i)==backward.pointAt(map,i),"Selection direction changed the graph");
+            check(forward.pointAt(map,i)==backward.pointAt(map,mirror?length-i:i),"Graph ignored the first piece");
         }
         for(unsigned i=first;i<last;++i)
             check(forward.indexOf(map,i,lastPoint(i))==forward.indexOf(map,i+1,0),"Duplicated join on stretch");
@@ -253,19 +254,30 @@ void bottomLeftBend(const fs::path& pack,const NativeStartupData& stock,
                     const std::vector<ReplayInput>& inputs,const fs::path& out){
     using namespace scr::replay;
     const LittleRampMap original(*stock.memory);
+    ElevationStretch fromJ(17),fromB(28); // J16 to D16, then extend round the bend to B13
+    check(original.at(9,15)==17&&original.at(1,12)==28&&fromJ.extend(23)&&fromJ.reversed(original),
+          "J16 to D16 should face left");
+    const auto handle=fromJ.indexOf(original,18,3);
+    check(fromJ.extend(28)&&fromJ.reversed(original)&&fromJ.lastIndex()==103&&
+          fromJ.indexOf(original,18,3)==handle+47&&fromJ.pointAt(original,0)==LittleRampDraft::Point{28,13}&&
+          fromJ.pointAt(original,103)==LittleRampDraft::Point{17,0},"Extending to B13 should add road on the left");
+    check(fromJ.extend(23)&&fromJ.reversed(original)&&fromJ.indexOf(original,18,3)==handle,
+          "Shrinking to D16 moved the original handle");
+    check(fromB.extend(17)&&!fromB.reversed(original)&&fromB.pointAt(original,0)==LittleRampDraft::Point{17,0},
+          "A new selection from B13 should face right");
     ElevationStretch turn(23),reverse(29); // D16 through A15 to C12
-    check(turn.extend(29)&&reverse.extend(23)&&turn.lastIndex()==66&&!turn.reversed(original),
-          "Expected 67 handles in driving order across the bend");
+    check(turn.extend(29)&&reverse.extend(23)&&turn.lastIndex()==66&&turn.reversed(original)&&!reverse.reversed(original),
+          "Expected 67 handles oriented by the first piece");
     check(original.at(3,15)==23&&original.at(0,14)==26&&original.at(2,11)==29,
           "Turn endpoints or apex moved on the map");
     unsigned offset=0;
     for(unsigned s=23;s<=29;++s){
-        check(turn.segmentAt(original,s-23)==s&&reverse.segmentAt(original,s-23)==s,
-              "Selecting the turn backwards changed graph order");
+        check(turn.segmentAt(original,29-s)==s&&reverse.segmentAt(original,s-23)==s,
+              "Bend columns did not match the first piece");
         for(unsigned p=0;p<lastPoint(s);++p){
             const LittleRampDraft::Point point{s,p};
-            check(turn.pointAt(original,offset)==point&&reverse.pointAt(original,offset)==point&&
-                  turn.indexOf(original,s,p)==offset,"Incorrect sample or duplicated turn join");
+            check(turn.pointAt(original,66-offset)==point&&reverse.pointAt(original,offset)==point&&
+                  turn.indexOf(original,s,p)==66-offset,"Incorrect sample or duplicated turn join");
             ++offset;
         }
     }
@@ -291,8 +303,9 @@ void bottomLeftBend(const fs::path& pack,const NativeStartupData& stock,
     const auto edited=buildLittleRampDraft(pack,readLittleRampDraft(file),&preview);
     savePreview(out/"bend.ppm",preview);
     const LittleRampMap map(*edited.memory);
-    const auto ends=turn.profileEnds(map);
-    check(ends[0].neighbour==22&&ends[0].height==42&&ends[1].neighbour==30&&ends[1].height==44,
+    const auto ends=turn.profileEnds(map),other=reverse.profileEnds(map);
+    check(ends[0].neighbour==30&&ends[0].height==44&&ends[1].neighbour==22&&ends[1].height==42&&
+          other[0].neighbour==22&&other[0].height==42&&other[1].neighbour==30&&other[1].height==44,
           "Mixed-direction graph labels do not match its ends");
     for(unsigned s=23;s<=29;++s){
         const auto& piece=map.pieces[s];
@@ -324,7 +337,7 @@ void bottomLeftBend(const fs::path& pack,const NativeStartupData& stock,
     reverse.flatten(hill);
     check(!turn.hasPins(hill),"Flatten left a bend pin");
     for(unsigned i=0;i<=66;++i){
-        const auto [s,p]=turn.pointAt(original,i);
+        const auto [s,p]=reverse.pointAt(original,i);
         check(hill.height(s,p)==std::lround(2+2.0*i/66),"Grade broke at a change in piece length");
     }
     turn.reset(hill);

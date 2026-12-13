@@ -63,10 +63,13 @@ Copy-Item tools/replay/tracks/little-ramp-raised.txt analysis/little-ramp-protot
 
 To edit the **bottom-left bend**, click **D16** and **Shift-click C12**.
 The graph spans 67 points on pieces 24–30, including both banked approaches.
-When the road doubles back, the graph reads left to right in driving order
-regardless of which end you selected first. Try **Shift-dragging** a point
-on **A15** (piece 27), then **Smooth** and **Test Drive**. The longest
-selection runs from **K16** to **E10** through the bend.
+The first piece sets the graph direction for the whole selection. Start at
+**J16**, extend to **D16**, then **B13** and the arrow keeps pointing left.
+Start a new selection at **B13** and it points right. Hover over the graph
+to see a white dot on the map at the corresponding point on the road.
+Try **Shift-dragging** a point on **A15** (piece 27), then **Smooth** and
+**Test Drive**. The longest selection runs from **K16** to **E10** through
+the bend.
 
 Each join has one shared point. Moving only the centre gives a rounded hill
 or dip. Drag past the graph to expand its scale. Both edges must stay between

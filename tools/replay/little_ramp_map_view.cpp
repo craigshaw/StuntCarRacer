@@ -55,7 +55,7 @@ std::optional<unsigned> LittleRampMapView::hit(const LittleRampMap& map,POINT p)
     return map.at((p.x-bounds_.left)/cell_,(p.y-bounds_.top)/cell_);
 }
 void LittleRampMapView::draw(HDC dc,RECT bounds,const LittleRampMap& map,const ElevationStretch& stretch,
-                             unsigned selected,std::optional<unsigned> hover){
+                             unsigned selected,std::optional<unsigned> hover,std::optional<LittleRampDraft::Point> marker){
     bounds_=bounds;
     cell_=(bounds.right-bounds.left)/16;
     if(cell_<=0)return;
@@ -76,14 +76,15 @@ void LittleRampMapView::draw(HDC dc,RECT bounds,const LittleRampMap& map,const E
         rectangle(dc,{bounds.left,y,bounds.right+1,y+1},colour);
     }
     // The detailed centre line follows the native bends and diagonals.
+    const auto screenPoint=[&](const MapSample& sample){
+        return POINT{bounds.left+std::lround(sample.x*cell_),bounds.top+std::lround(sample.y*cell_)};
+    };
     const int width=std::max(5,cell_*2/5);
     for(unsigned i=0;i<map.pieces.size();++i){
         const auto& piece=map.pieces[i];
         const auto colour=stretch.contains(i)?honey:editableSegment(i)?teal:RGB(197,213,221);
         std::vector<POINT> path;
-        for(const auto& sample:piece.samples){
-            path.push_back({bounds.left+std::lround(sample.x*cell_),bounds.top+std::lround(sample.y*cell_)});
-        }
+        for(const auto& sample:piece.samples)path.push_back(screenPoint(sample));
         if(i==gapSegment){
             for(unsigned j=0;j+1<path.size();j+=3)line(dc,{path[j],path[j+1]},2,colour);
             continue;
@@ -121,6 +122,20 @@ void LittleRampMapView::draw(HDC dc,RECT bounds,const LittleRampMap& map,const E
             InflateRect(&frame,-1,-1);
             FrameRect(dc,&frame,HBRUSH(GetStockObject(DC_BRUSH)));
         }
+    }
+    if(marker){
+        const auto [segment,sample]=*marker;
+        const auto pos=screenPoint(map.pieces.at(segment).samples.at(sample));
+        const int radius=std::clamp(cell_/5,3,6);
+        const auto oldBrush=SelectObject(dc,GetStockObject(DC_BRUSH));
+        const auto oldPen=SelectObject(dc,GetStockObject(NULL_PEN));
+        const auto dot=[&](int r,COLORREF colour){
+            SetDCBrushColor(dc,colour);
+            Ellipse(dc,pos.x-r,pos.y-r,pos.x+r+1,pos.y+r+1);
+        };
+        dot(radius+2,asphalt);
+        dot(radius,RGB(255,255,255));
+        SelectObject(dc,oldBrush);SelectObject(dc,oldPen);
     }
 }
 

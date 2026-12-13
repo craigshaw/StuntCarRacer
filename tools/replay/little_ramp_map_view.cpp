@@ -17,12 +17,17 @@ void line(HDC dc,const std::vector<POINT>& points,int width,COLORREF colour){
     Polyline(dc,points.data(),int(points.size()));
     SelectObject(dc,old);DeleteObject(pen);
 }
-int rise(const MapPiece& piece){
-    return int(piece.profile[piece.profile.size()/2]-piece.profile.front());
+// A crest can sit above both ends even on a net descent. Give the
+// larger interior feature priority over the overall grade on the map.
+double excursion(const MapPiece& piece){
+    const auto& p=piece.profile;
+    const auto limits=std::minmax_element(p.begin(),p.end());
+    const auto up=*limits.second-std::max(p.front(),p.back());
+    const auto down=std::min(p.front(),p.back())-*limits.first;
+    return up>=down?up:-down;
 }
-int hillSpacing(RECT rect){
-    return std::max(1L,(rect.bottom-rect.top-12)/(2*maximumHillSteps));
-}
+constexpr int graphInset=9;
+constexpr int graphPadding=8;
 }
 
 std::wstring cellName(const MapPiece& piece){
@@ -33,10 +38,14 @@ std::wstring pieceName(const LittleRampMap& map,unsigned segment){
     if(segment==landingSegment)return L"Landing";
     if(segment==gapSegment)return L"Jump gap";
     const auto& piece=map.pieces.at(segment);
-    if(straightSegment(segment)&&rise(piece))return rise(piece)>0?L"Hill":L"Dip";
     if(segment==map.startLine)return L"Start / finish";
     if(piece.bend)return piece.banked?L"Banked bend":L"Bend";
     if(piece.banked)return L"Banked straight";
+    if(straightSegment(segment)){
+        const auto feature=excursion(piece);
+        if(feature>0)return L"Hill";
+        if(feature<0)return L"Dip";
+    }
     if(piece.profile.front()<piece.profile.back())return L"Uphill";
     if(piece.profile.front()>piece.profile.back())return L"Downhill";
     return L"Straight";
@@ -45,7 +54,8 @@ std::optional<unsigned> LittleRampMapView::hit(const LittleRampMap& map,POINT p)
     if(!cell_||!PtInRect(&bounds_,p))return std::nullopt;
     return map.at((p.x-bounds_.left)/cell_,(p.y-bounds_.top)/cell_);
 }
-void LittleRampMapView::draw(HDC dc,RECT bounds,const LittleRampMap& map,unsigned selected,std::optional<unsigned> hover){
+void LittleRampMapView::draw(HDC dc,RECT bounds,const LittleRampMap& map,const ElevationStretch& stretch,
+                             unsigned selected,std::optional<unsigned> hover){
     bounds_=bounds;
     cell_=(bounds.right-bounds.left)/16;
     if(cell_<=0)return;
@@ -55,7 +65,7 @@ void LittleRampMapView::draw(HDC dc,RECT bounds,const LittleRampMap& map,unsigne
     };
     rectangle(dc,bounds,asphalt);
     for(unsigned i=0;i<map.pieces.size();++i){
-        const auto background=i==selected?RGB(141,76,38):i==hover?RGB(71,93,109):
+        const auto background=i==selected?RGB(141,76,38):stretch.contains(i)?RGB(93,63,40):i==hover?RGB(71,93,109):
             editableSegment(i)?RGB(35,91,89):RGB(38,53,66);
         rectangle(dc,tile(map.pieces[i]),background);
     }
@@ -69,7 +79,7 @@ void LittleRampMapView::draw(HDC dc,RECT bounds,const LittleRampMap& map,unsigne
     const int width=std::max(5,cell_*2/5);
     for(unsigned i=0;i<map.pieces.size();++i){
         const auto& piece=map.pieces[i];
-        const auto colour=i==selected?honey:editableSegment(i)?teal:RGB(197,213,221);
+        const auto colour=stretch.contains(i)?honey:editableSegment(i)?teal:RGB(197,213,221);
         std::vector<POINT> path;
         for(const auto& sample:piece.samples){
             path.push_back({bounds.left+std::lround(sample.x*cell_),bounds.top+std::lround(sample.y*cell_)});
@@ -83,8 +93,14 @@ void LittleRampMapView::draw(HDC dc,RECT bounds,const LittleRampMap& map,unsigne
     for(unsigned i=0;i<map.pieces.size();++i){
         const auto rect=tile(map.pieces[i]);
         const LONG x=rect.left+cell_/2,y=rect.top+cell_/2;
-        if(straightSegment(i)&&rise(map.pieces[i])){
-            const int direction=rise(map.pieces[i])>0?1:-1;
+        const auto& piece=map.pieces[i];
+        double rise=0;
+        if(i!=map.startLine&&straightSegment(i)){
+            rise=excursion(piece);
+            if(!rise)rise=piece.profile.back()-piece.profile.front();
+        }
+        if(rise){
+            const int direction=rise>0?1:-1;
             const int radius=std::max(3,cell_/5);
             line(dc,{{x-radius,y+direction*radius/2},{x,y-direction*radius/2},
                      {x+radius,y+direction*radius/2}},3,asphalt);
@@ -108,47 +124,133 @@ void LittleRampMapView::draw(HDC dc,RECT bounds,const LittleRampMap& map,unsigne
     }
 }
 
-int hillStepsAt(RECT rect,int y){
-    const int steps=std::lround(((rect.top+rect.bottom)/2-y)/double(hillSpacing(rect)));
-    return std::clamp(steps,-maximumHillSteps,maximumHillSteps);
+LittleRampDraft::Point elevationPointAt(RECT rect,const LittleRampMap& map,const ElevationStretch& stretch,int x){
+    const auto last=int(stretch.lastIndex());
+    const int index=MulDiv(x-rect.left-graphInset,last,rect.right-rect.left-2*graphInset);
+    return stretch.pointAt(map,unsigned(std::clamp(index,0,last)));
+}
+ElevationScale elevationScale(const LittleRampMap& map,const ElevationStretch& stretch){
+    ElevationScale scale;
+    if(!straightSegment(stretch.first()))return scale;
+    for(auto s=stretch.first();s<=stretch.last();++s){
+        const auto base=stockHeight(s);
+        for(auto h:map.pieces[s].profile){
+            const int offset=std::lround(h)-base;
+            scale.low=std::min(scale.low,offset);
+            scale.high=std::max(scale.high,offset);
+        }
+    }
+    // Leave some headroom once the road outgrows the fine-editing view.
+    const int margin=std::max(4,(scale.high-scale.low)/10);
+    if(scale.high>ElevationScale::initialExtent)scale.high+=margin;
+    if(scale.low< -ElevationScale::initialExtent)scale.low-=margin;
+    return scale;
+}
+int ElevationScale::yAt(RECT rect,int offset)const{
+    return rect.top+graphPadding+MulDiv(high-offset,rect.bottom-rect.top-2*graphPadding,high-low);
+}
+int ElevationScale::offsetAt(RECT rect,int y)const{
+    const int top=rect.top+graphPadding,bottom=rect.bottom-graphPadding;
+    const int linear=high-MulDiv(y-top,high-low,bottom-top);
+    // Mouse capture lets a single pull reach the full road height range.
+    // Keep the normal resolution inside the graph, accelerating outside it.
+    const int beyond=std::clamp(std::clamp(y,top,bottom)-y,-320,320);
+    return linear+beyond*std::abs(beyond)/80;
 }
 
-void drawElevation(HDC dc,RECT rect,const MapPiece& piece,bool straight){
+void drawElevation(HDC dc,RECT rect,const LittleRampMap& map,const ElevationStretch& stretch,
+                   const LittleRampDraft& draft,unsigned segment,unsigned selected,HFONT labelFont){
     rectangle(dc,rect,RGB(16,23,30));
+    const auto& piece=map.pieces[segment];
     if(piece.profile.empty())return;
+    const bool straight=straightSegment(segment);
     const auto limits=std::minmax_element(piece.profile.begin(),piece.profile.end());
     // Leave room for the maximum landing rise (90) without rescaling on each edit.
     const double floor=std::max(0.0,*limits.first-10);
     const double range=std::max(110.0,*limits.second-floor+8);
-    const LONG left=rect.left+9,right=rect.right-9,base=rect.bottom-4;
-    const LONG mid=(rect.top+rect.bottom)/2;
-    const int spacing=hillSpacing(rect);
+    const LONG left=rect.left+graphInset,right=rect.right-graphInset,base=rect.bottom-4;
+    const auto scale=elevationScale(map,stretch);
+    const auto last=straight?stretch.lastIndex():unsigned(piece.profile.size()-1);
+    const auto graphX=[&](unsigned index){return left+MulDiv(right-left,int(index),int(last));};
+    if(stretch.size()>1){
+        const auto old=SelectObject(dc,labelFont);
+        SetBkMode(dc,TRANSPARENT);
+        const auto stride=lastPoint(segment);
+        for(unsigned column=0;column<stretch.size();++column){
+            const auto part=stretch.segmentAt(map,column);
+            const auto a=graphX(column*stride),b=graphX((column+1)*stride);
+            const bool active=part==segment;
+            RECT label{a,rect.top-23,b,rect.top-2};
+            rectangle(dc,label,active?RGB(85,57,37):RGB(35,47,58));
+            if(active)rectangle(dc,{a,rect.top,b,base},RGB(32,33,34));
+            auto name=L"#"+std::to_wstring(part+1);
+            if(b-a>=110)name+=L"  "+cellName(map.pieces[part]);
+            SetTextColor(dc,active?honey:RGB(205,220,228));
+            DrawTextW(dc,name.c_str(),-1,&label,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
+            if(column){
+                const auto [s,p]=stretch.pointAt(map,column*stride);
+                const auto height=std::to_wstring(std::lround(map.pieces[s].profile[p]));
+                RECT value{a-18,label.top,a+18,label.bottom};
+                rectangle(dc,value,asphalt);
+                SetTextColor(dc,teal);
+                DrawTextW(dc,height.c_str(),-1,&value,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
+            }
+        }
+        SelectObject(dc,old);
+    }
     if(straight){
-        for(int i=-maximumHillSteps;i<=maximumHillSteps;i+=2){
-            const LONG y=mid-i*spacing;
+        int spacing=hillStepHeight;
+        while(scale.high-scale.low>spacing*10)spacing*=2;
+        for(int i=scale.low/spacing*spacing;i<=scale.high;i+=spacing){
+            const LONG y=scale.yAt(rect,i);
             rectangle(dc,{left,y,right,y+1},i?RGB(33,45,54):RGB(80,99,111));
         }
     }
     std::vector<POINT> points;
-    for(unsigned i=0;i<piece.profile.size();++i){
-        const LONG x=left+MulDiv(right-left,int(i),int(piece.profile.size()-1));
-        const LONG y=straight?mid-std::lround((piece.profile[i]-piece.profile.front())*spacing/hillStepHeight)
-                            :base-std::lround((base-rect.top-3)*(piece.profile[i]-floor)/range);
-        points.push_back({x,y});
+    for(unsigned column=0;column<stretch.size();++column){
+        const auto part=stretch.segmentAt(map,column);
+        const auto& road=map.pieces[part];
+        const auto offsets=straight?draft.profile(part):std::vector<int>{};
+        // The preceding column already emitted our first sample.
+        for(unsigned i=column?1:0;i<road.profile.size();++i){
+            const auto sample=road.graphIndex(i);
+            const LONG y=straight?scale.yAt(rect,offsets.at(sample))
+                                :base-std::lround((base-rect.top-3)*(road.profile[sample]-floor)/range);
+            points.push_back({graphX(unsigned(points.size())),y});
+        }
     }
-    points.push_back({right,base});points.push_back({left,base});
+    points.push_back({points.back().x,base});
+    points.push_back({points.front().x,base});
     const auto oldBrush=SelectObject(dc,GetStockObject(DC_BRUSH));
     const auto oldPen=SelectObject(dc,GetStockObject(NULL_PEN));
     SetDCBrushColor(dc,RGB(112,66,45));
     Polygon(dc,points.data(),int(points.size()));
     SelectObject(dc,oldBrush);SelectObject(dc,oldPen);
     points.resize(points.size()-2);
+    const auto activeIndex=straight?stretch.indexOf(map,segment,selected):0;
+    if(straight){
+        for(unsigned column=1;column<stretch.size();++column){
+            const auto x=graphX(column*lastPoint(segment));
+            rectangle(dc,{x,rect.top,x+1,rect.bottom-2},RGB(71,139,135));
+        }
+        const auto x=points.at(activeIndex).x;
+        rectangle(dc,{x,rect.top+2,x+1,rect.bottom-2},RGB(221,151,90));
+    }
     line(dc,points,2,honey);
     if(straight){
-        const LONG x=(left+right)/2,y=points[points.size()/2].y;
-        rectangle(dc,{x-5,y-5,x+6,y+6},asphalt);
-        rectangle(dc,{x-4,y-4,x+5,y+5},honey);
-        for(const auto edge:{left,right})rectangle(dc,{edge-2,mid-2,edge+3,mid+3},RGB(205,220,228));
+        const bool dense=right-left<LONG(last*13);
+        for(unsigned i=0;i<points.size();++i){
+            const auto [x,y]=points[i];
+            const auto [part,sample]=stretch.pointAt(map,i);
+            const bool join=sample==0||sample==lastPoint(part);
+            const bool set=draft.pinned(part,sample);
+            const int r=(i==activeIndex?5:join?4:3)-(dense?1:0);
+            const auto color=join?teal:set?honey:RGB(191,205,218);
+            if(i==activeIndex)rectangle(dc,{x-r-2,y-r-2,x+r+3,y+r+3},RGB(252,242,223));
+            rectangle(dc,{x-r-1,y-r-1,x+r+2,y+r+2},asphalt);
+            rectangle(dc,{x-r,y-r,x+r+1,y+r+1},color);
+            if(!set&&!join)rectangle(dc,{x-r+2,y-r+2,x+r-1,y+r-1},asphalt);
+        }
     }
 }
 } // namespace scr::replay

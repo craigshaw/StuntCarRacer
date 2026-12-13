@@ -125,7 +125,7 @@ void denseHeights(Ram& r,const TrackSegmentConfiguration& c,unsigned segment){
     r[0x1bb7a]=(c.format&0x80)?b(c.mode+1):0;
     const auto last=r.at(address(c.primaryOffset)+((c.format&0x80)?2*c.mode:c.mode));if(last&0x80)r[0x1bdd0+c.maximumDoubled]=0x80;
 }
-void cache(Ram& r,unsigned trackId,const std::array<bool,100>& retainMidpoints={}){
+void cache(Ram& r,unsigned trackId,const TrackProfileMask& retained={}){
     const auto count=r[0x1ca1a];std::fill_n(r.begin()+0x65e70,count,std::uint8_t(0x78));
     for(unsigned n=0;n<4;++n){const auto segment=r[0x65e30+trackId*8+n*2];if(segment&0x80)break;r.at(0x65e70+segment)=r[0x65e31+trackId*8+n*2];}
     auto write=0x7abdaU;putLong(r,0x66102,write);r[0x1bbc5]=0;
@@ -142,8 +142,7 @@ void cache(Ram& r,unsigned trackId,const std::array<bool,100>& retainMidpoints={
             if(!emit&&(r[0x1bdd0+c.maximumDoubled]&0x80)&&index==unsigned(c.maximumDoubled-4))emit=true;
             if(!emit&&(c.steeringFlags&0x80))emit=true;
             if(!emit&&d.primaryGeometry[segment]==0x25&&index==0x18)emit=true;
-            // Keep the centre sample (both centre samples for an odd number of strips).
-            if(retainMidpoints[segment]&&(index/4==c.mode/2u||index/4==(c.mode+1u)/2))emit=true;
+            if(index/4<16&&(retained[segment]&(1u<<(index/4))))emit=true;
             if(!emit){auto curve=w((word(r,0x1be70+index)>>1)-(w(word(r,0x1be70+index-4)+word(r,0x1be70+index+4))>>2));if(curve&0x8000)curve=w(-int(curve));emit=sw(curve)>=0x50;}
             if(!emit)continue;
             auto header=std::uint16_t(((flags&0x3f)<<8)|segment);if(!(c.steeringFlags&0x80))header|=word(r,0x66100);putWord(r,write,header);write+=2;
@@ -168,7 +167,7 @@ void initializeNativeTrack(NativeMemory& r,unsigned trackId){
     for(unsigned i=0;i<r[0x1ca1a];++i)r[0x1c280+r[0x1c588+i]]=b(i);
     cache(r,trackId);
 }
-void rebuildNativeTrackGeometryCache(NativeMemory& r,const std::array<bool,100>& retainMidpoints){
-    cache(r,r[0x1ca33],retainMidpoints);
+void rebuildNativeTrackGeometryCache(NativeMemory& r,const TrackProfileMask& retained){
+    cache(r,r[0x1ca33],retained);
 }
 } // namespace scr

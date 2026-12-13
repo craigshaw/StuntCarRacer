@@ -45,15 +45,18 @@ def run(viewer, pack, folder):
         send(0x202, 0, point)
 
     def point_at(index, height, last=8):
-        x = 412 + round((bounds.right - 41 - 412) * index / last)
-        return x | ((bounds.bottom - 142 - height * 2) << 16)
+        # A stretch uses the full panel width and adds a piece label row.
+        left, baseline = (41, 125) if last > 11 else (412, 142)
+        x = left + round((bounds.right - 41 - left) * index / last)
+        return x | ((bounds.bottom - baseline - height * 2) << 16)
 
-    def drag_profile(index, *heights, last=8):
+    def drag_profile(index, *heights, last=8, shift=False):
         points = [point_at(index, h, last) for h in heights]
-        send(0x201, 1, points[0])
+        flags = 5 if shift else 1
+        send(0x201, flags, points[0])
         for point in points[1:]:
-            send(0x200, 1, point)
-        send(0x202, 0, points[-1])
+            send(0x200, flags, point)
+        send(0x202, flags & 4, points[-1])
         send(0x000f)
 
     def check_drive(crest, landing, attempts):
@@ -104,8 +107,19 @@ def run(viewer, pack, folder):
         cell = min((bounds.right - 88) * 46 // 100 // 16, (bounds.bottom - 348) // 16)
         top = 104 + (bounds.bottom - 346 - 16 * cell) // 2
 
-        def select_cell(column, row):
-            click(32 + column * cell + cell // 2, top + row * cell + cell // 2)
+        def cell_at(column, row):
+            return (32 + column * cell + cell // 2) | ((top + row * cell + cell // 2) << 16)
+
+        def select_cell(column, row, shift=False):
+            point = cell_at(column, row)
+            send(0x201, 5 if shift else 1, point)  # MK_SHIFT | MK_LBUTTON
+            send(0x202, 4 if shift else 0, point)
+            send(0x000f)
+
+        def drag_cells(start, end):
+            send(0x201, 1, cell_at(*start))
+            send(0x200, 1, cell_at(*end))
+            send(0x202, 0, cell_at(*end))
             send(0x000f)
 
         select_cell(8, 5)  # Landing
@@ -292,6 +306,59 @@ def run(viewer, pack, folder):
         press(0x0d)  # Resume a full drive on the saved road
         assert draft.read_text().splitlines() == diagonal[:3] + [
             'point 19 1 -13', 'point 19 2 -2', 'point 21 1 7', 'point 32 1 -20', 'point 38 10 -12'], draft.read_text()
+        press(0x1b)
+        send(0x000f)
+        drag_cells((9, 15), (5, 15))  # J16 to F16: pieces 18..22, right to left
+        press(ord('R'))  # Clear the stretch, keeping both diagonals
+        outside = ['point 32 1 -20', 'point 38 10 -12']
+        drag_profile(20, 0, -10, 6, 15, last=40, shift=True)  # One hill across all five pieces
+        press(0x0d)
+        assert draft.read_text().splitlines() == diagonal[:3] + [
+            'point 19 1 6', 'point 20 1 12', 'point 20 5 15', 'point 21 1 12', 'point 22 1 6'] + outside
+        press(0x1b)
+        press(ord('Z'))  # One undo removes the whole hill
+        send(0x000f)
+        drag_profile(32, 0, 5, last=40)
+        drag_profile(24, 0, 10, last=40)
+        drag_profile(21, 6, 11, 13, last=40)
+        drag_profile(16, 0, 4, 7, last=40)
+        press(0x0d)
+        climb = ['point 19 1 5', 'point 20 1 10', 'point 20 4 13', 'point 21 1 7']
+        assert draft.read_text().splitlines() == diagonal[:3] + climb + outside, draft.read_text()
+        press(0x1b)
+        press(0xdd)  # From the shared join, one step right enters piece 20
+        press(0x27)
+        press(0x0d)
+        assert 'point 20 8 13' in draft.read_text().splitlines(), draft.read_text()
+        press(0x1b)
+        press(ord('Z'))
+        send(0x000f)
+        click(bounds.right - 90, 30)  # Reset stretch after returning from the drive
+        press(0x0d)
+        assert draft.read_text().splitlines() == diagonal[:3] + outside
+        press(0x1b)
+        send(0x000f)
+        select_cell(10, 3)  # Start a separate selection
+        press(ord('Z'))  # Undo restores all five pieces and the graph selection
+        press(ord('Y'))
+        press(ord('Z'))
+        send(0x000f)
+        select_cell(3, 10, shift=True)  # Cannot cross a bend to reach the diagonal
+        send(0x204, 2, point_at(24, 10, 40))
+        send(0x205, 0, point_at(24, 10, 40))
+        press(0x0d)
+        assert draft.read_text().splitlines() == diagonal[:3] + [climb[0]] + climb[2:] + outside
+        press(0x1b)
+        send(0x000f)
+        select_cell(4, 9)  # E10 to C12, selected in reverse
+        select_cell(2, 11, shift=True)
+        drag_profile(11, 0, 9, last=33)
+        drag_profile(22, -20, -15, last=33)
+        drag_cells((15, 9), (15, 10))  # P10 to P11, top to bottom
+        drag_profile(8, 0, -8, last=16)
+        press(0x0d)
+        assert draft.read_text().splitlines() == diagonal[:3] + ['point 8 1 -8', climb[0]] + climb[2:] + [
+            'point 31 1 9', 'point 32 1 -15', 'point 38 10 -12'], draft.read_text()
         send(0x10)  # WM_CLOSE
         assert process.wait(timeout=5) == 0
         result = json.loads(report.read_text())

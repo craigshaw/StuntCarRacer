@@ -48,26 +48,35 @@ Copy-Item tools/replay/tracks/little-ramp-raised.txt analysis/little-ramp-protot
    to right. For vertical roads, **Top** is on the left and **Bottom** on the
    right. Both ends show the adjoining piece number and height. Drag the left
    end of **J16** (piece 18) and the right end of **I16** (piece 19) follows.
-3. Drag any of the 9 points on a straight or 12 on a diagonal up to 20 units
-   above or below stock. Orange points are set by hand. Hollow points follow
-   the slope automatically. Moving only the centre gives a rounded hill or dip.
-   For a longer climb, set the left ends of **J16** and **I16** to **45** and
-   **50**. On **H16**, raise point **4** to **53** and set the left end to
-   **47**. **G16** slopes back down to the original road.
+3. **Drag across the map** from **J16** to **F16**, or click the first piece
+   and **Shift-click** the last. Pieces 18–22 share a single graph with 41
+   points. Teal numbers mark the height at each join. Drag a point to edit it
+   or **Shift-drag** the middle up to make one long hill. The change tapers
+   towards both ends. Shift-drag an end for a slope to the opposite end.
+   The 3D preview updates as you drag. Click one map piece to edit it alone.
 4. Choose **Test Drive** (**Enter**) to drive the complete draft from the grid.
    **Test Jump** (**J**) gives you a rolling start about four seconds before takeoff.
    Both tests save all edits to a supplied `-TrackDraft` file.
 5. Press **R** to repeat the same test or **Esc** to return to the same
-   point. **Back** leaves the editor and discards edits since the last test.
+   stretch and point. **Back** leaves the editor and discards edits since
+   the last test.
 
-Use **[** and **]** to move left and right on the graph, **− / +** or **← / →** to adjust by
-five units, or drag for single units. Right-click a point or press **Delete**
-to clear it. **Reset piece** (**R**) clears the piece including its shared ends.
+Each straight has 9 points, or 12 on a diagonal. Adjoining straights share
+one point at each join. Orange points are set by hand. Hollow points follow
+the slope automatically. Moving only the centre gives a rounded hill or dip.
+The limit is 20 units above or below stock. Selections stop at bends, ramps
+and other non-editable sections. The longest run is **K16** to **D16**.
+
+**Shift + PgUp / PgDn** extends or shrinks the selection. Use **[** and **]**
+to move along the graph, **− / +** or **← / →** to adjust by five units, or
+drag for single units. Right-click a point or press **Delete** to clear it.
+**R** resets the selected piece or stretch, including its shared ends.
 **Undo** (**Z**) and **Redo** (**Y**) cover one step or a whole drag, even
 after a test. **↑ / ↓** select **Takeoff** (G8) and **Landing** (I6), which
 still use steps 0 through 4. Other pieces are read-only.
 
 On a controller, **Y** opens the editor and **LB / RB** cycle through pieces.
+Hold **Y** while pressing **LB / RB** to extend or shrink the selection.
 D-pad up/down selects points on a straight or the ramps elsewhere. Left/right
 adjusts height. **X** tests the jump, **A** starts a full drive and **B** goes
 back. In the cockpit, **P** pauses. Restarting with **R** reloads the draft
@@ -102,9 +111,9 @@ Release preset and run `ctest --preset windows-release -R little_ramp -V`.
 The native test covers multi-piece climbs, joins, banking, the jump, a timed
 lap and crane recovery, with previews,
 cockpit images and traces under `build/windows/test-output/Release/little_ramp_draft_tests/`.
-The Python UI test uses a disposable draft in a hidden viewer. It checks map
-selection, dragging, undo/redo, reset, saved edits, the recorded approach,
-retry and returning to the editor.
+The Python UI test uses a disposable draft in a hidden viewer. It checks
+single pieces and stretches, shared joins, dragging, undo/redo, reset, saved
+edits, the recorded approach, retry and returning to the same selection.
 
 ## Crossing estimation proof
 

@@ -177,14 +177,67 @@ void graphOrientation(const fs::path& pack){
             check(piece.graphIndex(piece.graphIndex(k))==k,"Graph selection did not round trip");
     }
 }
+void stretchSelection(const scr::replay::LittleRampMap& map){
+    using namespace scr::replay;
+    for(const auto [first,last]:{LittleRampDraft::Point{6,7},{16,23},{29,31},{37,38}}){
+        ElevationStretch forward(first),backward(last);
+        check(forward.extend(last)&&backward.extend(first),"Cannot select full run of straights");
+        check(!forward.extend(last+1)&&!backward.extend(first-1),"Selection crossed an uneditable piece");
+        check(forward.first()==first&&forward.last()==last&&backward.tip()==first,"Invalid extension lost range");
+        const auto stride=lastPoint(first);
+        check(forward.lastIndex()==stride*(last-first+1),"Incorrect stretch length");
+        for(unsigned i=0;i<=forward.lastIndex();++i){
+            const auto [segment,sample]=forward.pointAt(map,i);
+            check(forward.contains(segment)&&sample<=stride&&forward.indexOf(map,segment,sample)==i,
+                  "Stretch handle did not round trip");
+            check(forward.pointAt(map,i)==backward.pointAt(map,i),"Selection direction changed the graph");
+        }
+        for(unsigned i=first;i<last;++i)
+            check(forward.indexOf(map,i,stride)==forward.indexOf(map,i+1,0),"Duplicated join on stretch");
+        check(forward.extend(first)&&forward.size()==1,"Cannot shrink to the anchor");
+    }
+    ElevationStretch range(17);
+    check(!range.extend(30)&&!range.extend(7)&&!range.extend(gapSegment),"Selection spanned separate runs");
+    check(range.extend(21)&&range.segmentAt(map,0)==21&&range.segmentAt(map,4)==17,"Wrong bottom-row order");
+    LittleRampDraft changes;
+    changes.setHeight(16,2,-7);
+    changes.setHeight(22,4,9);
+    const auto outside=changes;
+    check(!range.modified(changes),"Unrelated edit marked the stretch as modified");
+    changes.setHeight(17,0,5);
+    changes.setHeight(19,2,-10);
+    changes.setHeight(21,8,15);
+    check(range.modified(changes),"Did not detect modified stretch");
+    range.reset(changes);
+    check(changes==outside,"Reset left a join or erased an adjacent interior point");
+    range.shape(changes,19,4,15);
+    check(changes.height(17,0)==0&&changes.height(18,0)==6&&changes.height(19,0)==12&&
+          changes.height(19,4)==15&&changes.height(20,0)==12&&changes.height(21,0)==6&&changes.height(21,8)==0,
+          "Stretch drag should form a single hill between the outer edges");
+    check(changes.points.size()==outside.points.size()+5,"Stretch drag pinned automatic samples");
+    range.reset(changes);
+    changes.setHeight(17,4,5);
+    changes.setHeight(21,3,-19);
+    range.shape(changes,17,8,-10);
+    check(changes.pinned(17,4)&&changes.height(17,4)==0&&changes.height(21,3)==-20,"Lost a pin or exceeded height limits");
+    range.reset(changes);
+    range.shape(changes,21,8,-15);
+    check(changes.height(17,0)==0&&changes.height(18,0)==-3&&changes.height(21,8)==-15,
+          "Dragging the outer end did not give a continuous grade");
+    range.reset(changes);
+    check(changes==outside,"Stretch shaping moved an outside point");
+}
 void freeform(const fs::path& pack,const NativeStartupData& stock,const std::vector<ReplayInput>& inputs,const fs::path& out){
     using namespace scr::replay;
     const LittleRampMap original(*stock.memory);
+    stretchSelection(original);
+    ElevationStretch stretch(17);
+    check(stretch.extend(21)&&stretch.lastIndex()==40,"Expected 41 handles for pieces 18 to 22");
     LittleRampDraft climb;
-    climb.setHeight(17,8,5);
-    climb.setHeight(18,8,10);
-    climb.setHeight(19,3,13);
-    climb.setHeight(19,8,7);
+    for(const auto [index,offset]:{std::pair<unsigned,int>{32,5},{24,10},{21,13},{16,7}}){
+        const auto [segment,sample]=stretch.pointAt(original,index);
+        climb.setHeight(segment,sample,offset);
+    }
     check(climb.height(18,0)==5&&climb.height(19,0)==10&&climb.height(20,0)==7,"Missing shared endpoint");
     check(climb.height(19,5)<13&&climb.height(19,3)==13,"Off-centre peak was mirrored");
     auto reverse=climb;

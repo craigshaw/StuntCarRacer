@@ -60,6 +60,29 @@ struct LittleRampMap {
     std::optional<unsigned> at(int column,int row)const;
     std::array<ProfileEnd,2> profileEnds(unsigned segment)const;
 };
+
+// A single piece can be inspected anywhere. A range stays within one
+// uninterrupted run of editable straights, in either selection direction.
+class ElevationStretch {
+public:
+    explicit ElevationStretch(unsigned segment):anchor_(segment),tip_(segment){}
+    bool extend(unsigned segment);
+    unsigned tip()const{return tip_;}
+    unsigned first()const{return anchor_<tip_?anchor_:tip_;}
+    unsigned last()const{return anchor_>tip_?anchor_:tip_;}
+    unsigned size()const{return last()-first()+1;}
+    bool contains(unsigned segment)const{return segment>=first()&&segment<=last();}
+    bool modified(const LittleRampDraft&)const;
+    void reset(LittleRampDraft&)const;
+    void shape(LittleRampDraft&,unsigned segment,unsigned point,int height)const;
+    // Straight profile positions run from 0 to lastIndex() in map order.
+    unsigned lastIndex()const{return size()*lastPoint(first());}
+    unsigned segmentAt(const LittleRampMap&,unsigned column)const;
+    LittleRampDraft::Point pointAt(const LittleRampMap&,unsigned index)const;
+    unsigned indexOf(const LittleRampMap&,unsigned segment,unsigned point)const;
+private:
+    unsigned anchor_,tip_;
+};
 // The draft contains only authored adjustments. All geometry comes from the
 // user's validated pack and is changed only in this direct Practice world.
 runtime::NativeStartupData loadLittleRampDraft(const std::filesystem::path& pack,

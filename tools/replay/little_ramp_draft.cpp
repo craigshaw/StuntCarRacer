@@ -359,4 +359,54 @@ std::array<ProfileEnd,2> LittleRampMap::profileEnds(unsigned segment)const{
     if(piece.profileReversed())std::swap(entry,exit);
     return {entry,exit};
 }
+
+bool ElevationStretch::extend(unsigned segment){
+    if(!straightSegment(anchor_)||!straightSegment(segment))return false;
+    for(unsigned i=std::min(anchor_,segment);i<=std::max(anchor_,segment);++i)
+        if(!straightSegment(i)||lastPoint(i)!=lastPoint(anchor_))return false;
+    tip_=segment;
+    return true;
+}
+bool ElevationStretch::modified(const LittleRampDraft& draft)const{
+    for(unsigned i=first();i<=last();++i)if(draft.modified(i))return true;
+    return false;
+}
+void ElevationStretch::reset(LittleRampDraft& draft)const{
+    for(unsigned i=first();i<=last();++i)draft.reset(i);
+}
+void ElevationStretch::shape(LittleRampDraft& draft,unsigned segment,unsigned point,int height)const{
+    // Shift-drag moves the existing shape, tapering the adjustment to zero
+    // at the outer ends. Leave automatic samples free to follow their slope.
+    const auto stride=lastPoint(first());
+    const auto focus=(segment-first())*stride+point;
+    const auto last=lastIndex();
+    const int delta=height-draft.height(segment,point);
+    if(!delta)return;
+    for(unsigned i=1;i<last;++i){
+        const auto s=first()+i/stride,p=i%stride;
+        if(i==focus||(p&&!draft.pinned(s,p)))continue;
+        const auto amount=i<focus?interpolate(0,delta,i,focus):interpolate(delta,0,i-focus,last-focus);
+        if(!amount)continue;
+        const int value=std::clamp(draft.height(s,p)+amount,-maximumOffset,maximumOffset);
+        // A pin moved to zero must stay fixed while the next join moves.
+        if(p)draft.points.at({s,p})=value;
+        else draft.setHeight(s,p,value);
+    }
+    draft.setHeight(segment,point,height);
+}
+unsigned ElevationStretch::segmentAt(const LittleRampMap& map,unsigned column)const{
+    return map.pieces[first()].profileReversed()?last()-column:first()+column;
+}
+LittleRampDraft::Point ElevationStretch::pointAt(const LittleRampMap& map,unsigned index)const{
+    // Count each shared join once, as the entry of the next piece in
+    // driving order. Keep both outer handles inside the selected run.
+    const auto stride=lastPoint(first());
+    const auto distance=map.pieces[first()].profileReversed()?lastIndex()-index:index;
+    const auto offset=std::min(distance/stride,size()-1);
+    return {first()+offset,distance-offset*stride};
+}
+unsigned ElevationStretch::indexOf(const LittleRampMap& map,unsigned segment,unsigned point)const{
+    const auto distance=(segment-first())*lastPoint(first())+point;
+    return map.pieces[first()].profileReversed()?lastIndex()-distance:distance;
+}
 } // namespace scr::replay

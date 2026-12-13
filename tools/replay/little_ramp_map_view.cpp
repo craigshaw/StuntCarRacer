@@ -54,7 +54,8 @@ std::optional<unsigned> LittleRampMapView::hit(const LittleRampMap& map,POINT p)
     if(!cell_||!PtInRect(&bounds_,p))return std::nullopt;
     return map.at((p.x-bounds_.left)/cell_,(p.y-bounds_.top)/cell_);
 }
-void LittleRampMapView::draw(HDC dc,RECT bounds,const LittleRampMap& map,unsigned selected,std::optional<unsigned> hover){
+void LittleRampMapView::draw(HDC dc,RECT bounds,const LittleRampMap& map,const ElevationStretch& stretch,
+                             unsigned selected,std::optional<unsigned> hover){
     bounds_=bounds;
     cell_=(bounds.right-bounds.left)/16;
     if(cell_<=0)return;
@@ -64,7 +65,7 @@ void LittleRampMapView::draw(HDC dc,RECT bounds,const LittleRampMap& map,unsigne
     };
     rectangle(dc,bounds,asphalt);
     for(unsigned i=0;i<map.pieces.size();++i){
-        const auto background=i==selected?RGB(141,76,38):i==hover?RGB(71,93,109):
+        const auto background=i==selected?RGB(141,76,38):stretch.contains(i)?RGB(93,63,40):i==hover?RGB(71,93,109):
             editableSegment(i)?RGB(35,91,89):RGB(38,53,66);
         rectangle(dc,tile(map.pieces[i]),background);
     }
@@ -78,7 +79,7 @@ void LittleRampMapView::draw(HDC dc,RECT bounds,const LittleRampMap& map,unsigne
     const int width=std::max(5,cell_*2/5);
     for(unsigned i=0;i<map.pieces.size();++i){
         const auto& piece=map.pieces[i];
-        const auto colour=i==selected?honey:editableSegment(i)?teal:RGB(197,213,221);
+        const auto colour=stretch.contains(i)?honey:editableSegment(i)?teal:RGB(197,213,221);
         std::vector<POINT> path;
         for(const auto& sample:piece.samples){
             path.push_back({bounds.left+std::lround(sample.x*cell_),bounds.top+std::lround(sample.y*cell_)});
@@ -123,18 +124,20 @@ void LittleRampMapView::draw(HDC dc,RECT bounds,const LittleRampMap& map,unsigne
     }
 }
 
-unsigned elevationPointAt(RECT rect,const MapPiece& piece,int x){
-    const auto last=int(piece.profile.size())-1;
+LittleRampDraft::Point elevationPointAt(RECT rect,const LittleRampMap& map,const ElevationStretch& stretch,int x){
+    const auto last=int(stretch.lastIndex());
     const int index=MulDiv(x-rect.left-graphInset,last,rect.right-rect.left-2*graphInset);
-    return piece.graphIndex(unsigned(std::clamp(index,0,last)));
+    return stretch.pointAt(map,unsigned(std::clamp(index,0,last)));
 }
 int elevationOffsetAt(RECT rect,int y){
     const int offset=MulDiv((rect.top+rect.bottom)/2-y,2*maximumOffset,rect.bottom-rect.top-2*graphPadding);
     return std::clamp(offset,-maximumOffset,maximumOffset);
 }
 
-void drawElevation(HDC dc,RECT rect,const MapPiece& piece,const LittleRampDraft& draft,unsigned segment,unsigned selected){
+void drawElevation(HDC dc,RECT rect,const LittleRampMap& map,const ElevationStretch& stretch,
+                   const LittleRampDraft& draft,unsigned segment,unsigned selected,HFONT labelFont){
     rectangle(dc,rect,RGB(16,23,30));
+    const auto& piece=map.pieces[segment];
     if(piece.profile.empty())return;
     const bool straight=straightSegment(segment);
     const auto limits=std::minmax_element(piece.profile.begin(),piece.profile.end());
@@ -146,7 +149,34 @@ void drawElevation(HDC dc,RECT rect,const MapPiece& piece,const LittleRampDraft&
     const auto graphY=[&](int offset){
         return mid-MulDiv(offset,rect.bottom-rect.top-2*graphPadding,2*maximumOffset);
     };
-    const auto offsets=straight?draft.profile(segment):std::vector<int>{};
+    const auto last=straight?stretch.lastIndex():unsigned(piece.profile.size()-1);
+    const auto graphX=[&](unsigned index){return left+MulDiv(right-left,int(index),int(last));};
+    if(stretch.size()>1){
+        const auto old=SelectObject(dc,labelFont);
+        SetBkMode(dc,TRANSPARENT);
+        const auto stride=lastPoint(segment);
+        for(unsigned column=0;column<stretch.size();++column){
+            const auto part=stretch.segmentAt(map,column);
+            const auto a=graphX(column*stride),b=graphX((column+1)*stride);
+            const bool active=part==segment;
+            RECT label{a,rect.top-23,b,rect.top-2};
+            rectangle(dc,label,active?RGB(85,57,37):RGB(35,47,58));
+            if(active)rectangle(dc,{a,rect.top,b,base},RGB(32,33,34));
+            auto name=L"#"+std::to_wstring(part+1);
+            if(b-a>=110)name+=L"  "+cellName(map.pieces[part]);
+            SetTextColor(dc,active?honey:RGB(205,220,228));
+            DrawTextW(dc,name.c_str(),-1,&label,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
+            if(column){
+                const auto [s,p]=stretch.pointAt(map,column*stride);
+                const auto height=std::to_wstring(std::lround(map.pieces[s].profile[p]));
+                RECT value{a-15,label.top,a+15,label.bottom};
+                rectangle(dc,value,asphalt);
+                SetTextColor(dc,teal);
+                DrawTextW(dc,height.c_str(),-1,&value,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
+            }
+        }
+        SelectObject(dc,old);
+    }
     if(straight){
         for(int i=-maximumOffset;i<=maximumOffset;i+=hillStepHeight){
             const LONG y=graphY(i);
@@ -154,11 +184,17 @@ void drawElevation(HDC dc,RECT rect,const MapPiece& piece,const LittleRampDraft&
         }
     }
     std::vector<POINT> points;
-    for(unsigned i=0;i<piece.profile.size();++i){
-        const LONG x=left+MulDiv(right-left,int(piece.graphIndex(i)),int(piece.profile.size()-1));
-        const LONG y=straight?graphY(offsets.at(i))
-                            :base-std::lround((base-rect.top-3)*(piece.profile[i]-floor)/range);
-        points.push_back({x,y});
+    for(unsigned column=0;column<stretch.size();++column){
+        const auto part=stretch.segmentAt(map,column);
+        const auto& road=map.pieces[part];
+        const auto offsets=straight?draft.profile(part):std::vector<int>{};
+        // The preceding column already emitted our first sample.
+        for(unsigned i=column?1:0;i<road.profile.size();++i){
+            const auto sample=road.graphIndex(i);
+            const LONG y=straight?graphY(offsets.at(sample))
+                                :base-std::lround((base-rect.top-3)*(road.profile[sample]-floor)/range);
+            points.push_back({graphX(unsigned(points.size())),y});
+        }
     }
     points.push_back({points.back().x,base});
     points.push_back({points.front().x,base});
@@ -168,19 +204,26 @@ void drawElevation(HDC dc,RECT rect,const MapPiece& piece,const LittleRampDraft&
     Polygon(dc,points.data(),int(points.size()));
     SelectObject(dc,oldBrush);SelectObject(dc,oldPen);
     points.resize(points.size()-2);
+    const auto activeIndex=straight?stretch.indexOf(map,segment,selected):0;
     if(straight){
-        const auto x=points.at(selected).x;
+        for(unsigned column=1;column<stretch.size();++column){
+            const auto x=graphX(column*lastPoint(segment));
+            rectangle(dc,{x,rect.top,x+1,rect.bottom-2},RGB(71,139,135));
+        }
+        const auto x=points.at(activeIndex).x;
         rectangle(dc,{x,rect.top+2,x+1,rect.bottom-2},RGB(221,151,90));
     }
     line(dc,points,2,honey);
     if(straight){
+        const bool dense=right-left<LONG(last*13);
         for(unsigned i=0;i<points.size();++i){
             const auto [x,y]=points[i];
-            const bool join=i==0||i+1==points.size();
-            const bool set=draft.pinned(segment,i);
-            const int r=i==selected?5:join?4:3;
+            const auto [part,sample]=stretch.pointAt(map,i);
+            const bool join=sample==0||sample==lastPoint(part);
+            const bool set=draft.pinned(part,sample);
+            const int r=(i==activeIndex?5:join?4:3)-(dense?1:0);
             const auto color=join?teal:set?honey:RGB(191,205,218);
-            if(i==selected)rectangle(dc,{x-r-2,y-r-2,x+r+3,y+r+3},RGB(252,242,223));
+            if(i==activeIndex)rectangle(dc,{x-r-2,y-r-2,x+r+3,y+r+3},RGB(252,242,223));
             rectangle(dc,{x-r-1,y-r-1,x+r+2,y+r+2},asphalt);
             rectangle(dc,{x-r,y-r,x+r+1,y+r+1},color);
             if(!set&&!join)rectangle(dc,{x-r+2,y-r+2,x+r-1,y+r-1},asphalt);

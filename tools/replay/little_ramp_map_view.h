@@ -18,5 +18,11 @@ std::wstring cellName(const MapPiece&);
 void drawElevation(HDC,RECT,const LittleRampMap&,const ElevationStretch&,const LittleRampDraft&,
                    unsigned segment,unsigned selected,HFONT labelFont);
 LittleRampDraft::Point elevationPointAt(RECT,const LittleRampMap&,const ElevationStretch&,int x);
-int elevationOffsetAt(RECT,int y);
+struct ElevationScale {
+    static constexpr int initialExtent=20;
+    int low{-initialExtent},high{initialExtent};
+    int yAt(RECT,int offset)const;
+    int offsetAt(RECT,int y)const;
+};
+ElevationScale elevationScale(const LittleRampMap&,const ElevationStretch&);
 } // namespace scr::replay

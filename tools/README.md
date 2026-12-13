@@ -62,14 +62,20 @@ Copy-Item tools/replay/tracks/little-ramp-raised.txt analysis/little-ramp-protot
    the last test.
 
 Each straight has 9 points, or 12 on a diagonal. Adjoining straights share
-one point at each join. Orange points are set by hand. Hollow points follow
-the slope automatically. Moving only the centre gives a rounded hill or dip.
-The limit is 20 units above or below stock. Selections stop at bends, ramps
-and other non-editable sections. The longest run is **K16** to **D16**.
+one point at each join. Moving only the centre gives a rounded hill or dip.
+Drag past the top or bottom of the graph to expand its scale. Straight road
+heights run from ground level (16) to the car's height limit (1,000). Steep
+climbs can be impossible to drive. Spread them over several pieces with
+**Shift-drag**. The longest uninterrupted straight runs from **K16** to **D16**.
+
+Orange points are pinned. Select one and click **Unpin** to let it follow
+the slope again, like the hollow points. **Unpin all** (**U**) releases all
+orange points in the selection in one step, keeping the teal joins intact.
+Right-click or **Delete** clears a single point, including a shared join.
 
 **Shift + PgUp / PgDn** extends or shrinks the selection. Use **[** and **]**
 to move along the graph, **− / +** or **← / →** to adjust by five units, or
-drag for single units. Right-click a point or press **Delete** to clear it.
+**Ctrl + ← / →** for single units at any scale.
 **R** resets the selected piece or stretch, including its shared ends.
 **Undo** (**Z**) and **Redo** (**Y**) cover one step or a whole drag, even
 after a test. **↑ / ↓** select **Takeoff** (G8) and **Landing** (I6), which
@@ -87,9 +93,10 @@ E10 so the recorded steering still reaches the handoff. Later edits, including
 points inside E10 and the jump, remain active. The lap clock and recording
 include the approach.
 
-Ramp-only drafts keep `little-ramp-v1`. Centre-only edits in five-unit steps
-keep `little-ramp-v2` (for example, `straight 20 3` raises the centre by 15).
-Freeform drafts use `little-ramp-v3`. Each row such as `point 20 4 13` gives
+Ramp-only drafts keep `little-ramp-v1`. Centre-only edits of up to four
+five-unit steps keep `little-ramp-v2` (for example, `straight 20 3` raises
+the centre by 15). Larger or freeform edits use `little-ramp-v3`.
+Each row such as `point 20 4 13` gives
 the displayed piece and point numbers, both starting at 1 in driving order,
 then the signed offset from stock. A join between straights saves once as
 the next entry.
@@ -101,7 +108,8 @@ segments 33 and 35 (profiles `0x29` and `0x2a`, runtime addresses `0x1f557`
 and `0x1f563` for the supported pack). The native track builder constructs
 the road from that private copy, including the geometry for the preview.
 Flat straights normally share profile zero with other pieces. Each modified
-straight gets a private compact profile before race initialization. At a
+straight gets a private profile before race initialization. If either edge
+spans more than 127 units, both use the native 16-bit height format. At a
 read-only neighbour, the shared change tapers to zero at its far end. Both
 edges move equally to preserve banking. The distant mesh retains set points
 so shallow hills and dips survive the normal simplification.

@@ -8,7 +8,11 @@
 namespace scr::replay {
 inline constexpr unsigned jumpApproachSegment=31,takeoffSegment=33,gapSegment=34,landingSegment=35;
 inline constexpr int maximumRampSteps=4,maximumHillSteps=4,hillStepHeight=5;
-inline constexpr int maximumOffset=maximumHillSteps*hillStepHeight;
+// Ground contact is 0x1000 in wheel units. updateWorldPosition caps car Y at 1000.
+inline constexpr int groundHeight=16,maximumHeight=1000;
+inline constexpr int legacyHillOffset=maximumHillSteps*hillStepHeight;
+int stockHeight(unsigned segment);
+int clampOffset(unsigned segment,int offset);
 bool straightSegment(unsigned segment);
 unsigned lastPoint(unsigned segment);
 unsigned centrePoint(unsigned segment);
@@ -73,6 +77,8 @@ public:
     unsigned size()const{return last()-first()+1;}
     bool contains(unsigned segment)const{return segment>=first()&&segment<=last();}
     bool modified(const LittleRampDraft&)const;
+    bool hasPins(const LittleRampDraft&)const;
+    void unpinAll(LittleRampDraft&)const;
     void reset(LittleRampDraft&)const;
     void shape(LittleRampDraft&,unsigned segment,unsigned point,int height)const;
     // Straight profile positions run from 0 to lastIndex() in map order.

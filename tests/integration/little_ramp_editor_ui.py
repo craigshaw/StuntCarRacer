@@ -359,6 +359,64 @@ def run(viewer, pack, folder):
         press(0x0d)
         assert draft.read_text().splitlines() == diagonal[:3] + ['point 8 1 -8', climb[0]] + climb[2:] + [
             'point 31 1 9', 'point 32 1 -15', 'point 38 10 -12'], draft.read_text()
+        before = diagonal[:3] + ['point 8 1 -8']
+        after = ['point 31 1 9', 'point 32 1 -15', 'point 38 10 -12']
+        press(0x1b)
+        send(0x000f)
+        drag_cells((9, 15), (5, 15))
+        press(ord('R'))
+        send(0x000f)
+        # Pull beyond the original graph. The active gesture keeps its starting scale.
+        drag_profile(20, 0, 10, 20, 60, last=40, shift=True)
+        press(0x0d)
+        tall = ['point 19 1 56', 'point 20 1 112', 'point 20 5 140', 'point 21 1 112', 'point 22 1 56']
+        assert draft.read_text().splitlines() == before + tall + after, draft.read_text()
+        press(0x1b)
+        send(0x000f)
+        click(bounds.right - 480, 30)  # Unpin the peak, leaving the four shared joins
+        press(0x0d)
+        assert draft.read_text().splitlines() == before + tall[:2] + tall[3:] + after
+        press(0x1b)
+        press(ord('Z'))
+        press(0x0d)
+        assert draft.read_text().splitlines() == before + tall + after
+        press(0x1b)
+        press(ord('R'))
+        send(0x000f)
+        drag_profile(32, 0, 10, last=40)
+        drag_profile(28, 5, 13, last=40)
+        drag_profile(12, 0, -7, last=40)
+        click(bounds.right - 390, 30)  # Unpin all on pieces 18..22
+        press(0x0d)
+        assert draft.read_text().splitlines() == before + ['point 19 1 10'] + after, draft.read_text()
+        press(0x1b)
+        press(ord('Z'))
+        press(0x0d)
+        assert draft.read_text().splitlines() == before + ['point 19 1 10', 'point 19 5 13', 'point 21 5 -7'] + after
+        press(0x1b)
+        press(ord('U'))
+        press(0x0d)
+        assert draft.read_text().splitlines() == before + ['point 19 1 10'] + after
+        press(0x1b)
+        press(ord('R'))
+        send(0x000f)
+        select_cell(7, 15)
+        drag_profile(4, 0, 20, 160)  # Hit the physical ceiling, height 1,000
+        press(0x0d)
+        assert draft.read_text().splitlines() == before + ['point 20 5 960'] + after, draft.read_text()
+        press(ord('R'))
+        press(0x1b)
+        send(0x000f)
+        drag_profile(4, 16, 16)  # Click the rescaled handle without rounding its height
+        press(0x25)
+        press(0x0d)
+        assert draft.read_text().splitlines() == before + ['point 20 5 955'] + after
+        press(0x1b)
+        press(ord('R'))
+        send(0x000f)
+        drag_profile(4, 0, -60)  # Down to ground level, height 16
+        press(0x0d)
+        assert draft.read_text().splitlines() == before + ['point 20 5 -24'] + after
         send(0x10)  # WM_CLOSE
         assert process.wait(timeout=5) == 0
         result = json.loads(report.read_text())

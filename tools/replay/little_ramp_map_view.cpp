@@ -129,9 +129,33 @@ LittleRampDraft::Point elevationPointAt(RECT rect,const LittleRampMap& map,const
     const int index=MulDiv(x-rect.left-graphInset,last,rect.right-rect.left-2*graphInset);
     return stretch.pointAt(map,unsigned(std::clamp(index,0,last)));
 }
-int elevationOffsetAt(RECT rect,int y){
-    const int offset=MulDiv((rect.top+rect.bottom)/2-y,2*maximumOffset,rect.bottom-rect.top-2*graphPadding);
-    return std::clamp(offset,-maximumOffset,maximumOffset);
+ElevationScale elevationScale(const LittleRampMap& map,const ElevationStretch& stretch){
+    ElevationScale scale;
+    if(!straightSegment(stretch.first()))return scale;
+    for(auto s=stretch.first();s<=stretch.last();++s){
+        const auto base=stockHeight(s);
+        for(auto h:map.pieces[s].profile){
+            const int offset=std::lround(h)-base;
+            scale.low=std::min(scale.low,offset);
+            scale.high=std::max(scale.high,offset);
+        }
+    }
+    // Leave some headroom once the road outgrows the fine-editing view.
+    const int margin=std::max(4,(scale.high-scale.low)/10);
+    if(scale.high>ElevationScale::initialExtent)scale.high+=margin;
+    if(scale.low< -ElevationScale::initialExtent)scale.low-=margin;
+    return scale;
+}
+int ElevationScale::yAt(RECT rect,int offset)const{
+    return rect.top+graphPadding+MulDiv(high-offset,rect.bottom-rect.top-2*graphPadding,high-low);
+}
+int ElevationScale::offsetAt(RECT rect,int y)const{
+    const int top=rect.top+graphPadding,bottom=rect.bottom-graphPadding;
+    const int linear=high-MulDiv(y-top,high-low,bottom-top);
+    // Mouse capture lets a single pull reach the full road height range.
+    // Keep the normal resolution inside the graph, accelerating outside it.
+    const int beyond=std::clamp(std::clamp(y,top,bottom)-y,-320,320);
+    return linear+beyond*std::abs(beyond)/80;
 }
 
 void drawElevation(HDC dc,RECT rect,const LittleRampMap& map,const ElevationStretch& stretch,
@@ -145,10 +169,7 @@ void drawElevation(HDC dc,RECT rect,const LittleRampMap& map,const ElevationStre
     const double floor=std::max(0.0,*limits.first-10);
     const double range=std::max(110.0,*limits.second-floor+8);
     const LONG left=rect.left+graphInset,right=rect.right-graphInset,base=rect.bottom-4;
-    const LONG mid=(rect.top+rect.bottom)/2;
-    const auto graphY=[&](int offset){
-        return mid-MulDiv(offset,rect.bottom-rect.top-2*graphPadding,2*maximumOffset);
-    };
+    const auto scale=elevationScale(map,stretch);
     const auto last=straight?stretch.lastIndex():unsigned(piece.profile.size()-1);
     const auto graphX=[&](unsigned index){return left+MulDiv(right-left,int(index),int(last));};
     if(stretch.size()>1){
@@ -169,7 +190,7 @@ void drawElevation(HDC dc,RECT rect,const LittleRampMap& map,const ElevationStre
             if(column){
                 const auto [s,p]=stretch.pointAt(map,column*stride);
                 const auto height=std::to_wstring(std::lround(map.pieces[s].profile[p]));
-                RECT value{a-15,label.top,a+15,label.bottom};
+                RECT value{a-18,label.top,a+18,label.bottom};
                 rectangle(dc,value,asphalt);
                 SetTextColor(dc,teal);
                 DrawTextW(dc,height.c_str(),-1,&value,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
@@ -178,8 +199,10 @@ void drawElevation(HDC dc,RECT rect,const LittleRampMap& map,const ElevationStre
         SelectObject(dc,old);
     }
     if(straight){
-        for(int i=-maximumOffset;i<=maximumOffset;i+=hillStepHeight){
-            const LONG y=graphY(i);
+        int spacing=hillStepHeight;
+        while(scale.high-scale.low>spacing*10)spacing*=2;
+        for(int i=scale.low/spacing*spacing;i<=scale.high;i+=spacing){
+            const LONG y=scale.yAt(rect,i);
             rectangle(dc,{left,y,right,y+1},i?RGB(33,45,54):RGB(80,99,111));
         }
     }
@@ -191,7 +214,7 @@ void drawElevation(HDC dc,RECT rect,const LittleRampMap& map,const ElevationStre
         // The preceding column already emitted our first sample.
         for(unsigned i=column?1:0;i<road.profile.size();++i){
             const auto sample=road.graphIndex(i);
-            const LONG y=straight?graphY(offsets.at(sample))
+            const LONG y=straight?scale.yAt(rect,offsets.at(sample))
                                 :base-std::lround((base-rect.top-3)*(road.profile[sample]-floor)/range);
             points.push_back({graphX(unsigned(points.size())),y});
         }

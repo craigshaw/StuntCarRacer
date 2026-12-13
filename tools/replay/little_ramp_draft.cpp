@@ -16,21 +16,22 @@
 namespace scr::replay {
 namespace {
 namespace geometry=state::drawBridge;
-// Profile zero is shared by the flat straights, bends and jump gap. Assign
-// each solid flat straight its own unused slot in the private Little Ramp
-// database. Axis-aligned pieces need 9 samples, diagonals need 12.
-struct StraightSlot {unsigned segment,profile,last;};
+// Each start below reserves enough consecutive unused profile bytes in
+// Little Ramp's private database for two bytes per sample, including both
+// edges of the banked approaches. Stock profile zero stays shared and intact.
+struct StraightSlot {unsigned segment,profile,last;int height;};
 constexpr StraightSlot straights[]={
-    {6,0x2c,8},{7,0x2d,8},{16,0x2e,8},{17,0x2f,8},{18,0x30,8},{19,0x34,8},{20,0x35,8},
-    {21,0x36,8},{22,0x38,8},{23,0x39,8},
-    {29,0x31,11},{30,0x32,11},{31,0x33,11},{37,0x37,11},{38,0x42,11}
+    {6,0x2c,8,234},{7,0x2e,8,234},
+    {16,0x30,8,40},{17,0x35,8,40},{18,0x37,8,40},{19,0x38,8,40},
+    {20,0x3a,8,40},{21,0x3c,8,40},{22,0x3e,8,40},{23,0x40,8,40},
+    {29,0x32,11,40},{30,0x42,11,40},{31,0x49,11,40},{37,0x4f,11,40},{38,0x5c,11,40}
 };
 // At the ends of a run, blend the shared height into the adjoining stock
 // piece. Banked transitions need a separate private slot for each edge.
 struct Transition {unsigned segment,left,right;};
 constexpr Transition transitions[]={
-    {5,0x3a,0x3a},{8,0x3b,0x3b},{15,0x3c,0x3c},{24,0x3d,0x3e},
-    {28,0x54,0x55},{32,0x4c,0x4c},{36,0x59,0x59},{39,0x5f,0x60}
+    {5,0x44,0x44},{8,0x46,0x46},{15,0x5f,0x5f},{24,0x60,0x61},
+    {28,0x54,0x56},{32,0x4c,0x4c},{36,0x59,0x59},{39,0x0b,0x11}
 };
 
 LittleRampDraft::Point pointKey(unsigned segment,unsigned sample){
@@ -72,7 +73,7 @@ void validate(const LittleRampDraft& draft){
         throw std::invalid_argument("Little Ramp heights must be in the range 0..4");
     for(const auto& [key,value]:draft.points){
         const auto [segment,sample]=key;
-        if(key!=pointKey(segment,sample)||value < -maximumOffset||value>maximumOffset||
+        if(key!=pointKey(segment,sample)||value!=clampOffset(segment,value)||
            (!value&&(!sample||sample==lastPoint(segment))))
             throw std::invalid_argument("Invalid Little Ramp elevation point");
     }
@@ -93,37 +94,67 @@ void shapeStraights(NativeMemory& memory,const LittleRampDraft& draft){
         used[track.primaryGeometry[i]&0x7f]=true;
         used[track.alternateGeometry[i]&0x7f]=true;
     }
-    // Each sample is an unsigned value relative to a per-edge base. Rebase
-    // each edge independently so dips and banked transitions stay in range.
-    const auto writeEdge=[&](unsigned segment,unsigned slot,bool alternate,const std::vector<int>& delta){
-        auto& ids=alternate?track.alternateGeometry:track.primaryGeometry;
-        auto& base=(alternate?track.alternateBase:track.primaryBase)[segment];
-        const unsigned old=profileStart(memory,ids[segment]&0x7f);
-        const auto start=profileStart(memory,slot);
-        if(profileStart(memory,slot+1)<start+delta.size())
-            throw std::runtime_error("Little Ramp profile slot too short");
-        std::vector<int> heights;
-        for(unsigned i=0;i<delta.size();++i)
-            heights.push_back(compactHeight(memory.at(old+i))+delta[i]);
-        const int floor=*std::min_element(heights.begin(),heights.end());
-        for(unsigned i=0;i<heights.size();++i){
-            const bool edge=(memory[old+i]&0x80)||(i>0&&i+1<heights.size());
-            track.geometry.at(start-0x1ef82+i)=encodeSample(heights[i]-floor,edge);
+    // Both edges use the format bit of the primary profile. Reserve them
+    // together, checking every slot spanned by a wide (16-bit) profile.
+    const auto reserve=[&](unsigned slot,unsigned bytes){
+        const auto end=profileStart(memory,slot)+bytes;
+        while(true){
+            if(used.at(slot))throw std::runtime_error("Little Ramp height profile already in use");
+            used[slot]=true;
+            const auto next=profileStart(memory,slot+1);
+            if(next<=profileStart(memory,slot))throw std::runtime_error("Invalid Little Ramp profile span");
+            if(next>=end)break;
+            ++slot;
         }
-        ids[segment]=std::uint8_t(slot|(ids[segment]&0x80));
-        base=std::uint16_t(base+32*floor);
     };
     const auto apply=[&](unsigned segment,unsigned left,unsigned right,const std::vector<int>& delta){
         const auto c=loadTrackSegmentConfiguration(track,std::uint8_t(segment));
         if((c.format&0x80)||c.mode+1u!=delta.size()||(left==right&&c.primaryOffset!=c.alternateOffset))
             throw std::runtime_error("Unexpected Little Ramp edge geometry");
-        if(used.at(left)||used.at(right))throw std::runtime_error("Little Ramp height profile already in use");
-        used[left]=used[right]=true;
-        writeEdge(segment,left,false,delta);
-        writeEdge(segment,right,true,delta);
+        const auto edgeHeights=[&](unsigned offset){
+            std::vector<int> heights;
+            for(unsigned i=0;i<delta.size();++i)
+                heights.push_back(compactHeight(memory.at(offset+i))+delta[i]);
+            return heights;
+        };
+        const auto primary=edgeHeights(geometry::geometryAddress(c.primaryOffset));
+        const auto alternate=edgeHeights(geometry::geometryAddress(c.alternateOffset));
+        const auto needsWords=[](const std::vector<int>& heights){
+            const auto bounds=std::minmax_element(heights.begin(),heights.end());
+            return *bounds.second-*bounds.first>127;
+        };
+        const bool wide=needsWords(primary)||needsWords(alternate);
+        const auto bytes=unsigned(delta.size())*(wide?2:1);
+        reserve(left,bytes);
+        if(left!=right)reserve(right,bytes);
+        const auto writeEdge=[&](unsigned slot,bool second,const std::vector<int>& heights){
+            auto& id=(second?track.alternateGeometry:track.primaryGeometry)[segment];
+            auto& base=(second?track.alternateBase:track.primaryBase)[segment];
+            const auto old=profileStart(memory,id&0x7f);
+            auto out=profileStart(memory,slot)-0x1ef82;
+            const int floor=*std::min_element(heights.begin(),heights.end());
+            for(unsigned i=0;i<heights.size();++i){
+                const bool edge=(memory[old+i]&0x80)||(i>0&&i+1<heights.size());
+                const int height=heights[i]-floor;
+                const int absolute=base+32*heights[i];
+                if(absolute<32*groundHeight||absolute>32*maximumHeight)
+                    throw std::runtime_error("Little Ramp edge outside the driving height range");
+                if(wide){
+                    const unsigned word=(edge?0x8000u:0u)|unsigned(height*32);
+                    track.geometry.at(out++)=std::uint8_t(word>>8);
+                    track.geometry.at(out++)=std::uint8_t(word);
+                }else track.geometry.at(out++)=encodeSample(height,edge);
+            }
+            id=std::uint8_t(slot|(second?(id&0x80):(wide?0x80:0)));
+            base=std::uint16_t(base+32*floor);
+        };
+        writeEdge(left,false,primary);
+        writeEdge(right,true,alternate);
     };
-    for(const auto [segment,slot,last]:straights){
+    for(const auto [segment,slot,last,height]:straights){
         if(!draft.modified(segment))continue;
+        if(track.primaryBase[segment]!=height*32||track.alternateBase[segment]!=height*32)
+            throw std::runtime_error("Unexpected Little Ramp straight height");
         const auto delta=draft.profile(segment);
         for(unsigned i=1;i<last;++i)if(draft.pinned(segment,i))
             retained[segment]|=std::uint16_t(1u<<i);
@@ -150,6 +181,14 @@ void shapeStraights(NativeMemory& memory,const LittleRampDraft& draft){
 bool straightSegment(unsigned segment){
     for(const auto& slot:straights)if(slot.segment==segment)return true;
     return false;
+}
+int stockHeight(unsigned segment){
+    for(const auto& slot:straights)if(slot.segment==segment)return slot.height;
+    throw std::invalid_argument("Expected an editable Little Ramp straight");
+}
+int clampOffset(unsigned segment,int offset){
+    const int base=stockHeight(segment);
+    return std::clamp(offset,groundHeight-base,maximumHeight-base);
 }
 unsigned lastPoint(unsigned segment){
     for(const auto& slot:straights)if(slot.segment==segment)return slot.last;
@@ -205,7 +244,7 @@ void LittleRampDraft::setHeight(unsigned segment,unsigned sample,int value){
         return;
     }
     const auto key=pointKey(segment,sample);
-    if(value < -maximumOffset||value>maximumOffset)throw std::invalid_argument("Invalid straight height");
+    if(value!=clampOffset(segment,value))throw std::invalid_argument("Invalid straight height");
     if(!value){
         points.erase(key);
         if(!sample||sample==lastPoint(segment)||height(segment,sample)==0)return;
@@ -266,7 +305,7 @@ void saveLittleRampDraft(const std::filesystem::path& path,LittleRampDraft expec
         throw std::runtime_error("The draft file changed. Choose Back and press R to reload it before editing.");
     const bool legacy=std::all_of(draft.points.begin(),draft.points.end(),[](const auto& item){
         const auto [segment,sample]=item.first;
-        return sample==centrePoint(segment)&&item.second&&item.second%hillStepHeight==0;
+        return sample==centrePoint(segment)&&item.second&&std::abs(item.second)<=legacyHillOffset&&item.second%hillStepHeight==0;
     });
     std::string text=draft.points.empty()?"little-ramp-v1\n":legacy?"little-ramp-v2\n":"little-ramp-v3\n";
     text+="crest-steps "+std::to_string(draft.takeoff)+"\nlanding-steps "+std::to_string(draft.landing)+"\n";
@@ -371,6 +410,17 @@ bool ElevationStretch::modified(const LittleRampDraft& draft)const{
     for(unsigned i=first();i<=last();++i)if(draft.modified(i))return true;
     return false;
 }
+bool ElevationStretch::hasPins(const LittleRampDraft& draft)const{
+    if(!straightSegment(first()))return false;
+    for(const auto& [point,value]:draft.points)
+        if(contains(point.first)&&point.second&&point.second<lastPoint(point.first))return true;
+    return false;
+}
+void ElevationStretch::unpinAll(LittleRampDraft& draft)const{
+    if(!straightSegment(first()))return;
+    for(unsigned i=first();i<=last();++i)
+        for(unsigned p=1;p<lastPoint(i);++p)draft.release(i,p);
+}
 void ElevationStretch::reset(LittleRampDraft& draft)const{
     for(unsigned i=first();i<=last();++i)draft.reset(i);
 }
@@ -387,7 +437,7 @@ void ElevationStretch::shape(LittleRampDraft& draft,unsigned segment,unsigned po
         if(i==focus||(p&&!draft.pinned(s,p)))continue;
         const auto amount=i<focus?interpolate(0,delta,i,focus):interpolate(delta,0,i-focus,last-focus);
         if(!amount)continue;
-        const int value=std::clamp(draft.height(s,p)+amount,-maximumOffset,maximumOffset);
+        const int value=clampOffset(s,draft.height(s,p)+amount);
         // A pin moved to zero must stay fixed while the next join moves.
         if(p)draft.points.at({s,p})=value;
         else draft.setHeight(s,p,value);

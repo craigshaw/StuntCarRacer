@@ -45,12 +45,20 @@ struct MapPiece {
     bool bend,banked;
     std::vector<MapSample> samples;
     std::vector<double> profile;
+    // The graph follows map X, or map Y from top to bottom on vertical roads.
+    // The stored profile and point numbers always follow driving order.
+    bool vertical()const{return samples.front().x==samples.back().x;}
+    bool profileReversed()const;
+    // A reflection is its own inverse, so drawing and hit testing share this conversion.
+    unsigned graphIndex(unsigned index)const;
 };
+struct ProfileEnd {unsigned neighbour;double height;};
 struct LittleRampMap {
     explicit LittleRampMap(const runtime::NativeMemory&);
     std::vector<MapPiece> pieces;
     unsigned startLine{};
     std::optional<unsigned> at(int column,int row)const;
+    std::array<ProfileEnd,2> profileEnds(unsigned segment)const;
 };
 // The draft contains only authored adjustments. All geometry comes from the
 // user's validated pack and is changed only in this direct Practice world.

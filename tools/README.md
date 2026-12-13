@@ -44,21 +44,23 @@ Copy-Item tools/replay/tracks/little-ramp-raised.txt analysis/little-ramp-protot
 1. Click **Edit Draft** or press **E**. Click any of the 44 pieces on the
    16×16 map or use **PgUp / PgDn** to follow the course. The lower panel
    shows the selected piece’s grid cell, type and elevation profile.
-2. Select any of the 15 teal straights. The graph runs left to right in
-   driving order, with 9 points on a straight and 12 on a diagonal. Drag
-   any point up or down by up to 20 units from stock. Teal ends move the
-   adjoining road. Orange points are set by hand. Hollow points follow the
-   slope automatically. Moving only the centre gives a rounded hill or dip.
-3. Try a climb along the bottom row. Set the **J16** exit to **45**, then
-   the **I16** exit to **50**. On **H16**, raise point **4** to **53** and
-   set the exit to **47**. **G16** slopes back down to the original road.
+2. Select any of the 15 teal straights. The graph follows the map from left
+   to right. For vertical roads, **Top** is on the left and **Bottom** on the
+   right. Both ends show the adjoining piece number and height. Drag the left
+   end of **J16** (piece 18) and the right end of **I16** (piece 19) follows.
+3. Drag any of the 9 points on a straight or 12 on a diagonal up to 20 units
+   above or below stock. Orange points are set by hand. Hollow points follow
+   the slope automatically. Moving only the centre gives a rounded hill or dip.
+   For a longer climb, set the left ends of **J16** and **I16** to **45** and
+   **50**. On **H16**, raise point **4** to **53** and set the left end to
+   **47**. **G16** slopes back down to the original road.
 4. Choose **Test Drive** (**Enter**) to drive the complete draft from the grid.
    **Test Jump** (**J**) gives you a rolling start about four seconds before takeoff.
    Both tests save all edits to a supplied `-TrackDraft` file.
 5. Press **R** to repeat the same test or **Esc** to return to the same
    point. **Back** leaves the editor and discards edits since the last test.
 
-Use **[** and **]** to select points, **− / +** or **← / →** to adjust by
+Use **[** and **]** to move left and right on the graph, **− / +** or **← / →** to adjust by
 five units, or drag for single units. Right-click a point or press **Delete**
 to clear it. **Reset piece** (**R**) clears the piece including its shared ends.
 **Undo** (**Z**) and **Redo** (**Y**) cover one step or a whole drag, even
@@ -79,8 +81,9 @@ include the approach.
 Ramp-only drafts keep `little-ramp-v1`. Centre-only edits in five-unit steps
 keep `little-ramp-v2` (for example, `straight 20 3` raises the centre by 15).
 Freeform drafts use `little-ramp-v3`. Each row such as `point 20 4 13` gives
-the displayed piece and point numbers, both starting at 1, then the signed
-offset from stock. A join between straights saves once as the next entry.
+the displayed piece and point numbers, both starting at 1 in driving order,
+then the signed offset from stock. A join between straights saves once as
+the next entry.
 With `-TrackDraft`, drive recordings go under `analysis/little-ramp-prototype/drives/`.
 Practice runner drives cannot submit player records.
 

@@ -339,4 +339,24 @@ std::optional<unsigned> LittleRampMap::at(int column,int row)const{
         if(pieces[i].column==column&&pieces[i].row==row)return i;
     return std::nullopt;
 }
+
+bool MapPiece::profileReversed()const{
+    const auto& entry=samples.front();
+    const auto& exit=samples.back();
+    return vertical()?entry.y>exit.y:entry.x>exit.x;
+}
+unsigned MapPiece::graphIndex(unsigned index)const{
+    return profileReversed()?unsigned(profile.size()-1)-index:index;
+}
+std::array<ProfileEnd,2> LittleRampMap::profileEnds(unsigned segment)const{
+    const auto& piece=pieces.at(segment);
+    const auto count=unsigned(pieces.size());
+    const auto previous=(segment+count-1)%count,next=(segment+1)%count;
+    // The gap has no road surface. Its two labels describe the separate lips.
+    const bool gap=segment==gapSegment;
+    ProfileEnd entry{previous,gap?pieces[previous].profile.back():piece.profile.front()};
+    ProfileEnd exit{next,gap?pieces[next].profile.front():piece.profile.back()};
+    if(piece.profileReversed())std::swap(entry,exit);
+    return {entry,exit};
+}
 } // namespace scr::replay

@@ -123,10 +123,10 @@ void LittleRampMapView::draw(HDC dc,RECT bounds,const LittleRampMap& map,unsigne
     }
 }
 
-unsigned elevationPointAt(RECT rect,unsigned segment,int x){
-    const auto last=int(lastPoint(segment));
+unsigned elevationPointAt(RECT rect,const MapPiece& piece,int x){
+    const auto last=int(piece.profile.size())-1;
     const int index=MulDiv(x-rect.left-graphInset,last,rect.right-rect.left-2*graphInset);
-    return unsigned(std::clamp(index,0,last));
+    return piece.graphIndex(unsigned(std::clamp(index,0,last)));
 }
 int elevationOffsetAt(RECT rect,int y){
     const int offset=MulDiv((rect.top+rect.bottom)/2-y,2*maximumOffset,rect.bottom-rect.top-2*graphPadding);
@@ -155,12 +155,13 @@ void drawElevation(HDC dc,RECT rect,const MapPiece& piece,const LittleRampDraft&
     }
     std::vector<POINT> points;
     for(unsigned i=0;i<piece.profile.size();++i){
-        const LONG x=left+MulDiv(right-left,int(i),int(piece.profile.size()-1));
+        const LONG x=left+MulDiv(right-left,int(piece.graphIndex(i)),int(piece.profile.size()-1));
         const LONG y=straight?graphY(offsets.at(i))
                             :base-std::lround((base-rect.top-3)*(piece.profile[i]-floor)/range);
         points.push_back({x,y});
     }
-    points.push_back({right,base});points.push_back({left,base});
+    points.push_back({points.back().x,base});
+    points.push_back({points.front().x,base});
     const auto oldBrush=SelectObject(dc,GetStockObject(DC_BRUSH));
     const auto oldPen=SelectObject(dc,GetStockObject(NULL_PEN));
     SetDCBrushColor(dc,RGB(112,66,45));

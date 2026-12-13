@@ -351,7 +351,9 @@ private:
             case EditAction::PreviousPoint:case EditAction::NextPoint:{
                 if(!straightSegment(selectedSegment_))break;
                 const auto count=scr::replay::lastPoint(selectedSegment_)+1;
-                const auto step=action==EditAction::PreviousPoint?count-1:1;
+                const bool reversed=editor_->map.pieces[selectedSegment_].profileReversed();
+                const bool forward=(action==EditAction::NextPoint)!=reversed;
+                const auto step=forward?1:count-1;
                 selectedPoint_=(selectedPoint_+step)%count;
                 break;}
             case EditAction::Lower:case EditAction::Raise:case EditAction::Reset:case EditAction::Release:{
@@ -498,6 +500,41 @@ private:
             live_?L"ARROWS / WASD drive    SPACE boost    P pause    R reset    M mute    I smooth    F2 wireframe":L"SPACE play / pause     ← → step     HOME restart     I interpolation     W wireframe";
         text(dc,{32,client.bottom-24,client.right-32,client.bottom-5},hints,smallFont_,rgb(120,140,153));
     }
+    void paintElevationHeading(HDC dc,RECT heading,COLORREF colour,COLORREF muted){
+        const auto& map=editor_->map;
+        const auto& piece=map.pieces[selectedSegment_];
+        const auto [leftEnd,rightEnd]=map.profileEnds(selectedSegment_);
+        const auto label=[&](scr::replay::ProfileEnd end,bool left,bool compact){
+            std::wostringstream out;
+            if(piece.vertical())out<<(left?L"Top ":L"Bottom ");
+            const bool lip=end.neighbour==scr::replay::gapSegment;
+            out<<(lip?L"Gap ":compact?L"#":L"Piece ")<<end.neighbour+1;
+            out<<(lip?L"  ·  Lip ":compact?L" · H":L"  ·  Height ")<<end.height;
+            return out.str();
+        };
+        const auto width=[&](const std::wstring& value,HFONT font){
+            SIZE size{};
+            const auto old=SelectObject(dc,font);
+            GetTextExtentPoint32W(dc,value.c_str(),int(value.size()),&size);
+            SelectObject(dc,old);
+            return size.cx;
+        };
+        // Keep both endpoints visible first, then fit a direction cue between them.
+        for(bool compact:{false,true}){
+            const auto font=compact?smallFont_:buttonFont_;
+            const auto left=label(leftEnd,true,compact),right=label(rightEnd,false,compact);
+            RECT middle=heading;
+            middle.left+=width(left,font)+10;
+            middle.right-=width(right,font)+10;
+            if(!compact&&middle.left>middle.right)continue;
+            text(dc,heading,left,font,colour);
+            text(dc,heading,right,font,colour,DT_RIGHT|DT_SINGLELINE|DT_VCENTER);
+            const auto direction=piece.profileReversed()?L"←  Driving direction":L"Driving direction  →";
+            if(middle.right-middle.left>=width(direction,smallFont_))
+                text(dc,middle,direction,smallFont_,muted,DT_CENTER|DT_SINGLELINE|DT_VCENTER);
+            break;
+        }
+    }
     void paintEditor(HDC dc,RECT client){
         const auto ink=rgb(237,234,226),muted=rgb(167,184,196),accent=rgb(150,62,46);
         text(dc,{30,7,300,40},L"Little Ramp",titleFont_,ink);
@@ -543,7 +580,7 @@ private:
                  selectedSegment_==segment?rgb(255,186,96):rgb(99,207,192));
         };
         const int quick=top+side-40,mid=(split+right)/2;
-        text(dc,{split,quick-32,right,quick-5},hill?L"Teal ends move the adjoining road":L"Select a teal straight to shape the road",bodyFont_,rgb(99,207,192));
+        text(dc,{split,quick-32,right,quick-5},hill?L"Drag points to edit  ·  Right-click to clear":L"Select a teal straight to shape the road",bodyFont_,rgb(99,207,192));
         shortcut(EditAction::Takeoff,takeoffSegment,{split,quick,mid-5,quick+40},editor_->values.takeoff);
         shortcut(EditAction::Landing,landingSegment,{mid+5,quick,right,quick+40},editor_->values.landing);
 
@@ -569,7 +606,7 @@ private:
         }
         const RECT profile{403,panelTop+34,right,panelTop+130};
         hillGraph_=hill?profile:RECT{};
-        text(dc,{profile.left,panelTop+5,right,profile.top-2},hill?L"Drag points":L"Elevation",bodyFont_,muted);
+        paintElevationHeading(dc,{profile.left,panelTop+5,right,profile.top-2},hill?rgb(99,207,192):ink,muted);
         scr::replay::drawElevation(dc,profile,piece,draft,selectedSegment_,selectedPoint_);
         if(hill){
             const auto last=scr::replay::lastPoint(selectedSegment_);
@@ -583,10 +620,6 @@ private:
         }
         if(piece.profile.empty()){
             text(dc,profile,L"Gap",bodyFont_,muted,DT_CENTER|DT_SINGLELINE|DT_VCENTER);
-        }else{
-            auto ends=std::to_wstring(std::lround(piece.profile.front()))+L"  →  "+std::to_wstring(std::lround(piece.profile.back()));
-            if(hill)ends=L"Right-click clears point";
-            text(dc,{profile.left+95,panelTop+5,right,profile.top-2},ends,smallFont_,muted,DT_RIGHT|DT_SINGLELINE|DT_VCENTER);
         }
         const int actions=panelTop+139;
         button(EditAction::TestDrive,{32,actions,156,actions+36},L"Test Drive",true);
@@ -659,7 +692,7 @@ private:
         case WM_RBUTTONDOWN:{
             const POINT p{int(short(LOWORD(l))),int(short(HIWORD(l)))};
             if(editor_&&!dragStart_&&straightSegment(selectedSegment_)&&PtInRect(&hillGraph_,p)){
-                selectedPoint_=scr::replay::elevationPointAt(hillGraph_,selectedSegment_,p.x);
+                selectedPoint_=scr::replay::elevationPointAt(hillGraph_,editor_->map.pieces[selectedSegment_],p.x);
                 editAction(window,EditAction::Release);
             }
             return 0;}
@@ -667,7 +700,7 @@ private:
             if(editor_){
                 if(dragStart_)return 0;
                 if(straightSegment(selectedSegment_)&&PtInRect(&hillGraph_,p)){
-                    selectedPoint_=scr::replay::elevationPointAt(hillGraph_,selectedSegment_,p.x);
+                    selectedPoint_=scr::replay::elevationPointAt(hillGraph_,editor_->map.pieces[selectedSegment_],p.x);
                     dragStart_=editor_->values;
                     SetCapture(window);
                     const int current=dragStart_->height(selectedSegment_,selectedPoint_);

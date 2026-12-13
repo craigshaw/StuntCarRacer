@@ -226,9 +226,9 @@ def run(viewer, pack, folder):
         assert draft.read_text().splitlines() == ['little-ramp-v1', 'crest-steps 4', 'landing-steps 4']
         press(0x1b)
         send(0x000f)
-        select_cell(7, 15)  # H16, 9 points
-        drag_profile(2, 0, 8, 12)
-        drag_profile(8, 0, 3, 7)
+        select_cell(7, 15)  # H16 runs right to left, so point 3 is third from the right
+        drag_profile(6, 0, 8, 12)
+        drag_profile(0, 0, 3, 7)
         press(0x0d)
         shape = ['little-ramp-v3', 'crest-steps 4', 'landing-steps 4', 'point 20 3 12', 'point 21 1 7']
         assert draft.read_text().splitlines() == shape
@@ -236,7 +236,7 @@ def run(viewer, pack, folder):
         press(0x27)  # Still at the exit after the drive
         press(0x22)  # G16, the following piece
         send(0x000f)
-        drag_profile(0, 12, 8, 4, 9)  # Same join, edited from the other side
+        drag_profile(8, 12, 8, 4, 9)  # Same join on G16's right
         press(0x0d)
         assert draft.read_text().splitlines() == shape[:-1] + ['point 21 1 9']
         press(0x1b)
@@ -256,8 +256,8 @@ def run(viewer, pack, folder):
         press(0x1b)
         send(0x000f)
         select_cell(7, 15)
-        send(0x204, 2, point_at(2, 12))  # Right-click to release just one point
-        send(0x205, 0, point_at(2, 12))
+        send(0x204, 2, point_at(6, 12))  # Right-click to release just one point
+        send(0x205, 0, point_at(6, 12))
         select_cell(10, 3)  # K4, 12 points
         drag_profile(9, 0, -8, -12, last=11)
         drag_profile(11, 0, 5, last=11)
@@ -276,7 +276,22 @@ def run(viewer, pack, folder):
         assert check_jump(previous) == first_jump
         assert draft.read_text().splitlines() == diagonal[:4] + ['point 32 1 -20', 'point 38 10 -12']
         press(0x1b)
+        send(0x000f)
+        select_cell(9, 15)  # Piece 18, J16. Its left end faces 19.
+        drag_profile(0, 0, -11)
+        press(0x0d)
+        assert 'point 19 1 -11' in draft.read_text().splitlines(), draft.read_text()
+        press(0x1b)
+        send(0x000f)
+        select_cell(8, 15)  # Piece 19, I16. Its right end faces 18.
+        drag_profile(8, -11, -8)
+        press(0xdb)  # [ moves one point to the left on the graph
+        press(0x27)  # Raise by 5 from the interpolated height of -7
+        press(0xdd)  # ] moves right to the join again
+        press(0x25)  # Lower it by 5
         press(0x0d)  # Resume a full drive on the saved road
+        assert draft.read_text().splitlines() == diagonal[:3] + [
+            'point 19 1 -13', 'point 19 2 -2', 'point 21 1 7', 'point 32 1 -20', 'point 38 10 -12'], draft.read_text()
         send(0x10)  # WM_CLOSE
         assert process.wait(timeout=5) == 0
         result = json.loads(report.read_text())

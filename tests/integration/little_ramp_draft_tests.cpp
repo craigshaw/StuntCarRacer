@@ -140,6 +140,43 @@ void recovery(const NativeStartupData& draft,const std::vector<ReplayInput>& inp
     }
     throw std::runtime_error("No return to driving after the fall");
 }
+void graphOrientation(const fs::path& pack){
+    using namespace scr::replay;
+    LittleRampDraft draft{2,1};
+    // Pieces 18 and 19 run right to left across the bottom of the map.
+    draft.setHeight(17,0,-11);
+    draft.setHeight(18,8,-3);
+    const LittleRampMap map(*buildLittleRampDraft(pack,draft).memory);
+    const auto [jLeft,jRight]=map.profileEnds(17);
+    const auto [iLeft,iRight]=map.profileEnds(18);
+    check(jLeft.neighbour==18&&jLeft.height==40&&jRight.neighbour==16&&jRight.height==29,
+          "J16 should show piece 19 on the left and piece 17 on the right");
+    check(iLeft.neighbour==19&&iLeft.height==37&&iRight.neighbour==17&&iRight.height==jLeft.height,
+          "I16 should share its right end with J16's left end");
+    draft.setHeight(17,map.pieces[17].graphIndex(0),-11);
+    const LittleRampMap changed(*buildLittleRampDraft(pack,draft).memory);
+    check(changed.profileEnds(17)[0].height==29&&changed.profileEnds(18)[1].height==29&&
+          changed.profileEnds(18)[0].height==37,"Height edit moved the wrong end of I16");
+
+    check(map.pieces[6].vertical()&&!map.pieces[6].profileReversed(),"Vertical straight should read top to bottom");
+    check(!map.pieces[37].profileReversed()&&map.pieces[37].graphIndex(9)==9,"Diagonal should read left to right");
+    const auto gap=map.profileEnds(gapSegment);
+    check(gap[0].height==map.pieces[takeoffSegment].profile.back()&&gap[1].height==map.pieces[landingSegment].profile.front(),
+          "Gap labels should use the two lip heights");
+    const auto count=unsigned(map.pieces.size());
+    for(unsigned i=0;i<count;++i){
+        const auto& piece=map.pieces[i];
+        if(piece.profile.empty())continue;
+        const auto ends=map.profileEnds(i);
+        for(unsigned side=0;side<2;++side){
+            const auto sample=piece.graphIndex(side?unsigned(piece.profile.size()-1):0);
+            check(ends[side].height==piece.profile[sample]&&ends[side].neighbour==(sample?i+1:i+count-1)%count,
+                  "Graph label disagrees with the displayed endpoint");
+        }
+        for(unsigned k=0;k<piece.profile.size();++k)
+            check(piece.graphIndex(piece.graphIndex(k))==k,"Graph selection did not round trip");
+    }
+}
 void freeform(const fs::path& pack,const NativeStartupData& stock,const std::vector<ReplayInput>& inputs,const fs::path& out){
     using namespace scr::replay;
     const LittleRampMap original(*stock.memory);
@@ -354,6 +391,7 @@ int main(int argc,char** argv)try{
     drive(stock,copy,draft,inputs,out);
     recovery(draft,inputs,out);
     straights(argv[1],stock,inputs,out);
+    graphOrientation(argv[1]);
     freeform(argv[1],stock,inputs,out);
     writeDraft(local,2,1);
     const auto revised=loadLittleRampDraft(argv[1],local);

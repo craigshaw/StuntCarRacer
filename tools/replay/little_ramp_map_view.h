@@ -16,6 +16,6 @@ private:
 std::wstring pieceName(const LittleRampMap&,unsigned segment);
 std::wstring cellName(const MapPiece&);
 void drawElevation(HDC,RECT,const MapPiece&,const LittleRampDraft&,unsigned segment,unsigned selected);
-unsigned elevationPointAt(RECT,unsigned segment,int x);
+unsigned elevationPointAt(RECT,const MapPiece&,int x);
 int elevationOffsetAt(RECT,int y);
 } // namespace scr::replay

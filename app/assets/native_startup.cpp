@@ -15,12 +15,15 @@ NativeStartupData startNativeGame(const std::filesystem::path& pack){
     initializeNativeGameData(*memory);
     return {std::move(memory),std::move(assets.payload)};
 }
+void initializeNativePractice(NativeMemory& memory,unsigned trackId){
+    initializeNativeTrack(memory,trackId);
+    if(state::drawBridge::animate(memory).geometryUpdated)rebuildNativeTrackGeometryCache(memory);
+    initializeNativeRace(memory);
+}
 NativeStartupData startNativeRace(const std::filesystem::path& pack,unsigned trackId){
     if(trackId>=8)throw std::invalid_argument("Native track ID must be0..7");
     auto data=startNativeGame(pack);
-    initializeNativeTrack(*data.memory,trackId);
-    if(state::drawBridge::animate(*data.memory).geometryUpdated)rebuildNativeTrackGeometryCache(*data.memory);
-    initializeNativeRace(*data.memory);
+    initializeNativePractice(*data.memory,trackId);
     return data;
 }
 } // namespace scr::runtime

@@ -61,6 +61,9 @@ scr_test(player_data_layout_tests "native;unit;storage" "" "${test_output}/playe
 scr_test(software_renderer_tests "native;assets" "${SCR_TEST_PAYLOAD}" "${SCR_TEST_PAYLOAD}")
 
 if(WIN32)
+  scr_test(little_ramp_draft_tests "native;assets;timing" "${SCR_TEST_ASSET_PACK}"
+    "${SCR_TEST_ASSET_PACK}" "${PROJECT_SOURCE_DIR}/tools/replay/tracks/little-ramp-raised.txt"
+    "${PROJECT_SOURCE_DIR}/tests/replays/laps/little-ramp-raised.csv" "${test_output}/little_ramp_draft_tests")
   scr_test(native_multiplayer_store_tests "native;unit;storage" "" "${test_output}/native_multiplayer_store_tests")
   set_tests_properties(native_multiplayer_store_tests PROPERTIES RUN_SERIAL TRUE)
   scr_test(native_multiplayer_saved_session_tests "native;assets;storage;ui" "${SCR_TEST_ASSET_PACK}"
@@ -161,6 +164,12 @@ endif()
 # Python is a verification tool, never a dependency of the player executable.
 find_package(Python3 COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
+  if(WIN32 AND TARGET native_replay_viewer)
+    add_test(NAME little_ramp_editor_ui COMMAND "${Python3_EXECUTABLE}"
+      "${PROJECT_SOURCE_DIR}/tests/integration/little_ramp_editor_ui.py" "$<TARGET_FILE:native_replay_viewer>"
+      "${SCR_TEST_ASSET_PACK}" "${test_output}/little_ramp_editor_ui")
+    set_tests_properties(little_ramp_editor_ui PROPERTIES LABELS "native;assets;ui" SKIP_RETURN_CODE 77 TIMEOUT 45)
+  endif()
   add_test(NAME repository_asset_policy COMMAND "${Python3_EXECUTABLE}"
     "${PROJECT_SOURCE_DIR}/scripts/check_repository_assets.py" --worktree)
   foreach(suite asset_policy driving_replay_wrapper game_check_output replay_lap release_policy)

@@ -16,7 +16,7 @@ def identity(path):
 
 def sources():
     paths = {ROOT / 'CMakeLists.txt', Path(__file__).resolve(), ROOT / 'scripts/import_native_assets.py',
-             ROOT / 'tests/integration/native_startup_tests.cpp'}
+             ROOT / 'tests/integration/native_startup_tests.cpp', ROOT / 'tests/replays/laps/little-ramp-raised.csv'}
     for directory in ('src', 'app', 'tools/replay'):
         paths.update((ROOT / directory).rglob('*.cpp'))
         paths.update((ROOT / directory).rglob('*.h'))

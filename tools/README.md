@@ -29,6 +29,71 @@ Focus loss or controller disconnection pauses and requires explicit resume.
 The replay shortcut is `replay/Watch Native Replay.cmd`; original-game emulation
 tools live separately in [research/](research/README.md).
 
+### Little Ramp prototype
+
+Open stock Little Ramp with `.\scripts\start-native-race.ps1 -Track 0` to edit
+it for the current session. To keep edits between launches, open a working copy
+of the raised-crest draft. Run the copy command once from the repository root.
+
+```powershell
+New-Item -ItemType Directory -Force analysis/little-ramp-prototype | Out-Null
+Copy-Item tools/replay/tracks/little-ramp-raised.txt analysis/little-ramp-prototype/my-little-ramp.txt
+.\scripts\start-native-race.ps1 -TrackDraft .\analysis\little-ramp-prototype\my-little-ramp.txt
+```
+
+1. Click **Edit Draft** or press **E**. Click any of the 44 pieces on the
+   16×16 map or use **PgUp / PgDn** to follow the course. The lower panel
+   shows the selected piece’s grid cell, type and elevation profile.
+2. Try **H16** (piece 20), on the bottom row just left of the chequered
+   line. Drag the orange handle up to **+3** for a hill, or down for a dip.
+   All 15 flat straights, including diagonals, support **−4** through **+4**.
+   Each edit holds the ends level and updates the profile and 3D preview.
+3. Use **− / +** or **← / →** for single steps. **↑ / ↓** jump to **Takeoff**
+   (G8) and **Landing** (I6), which still use 0 through 4. Other pieces are
+   read-only. **Reset piece** (**R**) restores just this piece. **Undo** (**Z**)
+   and **Redo** (**Y**) cover one step or a whole drag, including after a test.
+4. Choose **Test Drive** (**Enter**) to drive the complete draft from the grid.
+   Accelerate along the starting straight to try the H16 hill. **Test Jump**
+   (**J**) gives you a rolling start about four seconds before takeoff.
+   Both tests save all edits to a supplied `-TrackDraft` file.
+5. Press **R** to repeat the same test or **Esc** to return to the selected
+   piece. **Back** leaves the editor and discards edits since the last test.
+
+On a controller, **Y** opens the editor, **LB / RB** cycle through pieces and
+the D-pad selects the ramps and adjusts the selected piece. **X** tests the jump, **A** starts
+a full drive and **B** goes back. In the cockpit, **P** pauses. Restarting
+with **R** reloads the draft file if one was supplied.
+
+Test Jump uses the original run-up from the start line through D11 so the
+recorded steering still reaches E10. This test leaves those earlier straights
+flat for the run. Edits from E10 onwards, including the jump, remain active.
+The lap clock and recording include the approach.
+
+All zeros reproduce stock Little Ramp. The example uses takeoff 2 and landing 0.
+Ramp-only drafts keep the `little-ramp-v1` format. A hill or dip saves as
+`little-ramp-v2` with one line per modified straight, using the displayed
+piece number and signed setting (for example, `straight 20 3`).
+With `-TrackDraft`, drive recordings go under `analysis/little-ramp-prototype/drives/`.
+Practice runner drives cannot submit player records.
+
+The draft adjusts the compact height profiles used by both road edges of
+segments 33 and 35 (profiles `0x29` and `0x2a`, runtime addresses `0x1f557`
+and `0x1f563` for the supported pack). The native track builder constructs
+the road from that private copy, including the geometry for the preview.
+Flat straights normally share profile zero with other pieces. Each modified
+straight gets a separate unused compact profile on both edges before race
+initialization. The first and last two samples stay level at the original
+height. The distant mesh retains the centre of each edited straight so even
+shallow hills and dips survive the normal simplification.
+
+Build `native_replay_viewer` and `little_ramp_draft_tests` with the Windows
+Release preset and run `ctest --preset windows-release -R little_ramp -V`.
+The native test covers the hill drive, isolated profiles, jump, timed lap and crane recovery, with previews,
+cockpit images and traces under `build/windows/test-output/Release/little_ramp_draft_tests/`.
+The Python UI test uses a disposable draft in a hidden viewer. It checks map
+selection, dragging, undo/redo, reset, saved edits, the recorded approach,
+retry and returning to the editor.
+
 ## Crossing estimation proof
 
 `scripts/check_native_timing.py` builds `native_timing_proof` and runs its CTest

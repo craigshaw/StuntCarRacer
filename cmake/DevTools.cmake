@@ -39,8 +39,20 @@ if(WIN32)
     target_compile_options(native_ghost_proof PRIVATE /W4 /utf-8 /permissive-)
     target_link_options(native_ghost_proof PRIVATE /STACK:8388608)
   endif()
-  add_executable(native_replay_viewer WIN32 tools/replay/native_replay_viewer.cpp
+  add_executable(native_replay_viewer WIN32 tools/replay/native_replay_viewer.cpp tools/replay/little_ramp_draft.cpp
+    tools/replay/little_ramp_map_view.cpp
     app/platform/windows/drive_input.cpp app/platform/windows/audio_output.cpp)
+  # Keep the recorded approach available when the runner starts outside the checkout.
+  set(jump_recording "${PROJECT_SOURCE_DIR}/tests/replays/laps/little-ramp-raised.csv")
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${jump_recording}")
+  file(READ "${jump_recording}" jump_controls)
+  file(CONFIGURE OUTPUT "${PROJECT_BINARY_DIR}/generated/little_ramp_controls.h" CONTENT [=[
+#pragma once
+namespace scr::replay {
+inline constexpr char littleRampControls[] = R"csv(@jump_controls@)csv";
+}
+]=] @ONLY)
+  target_include_directories(native_replay_viewer PRIVATE "${PROJECT_BINARY_DIR}/generated")
   target_link_libraries(native_replay_viewer PRIVATE scr_game user32 gdi32 shell32 xinput9_1_0 winmm)
   target_compile_features(native_replay_viewer PRIVATE cxx_std_17)
   target_compile_definitions(native_replay_viewer PRIVATE UNICODE _UNICODE)

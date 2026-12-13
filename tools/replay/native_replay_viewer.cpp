@@ -2,7 +2,13 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <shellapi.h>
+#include <xinput.h>
 #include "race/race_scene.h"
+#include "little_ramp_draft.h"
+#include "little_ramp_controls.h"
+#include "little_ramp_map_view.h"
+#include "presentation/native_track_preview.h"
+#include "state/replay_io.h"
 #include "platform/windows/drive_input.h"
 #include "platform/windows/audio_output.h"
 #include <algorithm>
@@ -19,7 +25,13 @@
 
 namespace {
 using Scene=scr::runtime::RaceScene;
+using scr::replay::LittleRampDraft;
+using scr::replay::takeoffSegment;
+using scr::replay::landingSegment;
+using scr::replay::editableSegment;
+using scr::replay::straightSegment;
 struct Options {
+    std::filesystem::path trackDraft;
     std::filesystem::path chip,payload,assetPack,inputs,reference,trace,report,framesDirectory,audioWav,recordingsDirectory=L"analysis/live-driving";
     std::vector<unsigned> snapshots;std::vector<double> smoothSnapshots;
     unsigned startTick{},track{},startupSteps=256;bool headless{},paused{},interpolate{true},live{};
@@ -65,13 +77,16 @@ Options parse(){
         else if(key==L"--audio-wav")o.audioWav=value;
         else if(key==L"--asset-pack"){o.assetPack=value;o.live=true;o.paused=true;}
         else if(key==L"--track")o.track=unsigned(std::stoul(value));
+        else if(key==L"--track-draft")o.trackDraft=value;
         else if(key==L"--steps")o.startupSteps=unsigned(std::stoul(value));
         else if(key==L"--start-tick")o.startTick=unsigned(std::stoul(value));else throw std::runtime_error("Unknown command-line option: "+utf8(key));
     }}catch(...){LocalFree(args);throw;}LocalFree(args);
     if((o.assetPack.empty()&&(o.chip.empty()||o.payload.empty()||((!o.live||o.headless)&&(o.inputs.empty()||o.reference.empty()))))||o.trace.empty()||o.report.empty())
         throw std::runtime_error("Use scripts/start-native-replay.ps1 to prepare the verified replay assets and trace");
+    if(!o.trackDraft.empty()&&(o.assetPack.empty()||o.track!=0))throw std::runtime_error("A Little Ramp draft requires --asset-pack and track 0");
     return o;
 }
+bool canEditDraft(const Options& options){return !options.assetPack.empty()&&options.track==0;}
 void report(const Options& o,const Scene* scene,const std::vector<ExportedFrame>& images,unsigned renderedFrames=0,const std::string& error={},const RenderCoverage& coverage={},const InterpolationCheck& smooth={},const std::vector<ExportedSmoothFrame>& smoothImages={}) {
     if(o.report.empty())return;
     std::filesystem::create_directories(o.report.parent_path());std::ofstream out(o.report);
@@ -103,7 +118,8 @@ void report(const Options& o,const Scene* scene,const std::vector<ExportedFrame>
        <<",\"elapsed_ms\":"<<smooth.milliseconds<<",\"snapshots\":[";
     for(unsigned n=0;n<smoothImages.size();++n){if(n)out<<',';const auto& image=smoothImages[n];
         out<<"{\"position\":"<<image.position<<",\"path\":"<<jsonString(image.path.generic_string())<<'}';}
-    out<<"]}";if(o.live&&scene)out<<",\n  \"live_recording\":"<<jsonString(scene->liveRecording().generic_string());
+    out<<"]}";if(o.live&&scene&&!scene->frames().empty())out<<",\n  \"live_recording\":"<<jsonString(scene->liveRecording().generic_string());
+    if(!o.trackDraft.empty())out<<",\n  \"track_draft\":"<<jsonString(utf8(o.trackDraft.wstring()));
     if(!error.empty())out<<",\n  \"error\":"<<jsonString(error);out<<"\n}\n";
 }
 HFONT makeFont(int size,int weight=FW_NORMAL){return CreateFontW(-size,0,0,0,weight,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,L"Segoe UI");}
@@ -131,18 +147,70 @@ void fill(HDC dc,RECT r,COLORREF color){auto brush=CreateSolidBrush(color);FillR
 void text(HDC dc,RECT r,const std::wstring& value,HFONT font,COLORREF color,UINT flags=DT_LEFT|DT_SINGLELINE|DT_VCENTER){
     auto previous=SelectObject(dc,font);SetBkMode(dc,TRANSPARENT);SetTextColor(dc,color);DrawTextW(dc,value.c_str(),int(value.size()),&r,flags);SelectObject(dc,previous);
 }
+void drawPixels(HDC dc,const RECT& area,const std::vector<std::uint32_t>& pixels,int rows=200){
+    BITMAPINFO info{};info.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);info.bmiHeader.biWidth=320;info.bmiHeader.biHeight=-rows;
+    info.bmiHeader.biPlanes=1;info.bmiHeader.biBitCount=32;info.bmiHeader.biCompression=BI_RGB;
+    SetStretchBltMode(dc,COLORONCOLOR);
+    StretchDIBits(dc,area.left,area.top,area.right-area.left,area.bottom-area.top,0,0,320,rows,pixels.data(),&info,DIB_RGB_COLORS,SRCCOPY);
+}
+struct DraftView {
+    LittleRampDraft values;
+    scr::runtime::NativeStartupData race;
+    scr::replay::LittleRampMap map;
+    scr::runtime::NativeTrackPreview preview;
+    DraftView(const std::filesystem::path& pack,LittleRampDraft draft):values(draft),
+        race(scr::replay::buildLittleRampDraft(pack,draft)),map(*race.memory){
+        preview.load(*race.memory);
+    }
+};
+enum class EditAction {Takeoff,Landing,Previous,Next,Lower,Raise,Reset,Undo,Redo,TestDrive,TestJump,Back,Count};
+struct HeightEdit {unsigned segment;int before,after;};
+enum class DriveMode {Practice,TestDrive,TestJump};
+
+void loadJumpTest(Scene& scene,const Options& options,const LittleRampDraft& values){
+    const auto jump=scr::replay::buildLittleRampDraft(options.assetPack,values.forJumpTest());
+    scene.loadNativeState(*jump.memory,jump.payload,options.recordingsDirectory);
+    // The first update on the approach diagonal gives about four seconds
+    // of live control before takeoff. Step the real race, including its clock,
+    // suspension and input recording, without presenting the preceding frames.
+    std::istringstream recording(scr::replay::littleRampControls);
+    for(const auto& input:scr::state::replay::loadInputs(recording)){
+        if(input.quit||!scene.stepLive(input.controls)||scene.liveTerminal())break;
+        const auto& frame=scene.frames().back();
+        const auto& progress=frame.nearInputs.progress;
+        if(frame.restarts)break;
+        // The initial crane drop sets the off-track flag until release.
+        if(progress.playerSegment==scr::replay::jumpApproachSegment&&!(progress.offTrackFlags&0x80)&&!progress.offRoadSide&&
+           frame.pose.averageWheelVelocity&&frame.forwardSpeed>0&&frame.forwardSpeed<0x8000)return;
+    }
+    throw std::runtime_error("The recorded drive could not reach the jump on this draft. Use Test Drive to start from the grid.");
+}
+void loadLiveScene(Scene& scene,const Options& options,LittleRampDraft& applied,DriveMode mode=DriveMode::Practice){
+    if(canEditDraft(options)){
+        const auto values=options.trackDraft.empty()?applied:scr::replay::readLittleRampDraft(options.trackDraft);
+        if(mode==DriveMode::TestJump)loadJumpTest(scene,options,values);
+        else{
+            auto draft=scr::replay::buildLittleRampDraft(options.assetPack,values);
+            scene.loadNativeState(*draft.memory,draft.payload,options.recordingsDirectory);
+        }
+        applied=values;
+    }else if(options.assetPack.empty())scene.loadLive(options.chip,options.payload,options.recordingsDirectory);
+    else scene.loadNative(options.assetPack,options.recordingsDirectory,options.track);
+}
 class Window {
 public:
-    Window(Scene& scene,const Options& options):scene_(scene),position_(std::min(options.startTick,unsigned(scene.frames().size()-1))),paused_(options.paused),interpolate_(options.interpolate),live_(options.live){
+    Window(std::unique_ptr<Scene>& scene,const Options& options,LittleRampDraft applied={}):scene_(scene),options_(options),position_(std::min(options.startTick,unsigned(scene->frames().size()-1))),paused_(options.paused),interpolate_(options.interpolate),live_(options.live),applied_(applied){
         titleFont_=makeFont(22,FW_SEMIBOLD);bodyFont_=makeFont(15);smallFont_=makeFont(13);buttonFont_=makeFont(15,FW_SEMIBOLD);
-        if(live_)audio_=std::make_unique<scr::runtime::WindowsAudioOutput>(scene_.audioSeed());
+        if(live_)audio_=std::make_unique<scr::runtime::WindowsAudioOutput>(scene_->audioSeed());
     }
     ~Window(){if(timer_)CloseHandle(timer_);DeleteObject(titleFont_);DeleteObject(bodyFont_);DeleteObject(smallFont_);DeleteObject(buttonFont_);}
     int run(HINSTANCE instance,int show){
         WNDCLASSEXW wc{};wc.cbSize=sizeof(wc);wc.hInstance=instance;wc.lpfnWndProc=procedure;wc.lpszClassName=L"StuntCarRacerNativeReplay";
         wc.hCursor=LoadCursorW(nullptr,IDC_ARROW);wc.hIcon=LoadIconW(nullptr,IDI_APPLICATION);RegisterClassExW(&wc);
         RECT rect{0,0,1024,800};AdjustWindowRect(&rect,WS_OVERLAPPEDWINDOW,FALSE);
-        auto window=CreateWindowExW(0,wc.lpszClassName,live_?L"Stunt Car Racer — Native driving":L"Stunt Car Racer — Native replay",WS_OVERLAPPEDWINDOW,CW_USEDEFAULT,CW_USEDEFAULT,rect.right-rect.left,rect.bottom-rect.top,nullptr,nullptr,instance,this);
+        std::wstring title=live_?L"Stunt Car Racer — Native driving":L"Stunt Car Racer — Native replay";
+        if(!options_.trackDraft.empty())title+=L" — "+options_.trackDraft.stem().wstring();
+        auto window=CreateWindowExW(0,wc.lpszClassName,title.c_str(),WS_OVERLAPPEDWINDOW,CW_USEDEFAULT,CW_USEDEFAULT,rect.right-rect.left,rect.bottom-rect.top,nullptr,nullptr,instance,this);
         if(!window)throw std::runtime_error("Cannot create the native replay window");
         // A one-shot high-resolution timer retains fractional60Hz deadlines;
         // WM_TIMER's millisecond/coalesced cadence was about39FPS on this host.
@@ -165,7 +233,7 @@ public:
                 if(live_)updateLive(window,delta);
                 else if(!paused_&&!dragging_){
                     position_+=delta*speeds_[speedIndex_]/scr::runtime::gameplayTickSeconds;
-                    if(position_>=scene_.frames().size()-1){position_=double(scene_.frames().size()-1);paused_=true;}
+                    if(position_>=scene_->frames().size()-1){position_=double(scene_->frames().size()-1);paused_=true;}
                     if(!IsIconic(window)){InvalidateRect(window,nullptr,FALSE);UpdateWindow(window);}
                 }
                 deadline+=period;
@@ -180,7 +248,18 @@ public:
         }
     }
 private:
-    Scene& scene_;double position_{};bool paused_{},dragging_{},wireframe_{},interpolate_{true},live_{};unsigned speedIndex_=1;
+    std::unique_ptr<Scene>& scene_;const Options& options_;double position_{};bool paused_{},dragging_{},wireframe_{},interpolate_{true},live_{};unsigned speedIndex_=1;
+    LittleRampDraft applied_;
+    unsigned selectedSegment_=takeoffSegment;
+    scr::replay::LittleRampMapView mapView_;
+    std::optional<unsigned> hoveredSegment_;
+    std::unique_ptr<DraftView> editor_;
+    std::array<RECT,unsigned(EditAction::Count)> editButtons_{};
+    std::vector<HeightEdit> undo_,redo_;
+    RECT hillGraph_{};
+    std::optional<int> dragStart_;
+    DriveMode driveMode_=DriveMode::Practice;
+    bool releasePad_{};
     scr::runtime::WindowsDriveInput driveInput_;
     scr::runtime::PolledDrivePad drivePad_;
     scr::runtime::DriveInputLatch driveLatch_;
@@ -194,24 +273,148 @@ private:
     unsigned presentedFrames_{};double framesPerSecond_{};
     HFONT titleFont_{},bodyFont_{},smallFont_{},buttonFont_{};RECT image_{},timeline_{};std::array<RECT,4> buttons_{};
     static constexpr double speeds_[4]{0.5,1,2,4};
-    unsigned index() const{return live_?1:std::min(unsigned(position_),unsigned(scene_.frames().size()-1));}
+    unsigned index() const{return live_?1:std::min(unsigned(position_),unsigned(scene_->frames().size()-1));}
     unsigned driveMask()const{
-        return scr::runtime::mapDriveControls({keys_['W']||keys_[VK_UP],keys_['S']||keys_[VK_DOWN],keys_['A']||keys_[VK_LEFT],keys_['D']||keys_[VK_RIGHT],keys_[VK_SPACE]},drivePad_.pad);
+        const scr::runtime::DriveKeys keyboard{keys_['W']||keys_[VK_UP],keys_['S']||keys_[VK_DOWN],keys_['A']||keys_[VK_LEFT],keys_['D']||keys_[VK_RIGHT],keys_[VK_SPACE]};
+        return scr::runtime::mapDriveControls(keyboard,releasePad_?scr::runtime::DrivePad{}:drivePad_.pad);
     }
-    void resetLive(){scene_.resetLive();driveClock_.reset();driveLatch_.clear();keys_.fill(false);paused_=false;resetFrameCounter();audio_->reset(scene_.audioSeed());audio_->setPlaying(true);}
+    void resetLive(HWND window){
+        driveLatch_.clear();keys_.fill(false);
+        paused_=true;audio_->setPlaying(false);
+        auto fresh=std::make_unique<Scene>();
+        auto values=applied_;
+        try{
+            loadLiveScene(*fresh,options_,values,driveMode_);
+        }
+        catch(const std::exception& e){MessageBoxA(window,e.what(),"Cannot reset Practice",MB_ICONWARNING|MB_OK);return;}
+        if(!(values==applied_)){undo_.clear();redo_.clear();}
+        applied_=values;
+        scene_.swap(fresh);
+        startDrive();
+    }
+    void startDrive(){
+        driveClock_.reset();driveLatch_.clear();keys_.fill(false);
+        last_=std::chrono::steady_clock::now();resetFrameCounter();
+        audio_->reset(scene_->audioSeed());
+        if(driveMode_==DriveMode::TestJump)audio_->submit(scene_->frames().back().audio);
+        paused_=false;audio_->setPlaying(true);
+    }
+    void editDraft(HWND window){
+        if(!canEditDraft(options_))return;
+        hoveredSegment_.reset();hillGraph_={};
+        paused_=true;driveLatch_.clear();keys_.fill(false);audio_->setPlaying(false);
+        try{editor_=std::make_unique<DraftView>(options_.assetPack,applied_);}
+        catch(const std::exception& e){MessageBoxA(window,e.what(),"Cannot open draft editor",MB_OK|MB_ICONWARNING);}
+        InvalidateRect(window,nullptr,FALSE);
+    }
+    void previewHeight(unsigned segment,int steps){
+        auto next=editor_->values;
+        if(next.steps(segment)==steps)return;
+        next.steps(segment)=steps;
+        editor_=std::make_unique<DraftView>(options_.assetPack,next);
+    }
+    void recordHeight(int before){
+        const auto after=editor_->values.steps(selectedSegment_);
+        if(before==after)return;
+        undo_.push_back({selectedSegment_,before,after});
+        redo_.clear();
+    }
+    void finishHillDrag(){
+        if(!dragStart_)return;
+        recordHeight(*dragStart_);
+        dragStart_.reset();
+    }
+    void dragHill(HWND window,int y){
+        try{
+            previewHeight(selectedSegment_,scr::replay::hillStepsAt(hillGraph_,y));
+        }catch(const std::exception& e){
+            finishHillDrag();ReleaseCapture();
+            MessageBoxA(window,e.what(),"Cannot adjust straight",MB_OK|MB_ICONWARNING);
+        }
+        InvalidateRect(window,nullptr,FALSE);
+    }
+    void editAction(HWND window,EditAction action){
+        if(dragStart_)return;
+        try{
+            switch(action){
+            case EditAction::Takeoff:selectedSegment_=takeoffSegment;break;
+            case EditAction::Landing:selectedSegment_=landingSegment;break;
+            case EditAction::Previous:case EditAction::Next:{
+                const auto count=unsigned(editor_->map.pieces.size());
+                const auto step=action==EditAction::Previous?count-1:1;
+                selectedSegment_=(selectedSegment_+step)%count;
+                break;}
+            case EditAction::Lower:case EditAction::Raise:case EditAction::Reset:{
+                if(!editableSegment(selectedSegment_))break;
+                const int before=editor_->values.steps(selectedSegment_);
+                const int height=action==EditAction::Reset?0:before+(action==EditAction::Raise?1:-1);
+                const bool hill=straightSegment(selectedSegment_);
+                previewHeight(selectedSegment_,std::clamp(height,hill?-scr::replay::maximumHillSteps:0,
+                                                         hill?scr::replay::maximumHillSteps:scr::replay::maximumRampSteps));
+                recordHeight(before);
+                break;}
+            case EditAction::Undo:case EditAction::Redo:{
+                const bool undo=action==EditAction::Undo;
+                auto& from=undo?undo_:redo_;
+                if(from.empty())break;
+                const auto edit=from.back();
+                previewHeight(edit.segment,undo?edit.before:edit.after);
+                selectedSegment_=edit.segment;
+                (undo?redo_:undo_).push_back(edit);
+                from.pop_back();
+                break;}
+            case EditAction::TestDrive:case EditAction::TestJump:{
+                const auto& draft=*editor_;
+                const bool jump=action==EditAction::TestJump;
+                auto fresh=std::make_unique<Scene>();
+                if(jump)loadJumpTest(*fresh,options_,draft.values);
+                else fresh->loadNativeState(*draft.race.memory,draft.race.payload,options_.recordingsDirectory);
+                const bool save=!options_.trackDraft.empty()&&!(draft.values==applied_);
+                if(save)scr::replay::saveLittleRampDraft(options_.trackDraft,applied_,draft.values);
+                applied_=draft.values;
+                scene_.swap(fresh);
+                driveMode_=jump?DriveMode::TestJump:DriveMode::TestDrive;
+                editor_.reset();releasePad_=true;startDrive();
+                break;}
+            case EditAction::Back:
+                if(!(editor_->values==applied_)){undo_.clear();redo_.clear();}
+                editor_.reset();break;
+            case EditAction::Count:break;
+            }
+        }catch(const std::exception& e){MessageBoxA(window,e.what(),"Little Ramp editor",MB_OK|MB_ICONWARNING);}
+        InvalidateRect(window,nullptr,FALSE);
+    }
     void updateLive(HWND window,double elapsed){
-        const bool connected=drivePad_.pad.connected;drivePad_=driveInput_.poll();const bool focused=GetForegroundWindow()==window;
+        const auto previousPad=drivePad_.pad;drivePad_=driveInput_.poll();const bool focused=GetForegroundWindow()==window;
+        const auto pressed=previousPad.connected?(drivePad_.pad.buttons&~previousPad.buttons):0;
+        if(releasePad_&&!scr::runtime::mapDriveControls({},drivePad_.pad))releasePad_=false;
         if(drivePad_.disconnected){paused_=true;driveLatch_.clear();keys_.fill(false);}
-        if(focused&&drivePad_.resetPressed)resetLive();else if(focused&&drivePad_.pausePressed)toggle();
+        if(editor_){
+            if(focused){
+                if(pressed&XINPUT_GAMEPAD_DPAD_UP)editAction(window,EditAction::Takeoff);
+                else if(pressed&XINPUT_GAMEPAD_DPAD_DOWN)editAction(window,EditAction::Landing);
+                else if(pressed&XINPUT_GAMEPAD_DPAD_LEFT)editAction(window,EditAction::Lower);
+                else if(pressed&XINPUT_GAMEPAD_DPAD_RIGHT)editAction(window,EditAction::Raise);
+                else if(pressed&XINPUT_GAMEPAD_LEFT_SHOULDER)editAction(window,EditAction::Previous);
+                else if(pressed&XINPUT_GAMEPAD_RIGHT_SHOULDER)editAction(window,EditAction::Next);
+                else if(pressed&XINPUT_GAMEPAD_A)editAction(window,EditAction::TestDrive);
+                else if(pressed&XINPUT_GAMEPAD_X)editAction(window,EditAction::TestJump);
+                else if(pressed&XINPUT_GAMEPAD_B)editAction(window,EditAction::Back);
+            }
+            if(previousPad.connected!=drivePad_.pad.connected)InvalidateRect(window,nullptr,FALSE);
+            return;
+        }
+        if(focused&&canEditDraft(options_)&&(pressed&XINPUT_GAMEPAD_Y)){editDraft(window);return;}
+        if(focused&&drivePad_.resetPressed)resetLive(window);else if(focused&&drivePad_.pausePressed)toggle();
         if(!paused_&&focused){
             driveLatch_.sample(driveMask());const auto steps=driveClock_.advance(elapsed);
             for(unsigned n=0;n<steps;++n){
-                if(!scene_.stepLive(driveLatch_.consume())){paused_=true;break;}
-                audio_->submit(scene_.frames().back().audio);
-                if(scene_.liveTerminal()){paused_=true;break;}
+                if(!scene_->stepLive(driveLatch_.consume())){paused_=true;break;}
+                audio_->submit(scene_->frames().back().audio);
+                if(scene_->liveTerminal()){paused_=true;break;}
             }
             InvalidateRect(window,nullptr,FALSE);UpdateWindow(window);
-        }else if(connected!=drivePad_.pad.connected||drivePad_.pausePressed||drivePad_.resetPressed){InvalidateRect(window,nullptr,FALSE);UpdateWindow(window);}
+        }else if(previousPad.connected!=drivePad_.pad.connected||drivePad_.pausePressed||drivePad_.resetPressed){InvalidateRect(window,nullptr,FALSE);UpdateWindow(window);}
         audio_->setPlaying(!paused_&&focused);
     }
     void layout(int width,int height){
@@ -229,37 +432,7 @@ private:
         PAINTSTRUCT ps{};auto target=BeginPaint(window,&ps);RECT client{};GetClientRect(window,&client);layout(client.right,client.bottom);
         auto dc=CreateCompatibleDC(target);auto bitmap=CreateCompatibleBitmap(target,std::max(1L,client.right),std::max(1L,client.bottom));auto oldBitmap=SelectObject(dc,bitmap);
         fill(dc,client,rgb(16,20,25));fill(dc,{0,0,client.right,64},rgb(23,29,36));fill(dc,{0,63,client.right,65},rgb(48,56,65));
-        text(dc,{30,9,client.right-30,39},L"STUNT CAR RACER",titleFont_,rgb(244,232,213));
-        const auto subtitle=live_?(interpolate_?L"Live driving  ·  60 FPS  ·  Physics 8.33 Hz":L"Live driving  ·  Exact ticks  ·  Physics 8.33 Hz"):(interpolate_?L"60 FPS interpolation  ·  Verified physics 8.33 Hz":L"Exact ticks  ·  Verified physics 8.33 Hz");
-        text(dc,{31,37,client.right-230,58},subtitle,smallFont_,rgb(158,175,186));
-        const auto& frame=scene_.frames()[index()];std::wostringstream right;
-        right<<L"Lap "<<std::max(1u,std::min(3u,unsigned(frame.lapCounter)))<<L" / 3     "<<time(frame);
-        text(dc,{client.right-320,10,client.right-30,43},right.str(),bodyFont_,rgb(214,224,229),DT_RIGHT|DT_SINGLELINE|DT_VCENTER);
-        std::wostringstream performance;
-        if(paused_)performance<<L"— FPS · paused";
-        else if(framesPerSecond_==0)performance<<L"— FPS";
-        else performance<<std::fixed<<std::setprecision(1)<<framesPerSecond_<<L" FPS";
-        text(dc,{client.right-220,37,client.right-30,58},performance.str(),smallFont_,rgb(158,175,186),DT_RIGHT|DT_SINGLELINE|DT_VCENTER);
-        const auto& pixels=live_?scene_.renderLive(driveClock_.fraction(),wireframe_,interpolate_):(interpolate_?scene_.renderInterpolated(position_,wireframe_):scene_.render(index(),wireframe_));
-        BITMAPINFO info{};info.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);info.bmiHeader.biWidth=320;info.bmiHeader.biHeight=-200;info.bmiHeader.biPlanes=1;info.bmiHeader.biBitCount=32;info.bmiHeader.biCompression=BI_RGB;
-        SetStretchBltMode(dc,COLORONCOLOR);StretchDIBits(dc,image_.left,image_.top,image_.right-image_.left,image_.bottom-image_.top,0,0,320,200,pixels.data(),&info,DIB_RGB_COLORS,SRCCOPY);
-        if(frame.action==2){
-            RECT overlay{image_.left+image_.right/2-image_.left/2-140,image_.top+26,image_.left+image_.right/2-image_.left/2+140,image_.top+72};
-            fill(dc,overlay,rgb(22,27,32));text(dc,overlay,L"RACE COMPLETE",buttonFont_,rgb(246,220,151),DT_CENTER|DT_SINGLELINE|DT_VCENTER);
-        }
-        if(live_)text(dc,{32,timeline_.top-5,client.right-32,timeline_.bottom+8},drivePad_.pad.connected?L"Xbox controller connected  ·  Stick / D-pad steer  ·  RT gas  ·  LT brake  ·  A boost":L"Keyboard ready  ·  Arrows / WASD drive  ·  SPACE boost  ·  Xbox controller: disconnected",smallFont_,rgb(182,199,205));
-        else{
-            fill(dc,timeline_,rgb(47,57,68));RECT progress=timeline_;progress.right=progress.left+int((progress.right-progress.left)*position_/double(scene_.frames().size()-1));fill(dc,progress,rgb(187,84,61));
-            const int marker=progress.right;fill(dc,{marker-2,timeline_.top-3,marker+3,timeline_.bottom+3},rgb(247,225,196));
-        }
-        const std::array<std::wstring,4> labels{paused_?(live_?L"Drive":L"Play"):L"Pause",live_?L"Reset":L"Restart",live_?(interpolate_?L"Smooth":L"Exact ticks"):L"Step",std::array<std::wstring,4>{L"0.5×",L"1×",L"2×",L"4×"}[speedIndex_]};
-        for(unsigned n=0;n<(live_?3u:4u);++n){fill(dc,buttons_[n],n==0?rgb(150,62,46):rgb(38,47,57));text(dc,buttons_[n],labels[n],buttonFont_,rgb(237,234,226),DT_CENTER|DT_SINGLELINE|DT_VCENTER);}
-        std::wostringstream details;if(live_){
-            const auto error=audio_->error();
-            details<<L"Update "<<scene_.liveTicks()<<L"   ·   "<<(error.empty()?(muted_?L"Muted":L"Sound on"):L"Audio unavailable");
-        }else details<<L"Update "<<index()+1<<L" / "<<scene_.frames().size()<<L"   ·   "<<frame.restarts<<L" restarts";
-        text(dc,{480,buttons_[0].top,client.right-32,buttons_[0].bottom},details.str(),smallFont_,rgb(157,175,188),DT_RIGHT|DT_SINGLELINE|DT_VCENTER);
-        text(dc,{32,client.bottom-24,client.right-32,client.bottom-5},live_?L"ARROWS / WASD drive    SPACE boost    P pause    R reset    M mute    I smooth    F2 wireframe":L"SPACE play / pause     ← → step     HOME restart     I interpolation     W wireframe",smallFont_,rgb(120,140,153));
+        if(editor_)paintEditor(dc,client);else paintRace(dc,client);
         BitBlt(target,0,0,client.right,client.bottom,dc,0,0,SRCCOPY);SelectObject(dc,oldBitmap);DeleteObject(bitmap);DeleteDC(dc);EndPaint(window,&ps);
         if(!paused_){
             ++presentedFrames_;const auto now=std::chrono::steady_clock::now();
@@ -267,11 +440,140 @@ private:
             if(elapsed>=1){framesPerSecond_=presentedFrames_/elapsed;presentedFrames_=0;fpsStart_=now;}
         }
     }
-    void seek(int x){const double t=std::clamp(double(x-timeline_.left)/std::max(1L,timeline_.right-timeline_.left),0.0,1.0);position_=t*double(scene_.frames().size()-1);}
+    void paintRace(HDC dc,RECT client){
+        const bool jump=driveMode_==DriveMode::TestJump;
+        text(dc,{30,9,client.right-30,39},jump?L"Little Ramp  /  Test Jump":L"STUNT CAR RACER",titleFont_,rgb(244,232,213));
+        const auto subtitle=live_?(interpolate_?L"Live driving  ·  60 FPS  ·  Physics 8.33 Hz":L"Live driving  ·  Exact ticks  ·  Physics 8.33 Hz"):(interpolate_?L"60 FPS interpolation  ·  Verified physics 8.33 Hz":L"Exact ticks  ·  Verified physics 8.33 Hz");
+        text(dc,{31,37,client.right-230,58},jump?L"Original run-up to E10    ·    R  retry jump    ·    Esc  editor":subtitle,smallFont_,rgb(158,175,186));
+        const auto& frame=scene_->frames()[index()];std::wostringstream right;
+        right<<L"Lap "<<std::max(1u,std::min(3u,unsigned(frame.lapCounter)))<<L" / 3     "<<time(frame);
+        text(dc,{client.right-320,10,client.right-30,43},right.str(),bodyFont_,rgb(214,224,229),DT_RIGHT|DT_SINGLELINE|DT_VCENTER);
+        std::wostringstream performance;
+        if(paused_)performance<<L"— FPS · paused";
+        else if(framesPerSecond_==0)performance<<L"— FPS";
+        else performance<<std::fixed<<std::setprecision(1)<<framesPerSecond_<<L" FPS";
+        text(dc,{client.right-220,37,client.right-30,58},performance.str(),smallFont_,rgb(158,175,186),DT_RIGHT|DT_SINGLELINE|DT_VCENTER);
+        const auto& pixels=live_?scene_->renderLive(driveClock_.fraction(),wireframe_,interpolate_):(interpolate_?scene_->renderInterpolated(position_,wireframe_):scene_->render(index(),wireframe_));
+        drawPixels(dc,image_,pixels);
+        if(frame.action==2){
+            RECT overlay{image_.left+image_.right/2-image_.left/2-140,image_.top+26,image_.left+image_.right/2-image_.left/2+140,image_.top+72};
+            fill(dc,overlay,rgb(22,27,32));text(dc,overlay,L"RACE COMPLETE",buttonFont_,rgb(246,220,151),DT_CENTER|DT_SINGLELINE|DT_VCENTER);
+        }
+        if(live_)text(dc,{32,timeline_.top-5,client.right-32,timeline_.bottom+8},drivePad_.pad.connected?L"Xbox controller connected  ·  Stick / D-pad steer  ·  RT gas  ·  LT brake  ·  A boost":L"Keyboard ready  ·  Arrows / WASD drive  ·  SPACE boost  ·  Xbox controller: disconnected",smallFont_,rgb(182,199,205));
+        else{
+            fill(dc,timeline_,rgb(47,57,68));RECT progress=timeline_;progress.right=progress.left+int((progress.right-progress.left)*position_/double(scene_->frames().size()-1));fill(dc,progress,rgb(187,84,61));
+            const int marker=progress.right;fill(dc,{marker-2,timeline_.top-3,marker+3,timeline_.bottom+3},rgb(247,225,196));
+        }
+        const auto resetLabel=jump?L"Retry Jump":live_?L"Reset":L"Restart";
+        const std::array<std::wstring,4> labels{paused_?(live_?L"Drive":L"Play"):L"Pause",resetLabel,live_?(interpolate_?L"Smooth":L"Exact ticks"):L"Step",live_?L"Edit Draft":std::array<std::wstring,4>{L"0.5×",L"1×",L"2×",L"4×"}[speedIndex_]};
+        for(unsigned n=0;n<(live_&&!canEditDraft(options_)?3u:4u);++n){fill(dc,buttons_[n],n==0?rgb(150,62,46):rgb(38,47,57));text(dc,buttons_[n],labels[n],buttonFont_,rgb(237,234,226),DT_CENTER|DT_SINGLELINE|DT_VCENTER);}
+        std::wostringstream details;if(live_){
+            const auto error=audio_->error();
+            details<<L"Update "<<scene_->liveTicks()<<L"   ·   "<<(error.empty()?(muted_?L"Muted":L"Sound on"):L"Audio unavailable");
+        }else details<<L"Update "<<index()+1<<L" / "<<scene_->frames().size()<<L"   ·   "<<frame.restarts<<L" restarts";
+        text(dc,{480,buttons_[0].top,client.right-32,buttons_[0].bottom},details.str(),smallFont_,rgb(157,175,188),DT_RIGHT|DT_SINGLELINE|DT_VCENTER);
+        const auto hints=jump?L"ESC / E / controller Y   return to editor     P   pause     R   retry jump":
+            driveMode_==DriveMode::TestDrive?L"ESC / E / controller Y   return to editor     P   pause     R   reset":
+            canEditDraft(options_)?L"E / controller Y   edit draft     P   pause     R   reset     M   mute     I   smooth     F2   wireframe":
+            live_?L"ARROWS / WASD drive    SPACE boost    P pause    R reset    M mute    I smooth    F2 wireframe":L"SPACE play / pause     ← → step     HOME restart     I interpolation     W wireframe";
+        text(dc,{32,client.bottom-24,client.right-32,client.bottom-5},hints,smallFont_,rgb(120,140,153));
+    }
+    void paintEditor(HDC dc,RECT client){
+        const auto ink=rgb(237,234,226),muted=rgb(167,184,196),accent=rgb(150,62,46);
+        text(dc,{30,7,300,40},L"Little Ramp",titleFont_,ink);
+        const std::wstring name=options_.trackDraft.empty()?L"Session draft":options_.trackDraft.filename().wstring();
+        text(dc,{31,36,client.right-355,58},L"Edit Draft  ·  "+name,bodyFont_,muted,DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS|DT_NOPREFIX);
+
+        const int panelTop=client.bottom-188;
+        const int width=std::max(1L,client.right-88);
+        const int cell=std::max(1,std::min((width*46/100)/16,(panelTop-124)/16));
+        const int side=16*cell;
+        const int top=104+std::max(0,(panelTop-122-side)/2);
+        const int split=32+side+24;
+        const int right=client.right-32;
+        const auto& map=editor_->map;
+        const auto& piece=map.pieces.at(selectedSegment_);
+        const bool hill=straightSegment(selectedSegment_);
+        const bool editable=editableSegment(selectedSegment_);
+        const int height=editable?editor_->values.steps(selectedSegment_):0;
+        const auto hovered=hoveredSegment_.value_or(selectedSegment_);
+        text(dc,{32,top-34,180,top-6},L"Track map",buttonFont_,ink);
+        const auto caption=scr::replay::cellName(map.pieces[hovered])+L"  ·  "+scr::replay::pieceName(map,hovered);
+        text(dc,{114,top-34,32+side,top-6},caption,smallFont_,muted,DT_RIGHT|DT_VCENTER|DT_SINGLELINE);
+        mapView_.draw(dc,{32,top,32+side,top+side},map,selectedSegment_,hoveredSegment_);
+
+        text(dc,{split,top-34,right,top-6},L"Track preview",buttonFont_,ink);
+        // Crop the original preview's menu instructions below the chequered frame.
+        const auto fit=scr::runtime::fitPresentationImage(320,185,right-split,side-82,false);
+        const LONG x=split+fit.x;
+        drawPixels(dc,{x,top,x+fit.width,top+fit.height},editor_->preview.pixels(),154);
+        const auto button=[&](EditAction action,RECT rect,const std::wstring& label,bool selected=false,bool enabled=true){
+            editButtons_[unsigned(action)]=enabled?rect:RECT{};
+            fill(dc,rect,selected?accent:rgb(44,54,65));
+            text(dc,rect,label,buttonFont_,enabled?ink:rgb(128,143,155),DT_CENTER|DT_SINGLELINE|DT_VCENTER);
+        };
+        button(EditAction::Undo,{right-300,15,right-218,49},L"Undo",false,!undo_.empty());
+        button(EditAction::Redo,{right-210,15,right-128,49},L"Redo",false,!redo_.empty());
+        button(EditAction::Reset,{right-120,15,right,49},L"Reset piece",false,height!=0);
+        const auto shortcut=[&](EditAction action,unsigned segment,RECT rect,int steps){
+            const auto label=scr::replay::pieceName(map,segment)+L"   "+std::to_wstring(steps);
+            button(action,rect,label,selectedSegment_==segment);
+            fill(dc,{rect.left,rect.top,rect.left+4,rect.bottom},
+                 selectedSegment_==segment?rgb(255,186,96):rgb(99,207,192));
+        };
+        const int quick=top+side-40,mid=(split+right)/2;
+        text(dc,{split,quick-32,right,quick-5},L"Select a teal straight to make a hill or dip",bodyFont_,rgb(99,207,192));
+        shortcut(EditAction::Takeoff,takeoffSegment,{split,quick,mid-5,quick+40},editor_->values.takeoff);
+        shortcut(EditAction::Landing,landingSegment,{mid+5,quick,right,quick+40},editor_->values.landing);
+
+        fill(dc,{0,panelTop,client.right,client.bottom},rgb(23,29,36));
+        fill(dc,{0,panelTop,client.right,panelTop+1},rgb(55,65,76));
+        const int row=panelTop+42;
+        const auto position=L"Piece "+std::to_wstring(selectedSegment_+1)+L" of "+std::to_wstring(map.pieces.size())+
+                            L"   ·   "+scr::replay::cellName(piece);
+        text(dc,{32,panelTop+10,230,row-2},position,bodyFont_,muted);
+        button(EditAction::Previous,{32,row,64,row+38},L"‹");
+        text(dc,{64,row,204,row+38},scr::replay::pieceName(map,selectedSegment_),buttonFont_,ink,DT_CENTER|DT_SINGLELINE|DT_VCENTER);
+        button(EditAction::Next,{204,row,236,row+38},L"›");
+        text(dc,{260,panelTop+10,393,row-2},hill?L"Hill / dip":L"Height steps",bodyFont_,muted);
+        if(editable){
+            button(EditAction::Lower,{260,row,296,row+38},L"−",false,height>(hill?-scr::replay::maximumHillSteps:0));
+            const auto number=(hill&&height>0?L"+":L"")+std::to_wstring(height);
+            text(dc,{298,row,341,row+38},number,titleFont_,ink,DT_CENTER|DT_SINGLELINE|DT_VCENTER);
+            button(EditAction::Raise,{343,row,379,row+38},L"+",false,height<(hill?scr::replay::maximumHillSteps:scr::replay::maximumRampSteps));
+        }else{
+            editButtons_[unsigned(EditAction::Lower)]={};
+            editButtons_[unsigned(EditAction::Raise)]={};
+            text(dc,{260,row,379,row+38},L"Read-only",bodyFont_,muted);
+        }
+        const RECT profile{403,panelTop+34,right,panelTop+94};
+        hillGraph_=hill?profile:RECT{};
+        text(dc,{profile.left,panelTop+5,right,profile.top-2},hill?L"Drag to shape":L"Elevation",bodyFont_,muted);
+        scr::replay::drawElevation(dc,profile,piece,hill);
+        if(piece.profile.empty()){
+            text(dc,profile,L"Gap",bodyFont_,muted,DT_CENTER|DT_SINGLELINE|DT_VCENTER);
+        }else{
+            auto ends=std::to_wstring(std::lround(piece.profile.front()))+L"  →  ";
+            if(hill)ends+=std::to_wstring(std::lround(piece.profile[piece.profile.size()/2]))+L"  →  ";
+            ends+=std::to_wstring(std::lround(piece.profile.back()));
+            text(dc,{profile.left+95,panelTop+5,right,profile.top-2},ends,smallFont_,muted,DT_RIGHT|DT_SINGLELINE|DT_VCENTER);
+        }
+        const int actions=panelTop+103;
+        button(EditAction::TestDrive,{32,actions,156,actions+36},L"Test Drive",true);
+        button(EditAction::TestJump,{166,actions,290,actions+36},L"Test Jump",true);
+        button(EditAction::Back,{300,actions,382,actions+36},L"Back");
+        const bool originalRunUp=!(editor_->values.forJumpTest()==editor_->values);
+        text(dc,{403,actions,right,actions+(originalRunUp?18:36)},options_.trackDraft.empty()?L"Edits apply to this session.":L"Both tests save your draft.",smallFont_,muted);
+        if(originalRunUp)text(dc,{403,actions+18,right,actions+36},L"Test Jump uses the original run-up.",smallFont_,muted);
+        text(dc,{32,client.bottom-33,right,client.bottom-8},drivePad_.pad.connected?
+            L"LB / RB  piece     ↑ ↓  ramps     ← →  height     A  test drive     X  test jump     B  back":
+            L"PgUp / PgDn  piece     ↑ ↓  ramps     ← →  height     ENTER  test drive     J  test jump     ESC  back",smallFont_,muted);
+    }
+    void seek(int x){const double t=std::clamp(double(x-timeline_.left)/std::max(1L,timeline_.right-timeline_.left),0.0,1.0);position_=t*double(scene_->frames().size()-1);}
     void resetFrameCounter(){presentedFrames_=0;framesPerSecond_=0;fpsStart_=std::chrono::steady_clock::now();}
     void toggle(){
-        if(live_){if(scene_.liveTerminal())return;driveLatch_.clear();keys_.fill(false);}
-        else if(position_>=scene_.frames().size()-1)position_=0;
+        if(live_){if(scene_->liveTerminal())return;driveLatch_.clear();keys_.fill(false);}
+        else if(position_>=scene_->frames().size()-1)position_=0;
         paused_=!paused_;if(!paused_){last_=std::chrono::steady_clock::now();resetFrameCounter();}
         if(audio_)audio_->setPlaying(!paused_);
     }
@@ -283,30 +585,94 @@ private:
         case WM_ACTIVATEAPP:if(live_&&!w){paused_=true;keys_.fill(false);driveLatch_.clear();audio_->setPlaying(false);InvalidateRect(window,nullptr,FALSE);}return 0;
         case WM_KEYUP:if(live_&&w<keys_.size()){keys_[w]=false;if(!paused_)driveLatch_.sample(driveMask());}return 0;
         case WM_KEYDOWN:
+            if(editor_){
+                // One adjustment per press, including at both height limits.
+                if(l&0x40000000)return 0;
+                switch(w){
+                case VK_PRIOR:editAction(window,EditAction::Previous);break;
+                case VK_NEXT:editAction(window,EditAction::Next);break;
+                case VK_UP:editAction(window,EditAction::Takeoff);break;
+                case VK_DOWN:editAction(window,EditAction::Landing);break;
+                case VK_LEFT:editAction(window,EditAction::Lower);break;
+                case VK_RIGHT:editAction(window,EditAction::Raise);break;
+                case 'Z':editAction(window,EditAction::Undo);break;
+                case 'Y':editAction(window,EditAction::Redo);break;
+                case 'R':editAction(window,EditAction::Reset);break;
+                case VK_RETURN:editAction(window,EditAction::TestDrive);break;
+                case 'J':editAction(window,EditAction::TestJump);break;
+                case VK_ESCAPE:editAction(window,EditAction::Back);break;
+                }
+                return 0;
+            }
             if(live_){
+                if(w<keys_.size()&&(l&0x40000000)&&!keys_[w])return 0;
                 if(w<keys_.size())keys_[w]=true;
                 if(!(l&0x40000000)){
-                    if(w=='P'||w==VK_ESCAPE)toggle();else if(w=='R')resetLive();else if(w=='I')interpolate_=!interpolate_;else if(w==VK_F2)wireframe_=!wireframe_;
+                    if(canEditDraft(options_)&&(w=='E'||(w==VK_ESCAPE&&driveMode_!=DriveMode::Practice)))editDraft(window);
+                    else if(w=='P'||w==VK_ESCAPE)toggle();else if(w=='R')resetLive(window);else if(w=='I')interpolate_=!interpolate_;else if(w==VK_F2)wireframe_=!wireframe_;
                     else if(w=='M'){muted_=!muted_;audio_->setMuted(muted_);}
                 }
                 if(!paused_)driveLatch_.sample(driveMask());InvalidateRect(window,nullptr,FALSE);return 0;
             }
-            if(w==VK_SPACE)toggle();else if(w==VK_RIGHT){paused_=true;position_=std::min(double(scene_.frames().size()-1),std::floor(position_)+1);}
+            if(w==VK_SPACE)toggle();else if(w==VK_RIGHT){paused_=true;position_=std::min(double(scene_->frames().size()-1),std::floor(position_)+1);}
             else if(w==VK_LEFT){paused_=true;position_=std::max(0.0,std::floor(position_)-1);}else if(w==VK_HOME)position_=0;
-            else if(w==VK_END){paused_=true;position_=double(scene_.frames().size()-1);}else if(w=='W')wireframe_=!wireframe_;
+            else if(w==VK_END){paused_=true;position_=double(scene_->frames().size()-1);}else if(w=='W')wireframe_=!wireframe_;
             else if(w=='I')interpolate_=!interpolate_;
             InvalidateRect(window,nullptr,FALSE);return 0;
         case WM_LBUTTONDOWN:{const POINT p{int(short(LOWORD(l))),int(short(HIWORD(l)))};
+            if(editor_){
+                if(dragStart_)return 0;
+                if(straightSegment(selectedSegment_)&&PtInRect(&hillGraph_,p)){
+                    dragStart_=editor_->values.steps(selectedSegment_);
+                    SetCapture(window);dragHill(window,p.y);return 0;
+                }
+                if(const auto segment=mapView_.hit(editor_->map,p)){
+                    selectedSegment_=*segment;
+                    InvalidateRect(window,nullptr,FALSE);
+                    return 0;
+                }
+                for(unsigned n=0;n<editButtons_.size();++n)if(PtInRect(&editButtons_[n],p)){
+                    editAction(window,static_cast<EditAction>(n));break;
+                }
+                return 0;
+            }
             if(live_){
-                for(unsigned n=0;n<3;++n)if(PtInRect(&buttons_[n],p)){if(!n)toggle();else if(n==1)resetLive();else interpolate_=!interpolate_;}
+                if(canEditDraft(options_)&&PtInRect(&buttons_[3],p)){editDraft(window);return 0;}
+                for(unsigned n=0;n<3;++n)if(PtInRect(&buttons_[n],p)){if(!n)toggle();else if(n==1)resetLive(window);else interpolate_=!interpolate_;}
                 InvalidateRect(window,nullptr,FALSE);return 0;
             }
             if(PtInRect(&timeline_,p)){dragging_=true;SetCapture(window);seek(p.x);}
             else for(unsigned n=0;n<buttons_.size();++n)if(PtInRect(&buttons_[n],p)){
-                if(n==0)toggle();else if(n==1){position_=0;paused_=false;resetFrameCounter();}else if(n==2){paused_=true;position_=std::min(double(scene_.frames().size()-1),std::floor(position_)+1);}else speedIndex_=(speedIndex_+1)%4;
+                if(n==0)toggle();else if(n==1){position_=0;paused_=false;resetFrameCounter();}else if(n==2){paused_=true;position_=std::min(double(scene_->frames().size()-1),std::floor(position_)+1);}else speedIndex_=(speedIndex_+1)%4;
             }InvalidateRect(window,nullptr,FALSE);return 0;}
-        case WM_MOUSEMOVE:if(dragging_){seek(int(short(LOWORD(l))));InvalidateRect(window,nullptr,FALSE);}return 0;
-        case WM_LBUTTONUP:if(dragging_){dragging_=false;ReleaseCapture();}return 0;
+        case WM_MOUSEMOVE:
+            if(editor_){
+                const POINT mouse{int(short(LOWORD(l))),int(short(HIWORD(l)))};
+                if(dragStart_||PtInRect(&hillGraph_,mouse)){
+                    SetCursor(LoadCursorW(nullptr,IDC_SIZENS));
+                    if(dragStart_&&(w&MK_LBUTTON))dragHill(window,mouse.y);
+                    if(hoveredSegment_){hoveredSegment_.reset();InvalidateRect(window,nullptr,FALSE);}
+                    return 0;
+                }
+                const auto hit=mapView_.hit(editor_->map,mouse);
+                if(hit!=hoveredSegment_){
+                    hoveredSegment_=hit;
+                    TRACKMOUSEEVENT track{sizeof(track),TME_LEAVE,window,0};
+                    TrackMouseEvent(&track);
+                    InvalidateRect(window,nullptr,FALSE);
+                }
+                if(hit||std::any_of(editButtons_.begin(),editButtons_.end(),[&](const RECT& rect){return PtInRect(&rect,mouse);}))
+                    SetCursor(LoadCursorW(nullptr,IDC_HAND));
+            }else if(dragging_){seek(int(short(LOWORD(l))));InvalidateRect(window,nullptr,FALSE);}
+            return 0;
+        case WM_MOUSELEAVE:
+            hoveredSegment_.reset();InvalidateRect(window,nullptr,FALSE);return 0;
+        case WM_CAPTURECHANGED:
+            if(dragStart_){finishHillDrag();InvalidateRect(window,nullptr,FALSE);}
+            dragging_=false;return 0;
+        case WM_LBUTTONUP:
+            if(dragStart_){finishHillDrag();ReleaseCapture();InvalidateRect(window,nullptr,FALSE);}
+            if(dragging_){dragging_=false;ReleaseCapture();}return 0;
         case WM_PAINT:paint(window);return 0;
         case WM_DESTROY:PostQuitMessage(0);return 0;
         default:return DefWindowProcW(window,message,w,l);
@@ -326,8 +692,8 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
         options=parse();std::filesystem::create_directories(options.trace.parent_path());
         scene=std::make_unique<Scene>();
         if(options.live){
-            if(options.assetPack.empty())scene->loadLive(options.chip,options.payload,options.recordingsDirectory);
-            else scene->loadNative(options.assetPack,options.recordingsDirectory,options.track);
+            LittleRampDraft applied;
+            loadLiveScene(*scene,options,applied);
             unsigned presentations=0;
             if(options.headless){
                 if(options.assetPack.empty())presentations=scene->verifyLiveReplay(options.inputs,options.reference,options.trace);
@@ -338,7 +704,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             }
             report(options,scene.get(),{},presentations);
             if(options.headless)return 0;
-            SetProcessDPIAware();Window window(*scene,options);const auto result=window.run(instance,show);
+            SetProcessDPIAware();Window window(scene,options,applied);const auto result=window.run(instance,show);
             report(options,scene.get(),{});return result;
         }
         scene->load(options.chip,options.payload,options.inputs,options.reference,options.trace);
@@ -387,7 +753,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             }
         }
         report(options,scene.get(),images,renderedFrames,{},coverage,smooth,smoothImages);if(options.headless)return 0;
-        SetProcessDPIAware();Window window(*scene,options);return window.run(instance,show);
+        SetProcessDPIAware();Window window(scene,options);return window.run(instance,show);
     }catch(const std::exception& e){
         try{report(options,scene.get(),{},0,e.what());}catch(...){}
         if(!options.headless)MessageBoxA(nullptr,e.what(),"Cannot start native replay",MB_ICONERROR|MB_OK);return 1;

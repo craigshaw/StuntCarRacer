@@ -11,6 +11,8 @@ struct NativeStartupData {
 };
 // Asset and game-data initialization shared by the native menus and direct race.
 [[nodiscard]] NativeStartupData startNativeGame(const std::filesystem::path& pack);
+// Build the direct Practice fixture on an initialized, privately owned world.
+void initializeNativePractice(NativeMemory&,unsigned trackId);
 // Fresh local Practice: validated pack -> native assets -> game data -> track
 // construction -> vehicle placement. No capture/ROM/CPU is an input.
 [[nodiscard]] NativeStartupData startNativeRace(const std::filesystem::path& pack,unsigned trackId=0);

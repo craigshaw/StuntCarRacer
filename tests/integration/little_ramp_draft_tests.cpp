@@ -1,0 +1,296 @@
+#include "little_ramp_draft.h"
+#include "presentation/native_track_preview.h"
+#include "race/race_scene.h"
+#include "state/replay_io.h"
+#include "state/track_mesh_adapter.h"
+#include <algorithm>
+#include <cmath>
+#include <fstream>
+#include <iomanip>
+#include <iostream>
+
+namespace {
+using namespace scr::runtime;
+namespace fs=std::filesystem;
+using scr::replay::loadLittleRampDraft;
+using scr::state::replay::ReplayInput;
+
+void check(bool value,const char* what){if(!value)throw std::runtime_error(what);}
+void writeDraft(const fs::path& path,int crest,int landing){
+    std::ofstream(path)<<"little-ramp-v1\ncrest-steps "<<crest<<"\nlanding-steps "<<landing<<'\n';
+}
+void savePreview(const fs::path& path,const NativeTrackPreview& preview){
+    std::ofstream out(path,std::ios::binary);out<<"P6\n320 200\n255\n";
+    for(auto pixel:preview.pixels())for(unsigned shift:{16u,8u,0u})out.put(char(pixel>>shift));
+    check(bool(out),"Could not save track preview");
+}
+unsigned segment(const RaceFrame& frame){return frame.nearInputs.progress.playerSegment;}
+bool onRoad(const RaceFrame& frame){
+    return frame.pose.averageWheelVelocity!=0&&!frame.nearInputs.progress.offRoadSide;
+}
+struct Flight {
+    unsigned takeoff{},landing{},landingSegment{};
+    std::array<std::uint32_t,3> landingPosition{};
+    void observe(const RaceFrame& before,const RaceFrame& after,unsigned tick){
+        if(!takeoff&&segment(after)==33&&onRoad(before)&&!onRoad(after))takeoff=tick;
+        if(takeoff&&!landing&&onRoad(after)){
+            landing=tick;
+            landingSegment=segment(after);
+            landingPosition=after.pose.worldPosition;
+        }
+    }
+};
+void drive(const NativeStartupData& stock,const NativeStartupData& copy,const NativeStartupData& draft,
+           const std::vector<ReplayInput>& inputs,const fs::path& out){
+    RaceScene original,unchanged,edited;
+    original.loadNativeState(*stock.memory,stock.payload,{});
+    unchanged.loadNativeState(*copy.memory,copy.payload,{});
+    edited.loadNativeState(*draft.memory,draft.payload,{});
+    Flight stockFlight,draftFlight;
+    std::optional<LapTimingCompletion> lap;
+    bool approached=false;
+    std::ofstream telemetry(out/"jump.csv");
+    telemetry<<"tick,variant,segment,speed,x,y,z,grounded,restarts\n";
+    for(const auto& input:inputs){
+        for(auto* scene:{&original,&unchanged,&edited})
+            check(scene->stepLive(input.controls),"Drive ended before the authored input");
+        const auto& stockFrame=original.frames().back();
+        const auto& copyFrame=unchanged.frames().back();
+        const auto& draftFrame=edited.frames().back();
+        check(stockFrame.pose.worldPosition==copyFrame.pose.worldPosition&&stockFrame.pose.pitch==copyFrame.pose.pitch&&
+              stockFrame.pose.yaw==copyFrame.pose.yaw&&stockFrame.pose.roll==copyFrame.pose.roll&&
+              stockFrame.forwardSpeed==copyFrame.forwardSpeed&&stockFrame.restarts==copyFrame.restarts,"Zero-edit drive diverged");
+        if(!approached){
+            check(stockFrame.pose.worldPosition==draftFrame.pose.worldPosition&&stockFrame.forwardSpeed==draftFrame.forwardSpeed,
+                  "Edited approach diverged before the ramp");
+            approached=segment(draftFrame)==32;
+        }
+        const unsigned tick=edited.liveTicks();
+        stockFlight.observe(original.frames().front(),stockFrame,tick);
+        draftFlight.observe(edited.frames().front(),draftFrame,tick);
+        if(stockFlight.landing==tick){
+            original.renderLive(1,false,false);
+            original.saveBitmap(out/"stock-landing.bmp");
+            edited.renderLive(1,false,false);
+            edited.saveBitmap(out/"draft-same-tick.bmp");
+        }
+        if(segment(draftFrame)>=32&&segment(draftFrame)<=36){
+            for(const auto* frame:{&stockFrame,&draftFrame})
+                telemetry<<tick<<','<<(frame==&stockFrame?"stock":"draft")<<','<<segment(*frame)<<','<<frame->forwardSpeed
+                         <<','<<frame->pose.worldPosition[0]<<','<<frame->pose.worldPosition[1]<<','<<frame->pose.worldPosition[2]
+                         <<','<<onRoad(*frame)<<','<<frame->restarts<<'\n';
+        }
+        for(const auto& completion:edited.takeTimingCompletions()){
+            check(!lap.has_value(),"Unexpected duplicate lap");
+            lap=completion;
+        }
+    }
+    check(approached&&stockFlight.landing>stockFlight.takeoff&&draftFlight.landing>draftFlight.takeoff,"Missing takeoff or landing");
+    check(stockFlight.takeoff==draftFlight.takeoff&&draftFlight.landing>stockFlight.landing&&
+          stockFlight.landingSegment==35&&draftFlight.landingSegment==35,"Expected a longer jump onto the landing ramp");
+    check(stockFlight.landingPosition!=draftFlight.landingPosition,"Raised crest produced the stock landing");
+    const auto* timing=edited.timingStatistics();
+    check(timing&&timing->crossings==2&&timing->completions==1&&timing->recoveries==0,"Expected two crossings and one clean lap");
+    check(lap&&lap->counter==2&&lap->enhanced.lap.rankable()&&lap->enhanced.lap.recoveries==0&&
+          lap->enhanced.lap.elapsedMicroseconds==lap->enhanced.finish.crossingMicroseconds-lap->enhanced.start.crossingMicroseconds&&
+          lap->enhanced.lap.milliseconds()>0,"Enhanced lap timing did not follow the two crossings");
+    check(lap->original.minutes==0x01&&lap->original.seconds==0x02&&lap->original.subseconds==0x99&&
+          lap->enhanced.lap.milliseconds()==58021,"Recorded lap clocks changed for the raised-crest fixture");
+    std::cout<<"Jump (120 ms updates, takeoff to landing): stock "<<stockFlight.takeoff<<".."<<stockFlight.landing
+             <<", draft "<<draftFlight.takeoff<<".."<<draftFlight.landing<<"; Enhanced lap "<<lap->enhanced.lap.milliseconds()
+             <<" ms, Original lap "<<std::hex<<unsigned(lap->original.minutes)<<':'<<std::setfill('0')<<std::setw(2)
+             <<unsigned(lap->original.seconds)<<'.'<<std::setw(2)<<unsigned(lap->original.subseconds)<<std::dec<<'\n';
+}
+void recovery(const NativeStartupData& draft,const std::vector<ReplayInput>& inputs,const fs::path& out){
+    RaceScene scene;scene.loadNativeState(*draft.memory,draft.payload,{});
+    for(const auto& input:inputs){
+        scene.stepLive(input.controls);
+        if(segment(scene.frames().back())==32)break;
+    }
+    check(segment(scene.frames().back())==32,"Recovery fixture missed the ramp approach");
+    unsigned fallTick=0,liftTick=0,releaseTick=0;
+    std::ofstream trace(out/"recovery.csv");
+    trace<<"tick,segment,speed,contact,side,flags,restarts,timer,recoveries\n";
+    for(unsigned n=0;n<600;++n){
+        const auto& message=scene.frames().back().message;
+        const bool pressFire=liftTick&&message.index==0x3c&&message.visible();
+        // Accelerate, steer left and boost off the approach. Straighten at pickup
+        // and press Fire when prompted, as in the interactive Practice runner.
+        const unsigned controls=liftTick?(pressFire?17u:1u):21u;
+        check(scene.stepLive(controls),"Recovery drive ended early");
+        const auto& frame=scene.frames().back();
+        trace<<scene.liveTicks()<<','<<segment(frame)<<','<<frame.forwardSpeed<<','<<frame.pose.averageWheelVelocity<<','
+             <<unsigned(frame.nearInputs.progress.offRoadSide)<<','<<unsigned(frame.nearInputs.progress.offTrackFlags)<<','
+             <<frame.restarts<<','<<unsigned(frame.nearInputs.drawing.raceStartTimer)<<','<<scene.timingStatistics()->recoveries<<'\n';
+        const bool offTrack=(frame.nearInputs.progress.offTrackFlags&0x80)!=0;
+        const bool craneActive=frame.nearInputs.drawing.raceStartTimer!=0;
+        if(!fallTick&&offTrack&&!frame.restarts)fallTick=scene.liveTicks();
+        if(!liftTick&&frame.restarts==1&&craneActive)liftTick=scene.liveTicks();
+        if(pressFire&&!craneActive&&!releaseTick)releaseTick=scene.liveTicks();
+        if(releaseTick&&onRoad(frame)&&!offTrack&&frame.forwardSpeed>1024&&frame.forwardSpeed<0x8000){
+            check(fallTick&&fallTick<liftTick&&liftTick<releaseTick&&frame.restarts==1&&
+                  scene.timingStatistics()->recoveries==1,"Crane did not recover a genuine fall");
+            check(scene.timingStatistics()->completions==0,"Crane manufactured a completed lap");
+            std::cout<<"Fall at "<<fallTick<<", crane pickup at "<<liftTick<<", Fire release at "<<releaseTick
+                     <<", driving again on segment "<<segment(frame)<<" at update "<<scene.liveTicks()<<'\n';
+            return;
+        }
+    }
+    throw std::runtime_error("No return to driving after the fall");
+}
+void straights(const fs::path& pack,const NativeStartupData& stock,const std::vector<ReplayInput>& inputs,const fs::path& out){
+    using namespace scr::replay;
+    const LittleRampMap original(*stock.memory);
+    const auto local=out/"hill.txt";
+    writeDraft(local,0,0);
+    LittleRampDraft hill;
+    const unsigned target=original.at(7,15).value(); // H16, on the start straight
+    hill.steps(target)=3;
+    saveLittleRampDraft(local,{},hill);
+    check(readLittleRampDraft(local)==hill,"Lost hill on reload");
+    const auto edited=loadLittleRampDraft(pack,local);
+    const LittleRampMap map(*edited.memory);
+    const auto hillMesh=scr::state::mesh::decodeTrackMesh(*edited.memory);
+    check(std::any_of(hillMesh.sections.begin(),hillMesh.sections.end(),[&](const auto& section){
+        return section.segment==target&&section.points[0][2]==map.pieces[target].profile[4]*32;
+    }),"Shallow hill missing from distant mesh");
+    for(unsigned i=0;i<map.pieces.size();++i)if(i!=target)
+        check(map.pieces[i].profile==original.pieces[i].profile,"A shared straight profile changed");
+    check(edited.payload==stock.payload,"Hill changed the supplied payload");
+    NativeTrackPreview flat,raised;
+    flat.load(*stock.memory);raised.load(*edited.memory);
+    check(flat.pixels()!=raised.pixels(),"Hill missing from the preview");
+    savePreview(out/"hill.ppm",raised);
+    auto dip=hill;
+    dip.steps(target)=-2;
+    const auto lowered=buildLittleRampDraft(pack,dip);
+    RaceScene baseline,climb,descent;
+    baseline.loadNativeState(*stock.memory,stock.payload,{});
+    climb.loadNativeState(*edited.memory,edited.payload,{});
+    descent.loadNativeState(*lowered.memory,lowered.payload,{});
+    bool entered=false,passed=false,dipped=false;
+    std::uint32_t flatPeak{},hillPeak{};
+    std::ofstream trace(out/"hill.csv");
+    trace<<"tick,segment,stock_y,hill_y,dip_y,contact,speed,restarts\n";
+    for(const auto& input:inputs){
+        check(baseline.stepLive(input.controls)&&climb.stepLive(input.controls)&&descent.stepLive(input.controls),
+              "Hill drive ended early");
+        const auto& a=baseline.frames().back();
+        const auto& b=climb.frames().back();
+        const auto& c=descent.frames().back();
+        if(segment(c)==target&&c.pose.worldPosition[1]<a.pose.worldPosition[1])dipped=true;
+        if(segment(b)==target-2&&!entered)check(a.pose.worldPosition==b.pose.worldPosition,"Approach changed before hill");
+        if(segment(b)==target&&!entered){
+            entered=true;
+            climb.renderLive(1,false,false);
+            climb.saveBitmap(out/"hill-drive.bmp");
+        }
+        if(entered){
+            flatPeak=std::max(flatPeak,a.pose.worldPosition[1]);
+            hillPeak=std::max(hillPeak,b.pose.worldPosition[1]);
+            trace<<climb.liveTicks()<<','<<segment(b)<<','<<a.pose.worldPosition[1]<<','<<b.pose.worldPosition[1]<<','<<c.pose.worldPosition[1]
+                 <<','<<onRoad(b)<<','<<b.forwardSpeed<<','<<b.restarts<<'\n';
+            check(!b.restarts&&!b.nearInputs.progress.offRoadSide,"Car left the road on the hill");
+            if(segment(b)>=target+2&&onRoad(b)){passed=true;break;}
+        }
+    }
+    check(passed&&hillPeak>flatPeak+5*65536,"Car did not climb and return to the flat road");
+    check(dipped&&!descent.frames().back().restarts&&segment(descent.frames().back())>target,"Car did not traverse the dip");
+    check(climb.timingStatistics()->crossings==1&&descent.timingStatistics()->crossings==1,"Hill changed the start crossing");
+    std::cout<<"Hill H16, flat peak "<<flatPeak<<", edited peak "<<hillPeak<<", back on road at update "<<climb.liveTicks()<<'\n';
+
+    LittleRampDraft all{2,1};
+    unsigned count=0;
+    for(unsigned i=0;i<original.pieces.size();++i)if(straightSegment(i)){
+        all.steps(i)=++count%2?maximumHillSteps:-maximumHillSteps;
+    }
+    check(count==15,"Expected fifteen flat straights");
+    saveLittleRampDraft(local,hill,all);
+    check(readLittleRampDraft(local)==all,"Lost concurrent hill and ramp adjustments");
+    const auto combined=loadLittleRampDraft(pack,local);
+    const auto mesh=scr::state::mesh::decodeTrackMesh(*combined.memory);
+    check(mesh.segmentCount==44,"Broken hill mesh");
+    const LittleRampMap both(*combined.memory);
+    const LittleRampMap ramps(*buildLittleRampDraft(pack,{2,1}).memory);
+    for(unsigned i=0;i<both.pieces.size();++i){
+        const auto& before=ramps.pieces[i].profile;
+        const auto& after=both.pieces[i].profile;
+        if(!straightSegment(i)){check(before==after,"Hill changed a bend, gap or ramp");continue;}
+        check(!both.pieces[i].banked&&!both.pieces[i].bend&&before.size()==after.size(),"Hill changed the road type");
+        for(unsigned j=0;j<after.size();++j){
+            check(after[j]==after[after.size()-1-j],"Asymmetric hill");
+            if(j<2)check(before[j]==after[j],"Hill moved a seam");
+        }
+        check(after[after.size()/2]==before.front()+hillStepHeight*all.steps(i),"Wrong hill or dip height");
+        const auto peaks=std::count_if(mesh.sections.begin(),mesh.sections.end(),[&](const auto& section){
+            return section.segment==i&&section.points[0][2]==after[after.size()/2]*32&&
+                   section.points[1][2]==section.points[0][2];
+        });
+        check(peaks==(after.size()%2?1:2),"Distant mesh lost a hill or dip");
+    }
+    saveLittleRampDraft(local,all,{});
+    check(*loadLittleRampDraft(pack,local).memory==*stock.memory,"Reset left a modified road");
+    const auto jump=all.forJumpTest();
+    check(jump.takeoff==2&&jump.landing==1,"Jump test dropped ramp edits");
+    for(unsigned i=0;i<all.hills.size();++i)
+        check(jump.hills[i]==(i>=original.startLine&&i<jumpApproachSegment?0:all.hills[i]),
+              "Test Jump must isolate only the recorded run-up");
+    const auto bad=out/"invalid-hill.txt";
+    for(const char* invalid:{"straight 35 2","straight 34 1","straight 12 1","straight 20 5","straight 20 -5",
+                             "straight 20 2\nstraight 20 3","straight 0 1","straight 45 1","straight 20"}){
+        std::ofstream(bad)<<"little-ramp-v2\ncrest-steps 0\nlanding-steps 0\n"<<invalid<<'\n';
+        bool rejected=false;
+        try{(void)readLittleRampDraft(bad);}catch(const std::exception&){rejected=true;}
+        check(rejected,"Invalid straight edit was accepted");
+    }
+}
+}
+int main(int argc,char** argv)try{
+    check(argc==5,"Expected pack, draft, controls and output directory");
+    const fs::path out=argv[4];fs::create_directories(out);
+    const auto local=out/"editable-copy.txt";
+    writeDraft(local,0,0);
+    const auto stock=startNativeRace(argv[1],0),copy=loadLittleRampDraft(argv[1],local),draft=loadLittleRampDraft(argv[1],argv[2]);
+    std::ofstream(out/"draft-entry.bin",std::ios::binary).write(reinterpret_cast<const char*>(draft.memory->data()),draft.memory->size());
+    check(*stock.memory==*copy.memory&&stock.payload==copy.payload&&stock.payload==draft.payload,
+          "Draft changed stock startup or source assets");
+    const auto inputs=scr::state::replay::loadInputs(argv[3]);
+    NativeTrackPreview baseline,raised;
+    baseline.load(*stock.memory);raised.load(*draft.memory);
+    check(baseline.pixels()!=raised.pixels(),"Raised crest was absent from the track preview");
+    savePreview(out/"stock.ppm",baseline);savePreview(out/"raised.ppm",raised);
+    drive(stock,copy,draft,inputs,out);
+    recovery(draft,inputs,out);
+    straights(argv[1],stock,inputs,out);
+    writeDraft(local,2,1);
+    const auto revised=loadLittleRampDraft(argv[1],local);
+    using scr::replay::LittleRampMap;
+    const LittleRampMap map(*draft.memory),changed(*revised.memory);
+    check(map.pieces.size()==44&&map.startLine==16,"Map did not cover the Little Ramp course");
+    for(unsigned i=0;i<map.pieces.size();++i){
+        const auto& piece=map.pieces[i];
+        check(map.at(piece.column,piece.row)==i,"Piece lookup did not round-trip through its grid cell");
+        check(piece.profile.empty()==(i==34),"Missing elevation or a solid road across the jump gap");
+        const auto& middle=piece.samples[piece.samples.size()/2];
+        check(int(middle.x)==piece.column&&int(middle.y)==piece.row,"Road drawn outside its selectable cell");
+        const auto& end=piece.samples.back();
+        const auto& next=map.pieces[(i+1)%map.pieces.size()].samples.front();
+        check(std::abs(end.x-next.x)<0.01&&std::abs(end.y-next.y)<0.01,"Map has a disconnected seam");
+    }
+    check(map.at(6,7)==33&&map.at(8,5)==35&&!map.at(0,0)&&!map.at(16,0),"Incorrect map coordinates");
+    check(changed.pieces[33].profile==map.pieces[33].profile,
+          "Editing the landing changed the displayed takeoff profile");
+    const auto& before=map.pieces[35].profile;
+    const auto& after=changed.pieces[35].profile;
+    check(after.front()==before.front()+10&&after.back()==before.back(),"Landing profile missed the raised lip or moved its seam");
+    bool stale=false;
+    scr::replay::saveLittleRampDraft(local,{2,1},{3,1});
+    try{scr::replay::saveLittleRampDraft(local,{2,0},{3,0});}catch(const std::runtime_error&){stale=true;}
+    check(stale&&scr::replay::readLittleRampDraft(local)==scr::replay::LittleRampDraft{3,1},"Stale editor overwrote a newer draft");
+    NativeTrackPreview landing;landing.load(*revised.memory);
+    check(landing.pixels()!=raised.pixels(),"Reopened landing edit did not reach the preview");
+    writeDraft(local,5,0);
+    bool rejected=false;try{(void)loadLittleRampDraft(argv[1],local);}catch(const std::runtime_error&){rejected=true;}
+    check(rejected,"Out-of-range draft was accepted");
+    return 0;
+}catch(const std::exception& failure){std::cerr<<failure.what()<<'\n';return 1;}

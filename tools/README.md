@@ -44,13 +44,13 @@ Copy-Item tools/replay/tracks/little-ramp-raised.txt analysis/little-ramp-protot
 1. Click **Edit Draft** or press **E**. Click any of the 44 pieces on the
    16×16 map or use **PgUp / PgDn** to follow the course. The lower panel
    shows the selected piece’s grid cell, type and elevation profile.
-2. Select any of the 15 teal straights. The graph follows the map from left
+2. Select a teal road piece. The graph follows the map from left
    to right. For vertical roads, **Top** is on the left and **Bottom** on the
    right. Both ends show the adjoining piece number and height. Drag the left
    end of **J16** (piece 18) and the right end of **I16** (piece 19) follows.
 3. **Drag across the map** from **J16** to **F16**, or click the first piece
    and **Shift-click** the last. Pieces 18–22 share a single graph with 41
-   points. Teal numbers mark the height at each join. Drag a point to edit it
+   points. Teal handles mark the joins. Drag a point to edit it
    or **Shift-drag** the middle up to make one long hill. The change tapers
    towards both ends. Shift-drag an end for a slope to the opposite end.
    The 3D preview updates as you drag. Click one map piece to edit it alone.
@@ -61,19 +61,26 @@ Copy-Item tools/replay/tracks/little-ramp-raised.txt analysis/little-ramp-protot
    stretch and point. **Back** leaves the editor and discards edits since
    the last test.
 
-Each straight has 9 points, or 12 on a diagonal. Adjoining straights share
-one point at each join. Moving only the centre gives a rounded hill or dip.
-Drag past the top or bottom of the graph to expand its scale. Straight road
-heights run from ground level (16) to the car's height limit (1,000). Steep
-climbs can be impossible to drive. Spread them over several pieces with
-**Shift-drag**. The longest uninterrupted straight runs from **K16** to **D16**.
+To edit the **bottom-left bend**, click **D16** and **Shift-click C12**.
+The graph spans 67 points on pieces 24–30, including both banked approaches.
+When the road doubles back, the graph reads left to right in driving order
+regardless of which end you selected first. Try **Shift-dragging** a point
+on **A15** (piece 27), then **Smooth** and **Test Drive**. The longest
+selection runs from **K16** to **E10** through the bend.
+
+Each join has one shared point. Moving only the centre gives a rounded hill
+or dip. Drag past the graph to expand its scale. Both edges must stay between
+ground level (16) and the car's height limit (1,000). On the bank, both edges
+move together and the editor shows the available centre height range. At A15
+this is 35–981. The limits also apply to automatic points and can restrict
+very low or high grades. Spread steep climbs over several pieces to ease them.
 
 Orange points are pinned. Select one and click **Unpin** to let it follow
 the slope again, like the hollow points. **Unpin all** (**U**) releases all
 orange points in the selection in one step, keeping the teal joins intact.
 Right-click or **Delete** clears a single point, including a shared join.
 
-Select one straight or a stretch and use the buttons below the preview.
+Select one teal piece or a stretch and use the buttons below the preview.
 
 - **Smooth (S)** draws a curve through the orange pins and both ends.
   It recalculates the internal joins without overshooting the pins. With
@@ -97,7 +104,7 @@ still use steps 0 through 4. Other pieces are read-only.
 
 On a controller, **Y** opens the editor and **LB / RB** cycle through pieces.
 Hold **Y** while pressing **LB / RB** to extend or shrink the selection.
-D-pad up/down selects points on a straight or the ramps elsewhere. Left/right
+D-pad up/down selects points on teal pieces or the ramps elsewhere. Left/right
 adjusts height. **X** tests the jump, **A** starts a full drive and **B** goes
 back. In the cockpit, **P** pauses. Restarting with **R** reloads the draft
 file if one was supplied.
@@ -112,10 +119,13 @@ five-unit steps keep `little-ramp-v2` (for example, `straight 20 3` raises
 the centre by 15). Larger or freeform edits use `little-ramp-v3`.
 Each row such as `point 20 4 13` gives
 the displayed piece and point numbers, both starting at 1 in driving order,
-then the signed offset from stock. A join between straights saves once as
+then the signed offset from stock. A join between editable pieces saves once as
 the next entry. When a shape needs extra heights, `little-ramp-v4` adds
 `auto` rows with the same numbering and units for unpinned interior samples.
-Earlier runners cannot read v4. The current runner still reads v1 to v3.
+Edits stored on the banked section (pieces 25–29) use `little-ramp-v5`
+with the same point and sample syntax. The current runner reads v1 through
+v5, including earlier drafts with the D16 exit saved on piece 24. Earlier
+runners cannot open v5 drafts.
 With `-TrackDraft`, drive recordings go under `analysis/little-ramp-prototype/drives/`.
 Practice runner drives cannot submit player records.
 
@@ -124,7 +134,7 @@ segments 33 and 35 (profiles `0x29` and `0x2a`, runtime addresses `0x1f557`
 and `0x1f563` for the supported pack). The native track builder constructs
 the road from that private copy, including the geometry for the preview.
 Flat straights normally share profile zero with other pieces. Each modified
-straight gets a private profile before race initialization. If either edge
+piece gets a private profile before race initialization. If either edge
 spans more than 127 units, both use the native 16-bit height format. At a
 read-only neighbour, the shared change tapers to zero at its far end. Both
 edges move equally to preserve banking. The distant mesh retains set points
@@ -132,8 +142,8 @@ so shallow hills and dips survive the normal simplification.
 
 Build `native_replay_viewer` and `little_ramp_draft_tests` with the Windows
 Release preset and run `ctest --preset windows-release -R little_ramp -V`.
-The native test covers smoothed climbs, uniform grades, joins, banking, the jump, a timed
-lap and crane recovery, with previews,
+The native test covers smoothed climbs, uniform grades, joins, the banked
+bend drive, the jump, a timed lap and crane recovery, with previews,
 cockpit images and traces under `build/windows/test-output/Release/little_ramp_draft_tests/`.
 The Python UI test uses a disposable draft in a hidden viewer. It checks
 single pieces and stretches, shared joins, both terrain tools, dragging, undo/redo, reset, saved

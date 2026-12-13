@@ -184,25 +184,26 @@ void graphOrientation(const fs::path& pack){
 }
 void stretchSelection(const scr::replay::LittleRampMap& map){
     using namespace scr::replay;
-    for(const auto [first,last]:{LittleRampDraft::Point{6,7},{16,23},{29,31},{37,38}}){
+    for(const auto [first,last]:{LittleRampDraft::Point{6,7},{16,31},{37,38}}){
         ElevationStretch forward(first),backward(last);
         check(forward.extend(last)&&backward.extend(first),"Cannot select full run of straights");
         check(!forward.extend(last+1)&&!backward.extend(first-1),"Selection crossed an uneditable piece");
         check(forward.first()==first&&forward.last()==last&&backward.tip()==first,"Invalid extension lost range");
-        const auto stride=lastPoint(first);
-        check(forward.lastIndex()==stride*(last-first+1),"Incorrect stretch length");
+        unsigned length=0;
+        for(unsigned s=first;s<=last;++s)length+=unsigned(map.pieces[s].profile.size()-1);
+        check(forward.lastIndex()==length,"Incorrect stretch length");
         for(unsigned i=0;i<=forward.lastIndex();++i){
             const auto [segment,sample]=forward.pointAt(map,i);
-            check(forward.contains(segment)&&sample<=stride&&forward.indexOf(map,segment,sample)==i,
+            check(forward.contains(segment)&&sample<=lastPoint(segment)&&forward.indexOf(map,segment,sample)==i,
                   "Stretch handle did not round trip");
             check(forward.pointAt(map,i)==backward.pointAt(map,i),"Selection direction changed the graph");
         }
         for(unsigned i=first;i<last;++i)
-            check(forward.indexOf(map,i,stride)==forward.indexOf(map,i+1,0),"Duplicated join on stretch");
+            check(forward.indexOf(map,i,lastPoint(i))==forward.indexOf(map,i+1,0),"Duplicated join on stretch");
         check(forward.extend(first)&&forward.size()==1,"Cannot shrink to the anchor");
     }
     ElevationStretch range(17);
-    check(!range.extend(30)&&!range.extend(7)&&!range.extend(gapSegment),"Selection spanned separate runs");
+    check(!range.extend(32)&&!range.extend(7)&&!range.extend(gapSegment),"Selection spanned separate runs");
     check(range.extend(21)&&range.segmentAt(map,0)==21&&range.segmentAt(map,4)==17,"Wrong bottom-row order");
     LittleRampDraft changes;
     changes.setHeight(16,2,-7);
@@ -247,6 +248,118 @@ void stretchSelection(const scr::replay::LittleRampMap& map){
           "Unpin all must release only interior points and restore interpolation");
     range.shape(changes,19,0,240);
     check(!range.hasPins(changes)&&changes.height(19,4)==187,"Released points did not follow a stretch edit");
+}
+void bottomLeftBend(const fs::path& pack,const NativeStartupData& stock,
+                    const std::vector<ReplayInput>& inputs,const fs::path& out){
+    using namespace scr::replay;
+    const LittleRampMap original(*stock.memory);
+    ElevationStretch turn(23),reverse(29); // D16 through A15 to C12
+    check(turn.extend(29)&&reverse.extend(23)&&turn.lastIndex()==66&&!turn.reversed(original),
+          "Expected 67 handles in driving order across the bend");
+    check(original.at(3,15)==23&&original.at(0,14)==26&&original.at(2,11)==29,
+          "Turn endpoints or apex moved on the map");
+    unsigned offset=0;
+    for(unsigned s=23;s<=29;++s){
+        check(turn.segmentAt(original,s-23)==s&&reverse.segmentAt(original,s-23)==s,
+              "Selecting the turn backwards changed graph order");
+        for(unsigned p=0;p<lastPoint(s);++p){
+            const LittleRampDraft::Point point{s,p};
+            check(turn.pointAt(original,offset)==point&&reverse.pointAt(original,offset)==point&&
+                  turn.indexOf(original,s,p)==offset,"Incorrect sample or duplicated turn join");
+            ++offset;
+        }
+    }
+    const auto file=out/"bend.txt";
+    std::ofstream(file)<<"little-ramp-v3\ncrest-steps 0\nlanding-steps 0\npoint 24 9 16\npoint 30 1 13\n";
+    const auto legacy=readLittleRampDraft(file);
+    check(legacy.height(24,0)==16&&legacy.height(24,4)==8&&legacy.height(28,12)==12,
+          "Old draft changed at a banked approach");
+    check(centreLimits(24,0)==std::make_pair(16,1000)&&centreLimits(24,8)==std::make_pair(32,984)&&
+          centreLimits(26,4)==std::make_pair(35,981),"Incorrect centre limits on a banked piece");
+    LittleRampDraft hill;
+    hill.setHeight(23,0,2);
+    hill.setHeight(29,11,4);
+    turn.shape(hill,26,4,20);
+    check(hill.height(25,9)==17&&hill.height(26,0)==17&&hill.height(28,13)==6,
+          "Shift-drag did not taper by sample distance around the bend");
+    turn.smooth(hill);
+    check(hill.height(26,4)==20&&hill.pinned(26,4)&&hill.forJumpTest()==LittleRampDraft{},
+          "Smooth lost a pin or the jump approach retained a bend edit");
+    saveLittleRampDraft(file,legacy,hill);
+    check(readLittleRampDraft(file)==hill,"Bend draft did not round-trip");
+    NativeTrackPreview preview;
+    const auto edited=buildLittleRampDraft(pack,readLittleRampDraft(file),&preview);
+    savePreview(out/"bend.ppm",preview);
+    const LittleRampMap map(*edited.memory);
+    const auto ends=turn.profileEnds(map);
+    check(ends[0].neighbour==22&&ends[0].height==42&&ends[1].neighbour==30&&ends[1].height==44,
+          "Mixed-direction graph labels do not match its ends");
+    for(unsigned s=23;s<=29;++s){
+        const auto& piece=map.pieces[s];
+        check(piece.bend==original.pieces[s].bend&&piece.banked==original.pieces[s].banked,"Turn shape changed");
+        for(unsigned p=0;p<=lastPoint(s);++p)
+            check(piece.profile[p]==40+hill.height(s,p),"Edited centre height differs from rendered bend");
+    }
+    RaceScene scene,baseline;
+    scene.loadNativeState(*edited.memory,edited.payload,{});
+    baseline.loadNativeState(*stock.memory,stock.payload,{});
+    bool climbed=false,exited=false;
+    std::ofstream trace(out/"bend.csv");
+    trace<<"tick,segment,stock_y,edited_y,grounded,speed,offroad,crossings\n";
+    for(const auto& input:inputs){
+        check(scene.stepLive(input.controls)&&baseline.stepLive(input.controls),"Bend drive ended early");
+        const auto& frame=scene.frames().back();
+        const auto& flat=baseline.frames().back();
+        check(!frame.restarts,"Edited bend caused a restart");
+        if(segment(frame)>=22&&segment(frame)<=31)
+            trace<<scene.liveTicks()<<','<<segment(frame)<<','<<flat.pose.worldPosition[1]/65536.0<<','
+                 <<frame.pose.worldPosition[1]/65536.0<<','<<onRoad(frame)<<','
+                 <<frame.forwardSpeed<<','<<unsigned(frame.nearInputs.progress.offRoadSide)<<','<<scene.timingStatistics()->crossings<<'\n';
+        // The recorded line hugs the low edge of the bank, below its centre.
+        if(segment(frame)==26&&segment(flat)==26&&onRoad(frame)&&
+           frame.pose.worldPosition[1]>flat.pose.worldPosition[1]+15*65536)climbed=true;
+        if(segment(frame)==30&&onRoad(frame)){exited=true;break;}
+    }
+    check(climbed&&exited&&scene.timingStatistics()->crossings==1,"Did not drive over the edited bend onto the diagonal");
+    reverse.flatten(hill);
+    check(!turn.hasPins(hill),"Flatten left a bend pin");
+    for(unsigned i=0;i<=66;++i){
+        const auto [s,p]=turn.pointAt(original,i);
+        check(hill.height(s,p)==std::lround(2+2.0*i/66),"Grade broke at a change in piece length");
+    }
+    turn.reset(hill);
+    check(hill==LittleRampDraft{},"Bend reset left a join or automatic point");
+
+    // Exercise all private profiles together, including both edges of the
+    // banked sections and the reversed geometry in A15.
+    LittleRampDraft extremes;
+    for(unsigned s=0;s<44;++s)if(elevationSegment(s)){
+        for(unsigned p=0;p<=lastPoint(s);++p)
+            extremes.setHeight(s,p,clampOffset(s,p,p%2?1000:-1000));
+    }
+    const auto seed=buildLittleRampDraft(pack,extremes);
+    const auto before=scr::state::trackProgress::readData(*stock.memory);
+    const auto after=scr::state::trackProgress::readData(*seed.memory);
+    scr::TrackProgressState camera{};camera.viewX=8;camera.viewZ=8;
+    for(unsigned s=23;s<=29;++s){
+        const auto a=scr::buildDetailedTrackDepth(before,camera,std::uint8_t(s));
+        const auto b=scr::buildDetailedTrackDepth(after,camera,std::uint8_t(s));
+        const auto next=scr::buildDetailedTrackDepth(after,camera,std::uint8_t(s+1));
+        for(unsigned edge=0;edge<2;++edge){
+            for(unsigned p=0;p<b.size();++p){
+                check(b[p][edge].down==a[p][edge].down-extremes.height(s,p)/2.0,"Bend edge lost its bank");
+                check(b[p][edge].down<=-groundHeight/2.0&&b[p][edge].down>=-maximumHeight/2.0,"Bank outside road limits");
+            }
+            check(b.back()[3-edge].down==next.front()[edge].down,"Open seam through the bend");
+        }
+    }
+    const auto invalid=out/"invalid-bend.txt";
+    for(const char* rows:{"point 27 3 -6","auto 27 3 942","point 26 11 2","point 28 9 1\npoint 29 1 2","point 33 1 4"}){
+        std::ofstream(invalid)<<"little-ramp-v5\ncrest-steps 0\nlanding-steps 0\n"<<rows<<'\n';
+        bool rejected=false;
+        try{(void)readLittleRampDraft(invalid);}catch(const std::exception&){rejected=true;}
+        check(rejected,"Accepted an invalid bend sample or duplicated join");
+    }
 }
 void terrainTools(const fs::path& pack,const std::vector<ReplayInput>& inputs,const fs::path& out){
     using namespace scr::replay;
@@ -612,6 +725,7 @@ int main(int argc,char** argv)try{
     freeform(argv[1],stock,inputs,out);
     tallHills(argv[1],inputs,out);
     terrainTools(argv[1],inputs,out);
+    bottomLeftBend(argv[1],stock,inputs,out);
     writeDraft(local,2,1);
     NativeTrackPreview landing;
     const auto revised=buildLittleRampDraft(argv[1],readLittleRampDraft(local),&landing);

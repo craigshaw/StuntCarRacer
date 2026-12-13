@@ -343,7 +343,7 @@ def run(viewer, pack, folder):
         press(ord('Y'))
         press(ord('Z'))
         send(0x000f)
-        select_cell(3, 10, shift=True)  # Cannot cross a bend to reach the diagonal
+        select_cell(10, 3, shift=True)  # Cannot cross the jump to reach the other diagonal
         send(0x204, 2, point_at(24, 10, 40))
         send(0x205, 0, point_at(24, 10, 40))
         press(0x0d)
@@ -468,6 +468,50 @@ def run(viewer, pack, folder):
         press(ord('F'))
         press(0x0d)
         assert draft.read_text().splitlines() == before + ['point 21 1 16'] + after
+        press(0x1b)
+        send(0x000f)
+        drag_cells((3, 15), (2, 11))  # D16 around the bank to C12
+        press(ord('R'))
+        send(0x000f)
+        drag_profile(29, 0, 20, last=66, shift=True)  # A15 in driving order
+        previous = set(drives.glob('*-native.csv'))
+        press(ord('J'))
+        assert check_jump(previous) == first_jump
+        start = ['little-ramp-v5'] + before[1:] + ['point 21 1 16']
+        bend = ['point 25 1 6', 'point 26 1 11', 'point 27 1 17', 'point 27 5 20',
+                'point 28 1 17', 'point 29 1 13', 'point 30 1 6']
+        assert draft.read_text().splitlines() == start + bend + after[1:], draft.read_text()
+        press(0x1b)
+        press(ord('S'))
+        press(0x0d)
+        curved = draft.read_text().splitlines()
+        assert 'point 27 5 20' in curved and any(row.startswith('auto 26 ') for row in curved)
+        press(ord('R'))
+        press(0x1b)
+        send(0x000f)
+        select_cell(2, 11)  # Same selection in reverse
+        select_cell(3, 15, shift=True)
+        press(ord('F'))
+        press(0x0d)
+        assert draft.read_text().splitlines() == before + ['point 21 1 16'] + after[1:]
+        press(0x1b)
+        press(ord('Z'))
+        press(0x0d)
+        assert draft.read_text().splitlines() == curved
+        press(0x1b)
+        press(ord('R'))
+        send(0x000f)
+        drag_profile(25, 0, 10, last=66)  # B16 to A15, one shared handle
+        press(0x0d)
+        assert draft.read_text().splitlines() == start + ['point 27 1 10'] + after[1:]
+        press(0x1b)
+        send(0x000f)
+        select_cell(0, 14)  # A15 alone, stock banking is 19 units on each side
+        press(0x25)
+        press(0x25)
+        press(0x25)
+        press(0x0d)
+        assert draft.read_text().splitlines() == start + ['point 27 1 10', 'point 27 6 -5'] + after[1:]
         send(0x10)  # WM_CLOSE
         assert process.wait(timeout=5) == 0
         result = json.loads(report.read_text())

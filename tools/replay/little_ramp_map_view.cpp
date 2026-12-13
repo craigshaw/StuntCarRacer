@@ -41,7 +41,7 @@ std::wstring pieceName(const LittleRampMap& map,unsigned segment){
     if(segment==map.startLine)return L"Start / finish";
     if(piece.bend)return piece.banked?L"Banked bend":L"Bend";
     if(piece.banked)return L"Banked straight";
-    if(straightSegment(segment)){
+    if(elevationSegment(segment)){
         const auto feature=excursion(piece);
         if(feature>0)return L"Hill";
         if(feature<0)return L"Dip";
@@ -95,7 +95,7 @@ void LittleRampMapView::draw(HDC dc,RECT bounds,const LittleRampMap& map,const E
         const LONG x=rect.left+cell_/2,y=rect.top+cell_/2;
         const auto& piece=map.pieces[i];
         double rise=0;
-        if(i!=map.startLine&&straightSegment(i)){
+        if(i!=map.startLine&&elevationSegment(i)){
             rise=excursion(piece);
             if(!rise)rise=piece.profile.back()-piece.profile.front();
         }
@@ -131,7 +131,7 @@ LittleRampDraft::Point elevationPointAt(RECT rect,const LittleRampMap& map,const
 }
 ElevationScale elevationScale(const LittleRampMap& map,const ElevationStretch& stretch){
     ElevationScale scale;
-    if(!straightSegment(stretch.first()))return scale;
+    if(!elevationSegment(stretch.first()))return scale;
     for(auto s=stretch.first();s<=stretch.last();++s){
         const auto base=stockHeight(s);
         for(auto h:map.pieces[s].profile){
@@ -163,22 +163,24 @@ void drawElevation(HDC dc,RECT rect,const LittleRampMap& map,const ElevationStre
     rectangle(dc,rect,RGB(16,23,30));
     const auto& piece=map.pieces[segment];
     if(piece.profile.empty())return;
-    const bool straight=straightSegment(segment);
+    const bool editable=elevationSegment(segment);
     const auto limits=std::minmax_element(piece.profile.begin(),piece.profile.end());
     // Leave room for the maximum landing rise (90) without rescaling on each edit.
     const double floor=std::max(0.0,*limits.first-10);
     const double range=std::max(110.0,*limits.second-floor+8);
     const LONG left=rect.left+graphInset,right=rect.right-graphInset,base=rect.bottom-4;
     const auto scale=elevationScale(map,stretch);
-    const auto last=straight?stretch.lastIndex():unsigned(piece.profile.size()-1);
+    const auto last=editable?stretch.lastIndex():unsigned(piece.profile.size()-1);
     const auto graphX=[&](unsigned index){return left+MulDiv(right-left,int(index),int(last));};
+    const bool reversed=stretch.reversed(map);
     if(stretch.size()>1){
         const auto old=SelectObject(dc,labelFont);
         SetBkMode(dc,TRANSPARENT);
-        const auto stride=lastPoint(segment);
+        const bool showHeights=graphX(8)-left>=64;
+        unsigned start=0;
         for(unsigned column=0;column<stretch.size();++column){
             const auto part=stretch.segmentAt(map,column);
-            const auto a=graphX(column*stride),b=graphX((column+1)*stride);
+            const auto a=graphX(start),b=graphX(start+lastPoint(part));
             const bool active=part==segment;
             RECT label{a,rect.top-23,b,rect.top-2};
             rectangle(dc,label,active?RGB(85,57,37):RGB(35,47,58));
@@ -187,18 +189,19 @@ void drawElevation(HDC dc,RECT rect,const LittleRampMap& map,const ElevationStre
             if(b-a>=110)name+=L"  "+cellName(map.pieces[part]);
             SetTextColor(dc,active?honey:RGB(205,220,228));
             DrawTextW(dc,name.c_str(),-1,&label,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
-            if(column){
-                const auto [s,p]=stretch.pointAt(map,column*stride);
+            if(column&&showHeights){
+                const auto [s,p]=stretch.pointAt(map,start);
                 const auto height=std::to_wstring(std::lround(map.pieces[s].profile[p]));
                 RECT value{a-18,label.top,a+18,label.bottom};
                 rectangle(dc,value,asphalt);
                 SetTextColor(dc,teal);
                 DrawTextW(dc,height.c_str(),-1,&value,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
             }
+            start+=lastPoint(part);
         }
         SelectObject(dc,old);
     }
-    if(straight){
+    if(editable){
         int spacing=hillStepHeight;
         while(scale.high-scale.low>spacing*10)spacing*=2;
         for(int i=scale.low/spacing*spacing;i<=scale.high;i+=spacing){
@@ -210,11 +213,11 @@ void drawElevation(HDC dc,RECT rect,const LittleRampMap& map,const ElevationStre
     for(unsigned column=0;column<stretch.size();++column){
         const auto part=stretch.segmentAt(map,column);
         const auto& road=map.pieces[part];
-        const auto offsets=straight?draft.profile(part):std::vector<int>{};
+        const auto offsets=editable?draft.profile(part):std::vector<int>{};
         // The preceding column already emitted our first sample.
         for(unsigned i=column?1:0;i<road.profile.size();++i){
-            const auto sample=road.graphIndex(i);
-            const LONG y=straight?scale.yAt(rect,offsets.at(sample))
+            const auto sample=reversed?unsigned(road.profile.size()-1)-i:i;
+            const LONG y=editable?scale.yAt(rect,offsets.at(sample))
                                 :base-std::lround((base-rect.top-3)*(road.profile[sample]-floor)/range);
             points.push_back({graphX(unsigned(points.size())),y});
         }
@@ -227,17 +230,17 @@ void drawElevation(HDC dc,RECT rect,const LittleRampMap& map,const ElevationStre
     Polygon(dc,points.data(),int(points.size()));
     SelectObject(dc,oldBrush);SelectObject(dc,oldPen);
     points.resize(points.size()-2);
-    const auto activeIndex=straight?stretch.indexOf(map,segment,selected):0;
-    if(straight){
-        for(unsigned column=1;column<stretch.size();++column){
-            const auto x=graphX(column*lastPoint(segment));
+    const auto activeIndex=editable?stretch.indexOf(map,segment,selected):0;
+    if(editable){
+        for(unsigned s=stretch.first()+1;s<=stretch.last();++s){
+            const auto x=graphX(stretch.indexOf(map,s,0));
             rectangle(dc,{x,rect.top,x+1,rect.bottom-2},RGB(71,139,135));
         }
         const auto x=points.at(activeIndex).x;
         rectangle(dc,{x,rect.top+2,x+1,rect.bottom-2},RGB(221,151,90));
     }
     line(dc,points,2,honey);
-    if(straight){
+    if(editable){
         const bool dense=right-left<LONG(last*13);
         for(unsigned i=0;i<points.size();++i){
             const auto [x,y]=points[i];

@@ -168,7 +168,7 @@ void initializeNativeGameData(NativeMemory& memory) {
     writeLong(memory,0x2007a,0);writeLong(memory,0x2007e,0);memory[0x20080]=0x7e;
 }
 
-void initializeNativeRace(NativeMemory& memory) {
+void initializeNativeRace(NativeMemory& memory,TrackProfileMode mode) {
     if(memory[0x57c3c])throw std::invalid_argument("Native startup requires a local race");
     if(!memory[0x1ca1a]||memory[0x1ca1b]>=memory[0x1ca1a])
         throw std::invalid_argument("Native startup requires a loaded track and spawn segment");
@@ -186,6 +186,7 @@ void initializeNativeRace(NativeMemory& memory) {
     // seeds each opponent wheel before the two normal startup warm-up frames.
     scr::state::opponent::initializeCoordinates(memory,scr::state::opponent::readData(memory));
     scr::state::replay::NativeReplay state(memory);
+    state.physicsData.track.profileMode=mode;
     NativeCockpitPresentation cockpit(memory,true);
     state.presentation=[&](auto stage,const auto& ram,const auto& events){cockpit.update(stage,ram,events);};
     state.restartStage(memory[0x1ca1b]);

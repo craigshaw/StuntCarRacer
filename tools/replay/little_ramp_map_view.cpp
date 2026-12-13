@@ -3,6 +3,7 @@
 #include "little_ramp_map_view.h"
 #include <algorithm>
 #include <cmath>
+#include <sstream>
 
 namespace scr::replay {
 namespace {
@@ -32,6 +33,12 @@ constexpr int graphPadding=8;
 
 std::wstring cellName(const MapPiece& piece){
     return std::wstring(1,wchar_t(L'A'+piece.column))+std::to_wstring(piece.row+1);
+}
+std::wstring heightLabel(double height){
+    std::wostringstream label;
+    label.precision(8);
+    label<<height;
+    return label.str();
 }
 std::wstring pieceName(const LittleRampMap& map,unsigned segment){
     if(segment==takeoffSegment)return L"Takeoff";
@@ -156,9 +163,8 @@ ElevationScale elevationScale(const LittleRampMap& map,const ElevationStretch& s
     for(auto s=stretch.first();s<=stretch.last();++s){
         const auto base=stockHeight(s);
         for(auto h:map.pieces[s].profile){
-            const int offset=std::lround(h)-base;
-            scale.low=std::min(scale.low,offset);
-            scale.high=std::max(scale.high,offset);
+            scale.low=std::min(scale.low,int(std::floor(h))-base);
+            scale.high=std::max(scale.high,int(std::ceil(h))-base);
         }
     }
     // Leave some headroom once the road outgrows the fine-editing view.
@@ -167,12 +173,12 @@ ElevationScale elevationScale(const LittleRampMap& map,const ElevationStretch& s
     if(scale.low< -ElevationScale::initialExtent)scale.low-=margin;
     return scale;
 }
-int ElevationScale::yAt(RECT rect,int offset)const{
-    return rect.top+graphPadding+MulDiv(high-offset,rect.bottom-rect.top-2*graphPadding,high-low);
+int ElevationScale::yAt(RECT rect,double offset)const{
+    return rect.top+graphPadding+MulDiv(int((high-offset)*32),rect.bottom-rect.top-2*graphPadding,(high-low)*32);
 }
-int ElevationScale::offsetAt(RECT rect,int y)const{
+double ElevationScale::offsetAt(RECT rect,int y)const{
     const int top=rect.top+graphPadding,bottom=rect.bottom-graphPadding;
-    const int linear=high-MulDiv(y-top,high-low,bottom-top);
+    const double linear=high-MulDiv(y-top,(high-low)*32,bottom-top)/32.0;
     // Mouse capture lets a single pull reach the full road height range.
     // Keep the normal resolution inside the graph, accelerating outside it.
     const int beyond=std::clamp(std::clamp(y,top,bottom)-y,-320,320);
@@ -212,11 +218,14 @@ void drawElevation(HDC dc,RECT rect,const LittleRampMap& map,const ElevationStre
             DrawTextW(dc,name.c_str(),-1,&label,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
             if(column&&showHeights){
                 const auto [s,p]=stretch.pointAt(map,start);
-                const auto height=std::to_wstring(std::lround(map.pieces[s].profile[p]));
-                RECT value{a-18,label.top,a+18,label.bottom};
-                rectangle(dc,value,asphalt);
-                SetTextColor(dc,teal);
-                DrawTextW(dc,height.c_str(),-1,&value,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
+                const auto height=heightLabel(map.pieces[s].profile[p]);
+                const int half=height.size()>4?34:18;
+                if(half==18||graphX(8)-left>=150){
+                    RECT value{a-half,label.top,a+half,label.bottom};
+                    rectangle(dc,value,asphalt);
+                    SetTextColor(dc,teal);
+                    DrawTextW(dc,height.c_str(),-1,&value,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
+                }
             }
             start+=lastPoint(part);
         }
@@ -234,11 +243,10 @@ void drawElevation(HDC dc,RECT rect,const LittleRampMap& map,const ElevationStre
     for(unsigned column=0;column<stretch.size();++column){
         const auto part=stretch.segmentAt(map,column);
         const auto& road=map.pieces[part];
-        const auto offsets=editable?draft.profile(part):std::vector<int>{};
         // The preceding column already emitted our first sample.
         for(unsigned i=column?1:0;i<road.profile.size();++i){
             const auto sample=reversed?unsigned(road.profile.size()-1)-i:i;
-            const LONG y=editable?scale.yAt(rect,offsets.at(sample))
+            const LONG y=editable?scale.yAt(rect,road.profile[sample]-stockHeight(part))
                                 :base-std::lround((base-rect.top-3)*(road.profile[sample]-floor)/range);
             points.push_back({graphX(unsigned(points.size())),y});
         }

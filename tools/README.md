@@ -98,10 +98,13 @@ Select one teal piece or a stretch and use the buttons below the preview.
 Both keep the end heights fixed and undo in one step. Generated points
 stay hollow. Editing a point by hand restores ordinary interpolation to
 the nearest pins or joins on either side. Press **S** again to refit the curve.
+Edited slopes use 1/32-unit heights. To remove the whole-unit steps in an
+older climb, select the same stretch and press **F** for a straight grade
+or **S** to keep its hills. Check the shape before saving with Test Drive.
 
 **Shift + PgUp / PgDn** extends or shrinks the selection. Use **[** and **]**
 to move along the graph, **− / +** or **← / →** to adjust by five units, or
-**Ctrl + ← / →** for single units at any scale.
+**Ctrl + ← / →** for single units or **Ctrl + Shift + ← / →** for 1/32 of a unit.
 **R** resets the selected piece or stretch, including its shared ends.
 **Undo** (**Z**) and **Redo** (**Y**) cover one step or a whole drag, even
 after a test. **↑ / ↓** select **Takeoff** (G8) and **Landing** (I6), which
@@ -127,10 +130,11 @@ the displayed piece and point numbers, both starting at 1 in driving order,
 then the signed offset from stock. A join between editable pieces saves once as
 the next entry. When a shape needs extra heights, `little-ramp-v4` adds
 `auto` rows with the same numbering and units for unpinned interior samples.
-Edits stored on the banked section (pieces 25–29) use `little-ramp-v5`
-with the same point and sample syntax. The current runner reads v1 through
-v5, including earlier drafts with the D16 exit saved on piece 24. Earlier
-runners cannot open v5 drafts.
+`little-ramp-v5` allows the banked section (pieces 25–29). Fractional
+points and new shapes with `auto` rows use `little-ramp-v6` with exact
+decimal offsets, for example `point 27 1 18.1875`. The runner reads v1–v6.
+On pieces with old `auto` rows it restores the rounded samples those rows
+were based on. Earlier runners cannot open v6 drafts.
 With `-TrackDraft`, drive recordings go under `analysis/little-ramp-prototype/drives/`.
 Practice runner drives cannot submit player records.
 
@@ -140,7 +144,11 @@ and `0x1f563` for the supported pack). The native track builder constructs
 the road from that private copy, including the geometry for the preview.
 Flat straights normally share profile zero with other pieces. Each modified
 piece gets a private profile before race initialization. If either edge
-spans more than 127 units, both use the native 16-bit height format. At a
+spans more than 127 units or has fractional differences between samples,
+both use the native 16-bit height format. The editor keeps the original
+sample count. On fractional strips, wheel contact interpolates the same
+five fractional bits used by the renderer and rounds once to 1/256 of a
+unit. Stock races retain the original wheel interpolation. At a
 read-only neighbour, the shared change tapers to zero at its far end. Both
 edges move equally to preserve banking. The distant mesh retains pins and
 shaped profiles so shallow hills and dips survive simplification. A long

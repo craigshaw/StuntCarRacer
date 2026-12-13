@@ -1,6 +1,6 @@
 #pragma once
 #include "assets/native_startup.h"
-#include "render/near_track_geometry.h"
+#include "track/track_sampling.h"
 #include <array>
 #include <map>
 #include <optional>
@@ -17,7 +17,7 @@ inline constexpr int groundHeight=16,maximumHeight=1000;
 inline constexpr int legacyHillOffset=maximumHillSteps*hillStepHeight;
 int stockHeight(unsigned segment);
 std::pair<int,int> centreLimits(unsigned segment,unsigned sample);
-int clampOffset(unsigned segment,unsigned sample,int offset);
+double clampOffset(unsigned segment,unsigned sample,double offset);
 bool elevationSegment(unsigned segment);
 bool straightSegment(unsigned segment);
 unsigned lastPoint(unsigned segment);
@@ -27,21 +27,21 @@ inline bool editableSegment(unsigned segment){
 }
 struct LittleRampDraft {
     int takeoff{},landing{};
-    // Signed native height offsets, indexed by segment and sample. Adjacent
+    // Offsets are exact multiples of 1/32 in editor units. Adjacent
     // pieces share one key at their join.
     using Point=std::pair<unsigned,unsigned>;
-    std::map<Point,int> points;
+    std::map<Point,double> points;
     // Only the automatic samples that differ from ordinary interpolation.
     // They shape the road without creating extra orange pins.
-    std::map<Point,int> samples;
-    TrackRenderCapacity renderCapacity()const{
-        return points.empty()&&samples.empty()?TrackRenderCapacity::Original:TrackRenderCapacity::Detailed;
+    std::map<Point,double> samples;
+    TrackProfileMode profileMode()const{
+        return points.empty()&&samples.empty()?TrackProfileMode::Original:TrackProfileMode::Edited;
     }
     bool pinned(unsigned segment,unsigned sample)const;
     bool modified(unsigned segment)const;
-    std::vector<int> profile(unsigned segment)const;
-    int height(unsigned segment,unsigned sample)const;
-    void setHeight(unsigned segment,unsigned sample,int height);
+    std::vector<double> profile(unsigned segment)const;
+    double height(unsigned segment,unsigned sample)const;
+    void setHeight(unsigned segment,unsigned sample,double height);
     void release(unsigned segment,unsigned sample);
     void reset(unsigned segment);
     LittleRampDraft forJumpTest()const;
@@ -95,7 +95,7 @@ public:
     void reset(LittleRampDraft&)const;
     void smooth(LittleRampDraft&)const;
     void flatten(LittleRampDraft&)const;
-    void shape(LittleRampDraft&,unsigned segment,unsigned point,int height)const;
+    void shape(LittleRampDraft&,unsigned segment,unsigned point,double height)const;
     // Count sample intervals in driving order. Each join appears once,
     // even where adjoining pieces have different numbers of points.
     unsigned lastIndex()const{return distanceTo(last()+1);}

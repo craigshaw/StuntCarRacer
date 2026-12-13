@@ -16,14 +16,15 @@ private:
 
 std::wstring pieceName(const LittleRampMap&,unsigned segment);
 std::wstring cellName(const MapPiece&);
+std::wstring heightLabel(double height);
 void drawElevation(HDC,RECT,const LittleRampMap&,const ElevationStretch&,const LittleRampDraft&,
                    unsigned segment,unsigned selected,HFONT labelFont);
 LittleRampDraft::Point elevationPointAt(RECT,const LittleRampMap&,const ElevationStretch&,int x);
 struct ElevationScale {
     static constexpr int initialExtent=20;
     int low{-initialExtent},high{initialExtent};
-    int yAt(RECT,int offset)const;
-    int offsetAt(RECT,int y)const;
+    int yAt(RECT,double offset)const;
+    double offsetAt(RECT,int y)const;
 };
 ElevationScale elevationScale(const LittleRampMap&,const ElevationStretch&);
 } // namespace scr::replay

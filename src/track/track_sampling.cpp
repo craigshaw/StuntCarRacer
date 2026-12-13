@@ -46,7 +46,7 @@ TrackSegmentConfiguration configuration(const TrackGeometryData& d,std::uint8_t 
     c.steeringBase=byte(d,base+i);
     return c;
 }
-std::uint16_t control(const TrackGeometryData& d,const TrackSegmentConfiguration& c,std::uint8_t index) {
+std::uint16_t nativeHeight(const TrackGeometryData& d,const TrackSegmentConfiguration& c,std::uint8_t index) {
     const bool alternate=(index&1)!=0;
     const unsigned base=offset(alternate ? c.alternateOffset : c.primaryOffset);
     std::uint16_t value;
@@ -57,8 +57,15 @@ std::uint16_t control(const TrackGeometryData& d,const TrackSegmentConfiguration
         const unsigned b=byte(d,base+(index>>1));
         value=std::uint16_t(((b&15)<<8)|((b<<1)&0xe0));
     }
-    value=std::uint16_t(value+(alternate ? c.alternateBase : c.primaryBase));
-    return std::uint16_t(floorShift(signedWord(value),5));
+    return std::uint16_t(value+(alternate ? c.alternateBase : c.primaryBase));
+}
+// Native edge heights have five fractional bits. Interpolate the two edges
+// and then the length of the strip, rounding only once to 8-bit fractions
+// for wheel contact. Edited road heights are positive and bounded by 32000.
+std::uint32_t fractionalHeight(const std::array<std::uint16_t,4>& h,unsigned lateral,unsigned blend) {
+    const auto nearHeight=h[0]*(256-lateral)+h[1]*lateral;
+    const auto farHeight=h[2]*(256-lateral)+h[3]*lateral;
+    return (nearHeight*(256-blend)+farHeight*blend+4096u)>>13;
 }
 std::uint8_t flipFraction(std::uint8_t fraction) {
     const auto result=std::uint8_t(0-fraction);
@@ -122,14 +129,22 @@ std::array<WheelTrackSample,3> sampleTrackWheelHeights(
         if(signedByte(s.dataIndex)<0 || signedByte(s.dataIndex)>=signedByte(s.segment.maximum)) transition(data,s);
         auto index=s.dataIndex;
         if(s.segment.reverseDirection&0x80) index=std::uint8_t(s.segment.limit-index-4);
-        for(unsigned c=0;c<4;++c) s.controls[(s.segment.reverseDirection&0x80) ? 3-c : c]=control(data,s.segment,std::uint8_t(index+c));
+        std::array<std::uint16_t,4> heights;
+        for(unsigned c=0;c<4;++c){
+            const unsigned target=(s.segment.reverseDirection&0x80)?3-c:c;
+            heights[target]=nativeHeight(data,s.segment,std::uint8_t(index+c));
+            s.controls[target]=std::uint16_t(floorShift(signedWord(heights[target]),5));
+        }
         auto& event=events[n];
         event.wheelIndex=std::uint8_t(wheel); event.segmentIndex=s.currentSegment;
         event.lateral=s.lateral; event.blend=std::uint8_t(s.forwardPosition);
         event.reverseDirection=s.segment.reverseDirection;
         event.outOfBoundsFlag=s.outOfBoundsFlag; event.outOfBoundsPosition=s.outOfBoundsPosition;
         event.controls=s.controls;
-        event.rawHeight=interpolateTrackCoordinate({s.controls[0],s.controls[1],s.controls[2],s.controls[3],s.lateral,event.blend});
+        if(data.profileMode==TrackProfileMode::Edited&&((heights[0]|heights[1]|heights[2]|heights[3])&31))
+            event.rawHeight=fractionalHeight(heights,s.lateral,event.blend);
+        else
+            event.rawHeight=interpolateTrackCoordinate({s.controls[0],s.controls[1],s.controls[2],s.controls[3],s.lateral,event.blend});
         WheelContactState contact{s.heights[wheel],s.sampledHeight,s.outOfBoundsFlag,s.renderingOrderMode,s.bouncePhase};
         applyWheelHeightContact(event.rawHeight,{s.outOfBoundsPosition,s.segment.reverseDirection,in.speedHighByte,in.pitchHighByte},contact);
         s.heights[wheel]=contact.height; s.sampledHeight=contact.sampledHeight;

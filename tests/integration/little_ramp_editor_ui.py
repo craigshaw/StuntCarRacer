@@ -330,16 +330,17 @@ def run(viewer, pack, folder):
         send(0x000f)
         drag_profile(32, 0, 5, last=40)
         drag_profile(24, 0, 10, last=40)
-        drag_profile(21, 6, 11, 13, last=40)
+        drag_profile(21, 6, 11, 13, last=40)  # Move by 7 from 6.25, keeping the fractional part
         drag_profile(16, 0, 4, 7, last=40)
         press(0x0d)
-        climb = ['point 19 1 5', 'point 20 1 10', 'point 20 4 13', 'point 21 1 7']
-        assert draft.read_text().splitlines() == diagonal[:3] + climb + outside, draft.read_text()
+        precise = ['little-ramp-v6'] + diagonal[1:3]
+        climb = ['point 19 1 5', 'point 20 1 10', 'point 20 4 13.25', 'point 21 1 7']
+        assert draft.read_text().splitlines() == precise + climb + outside, draft.read_text()
         press(0x1b)
         press(0xdd)  # From the shared join, one step right enters piece 20
         press(0x27)
         press(0x0d)
-        assert 'point 20 8 13' in draft.read_text().splitlines(), draft.read_text()
+        assert 'point 20 8 13.25' in draft.read_text().splitlines(), draft.read_text()
         press(0x1b)
         press(ord('Z'))
         send(0x000f)
@@ -357,7 +358,7 @@ def run(viewer, pack, folder):
         send(0x204, 2, point_at(24, 10, 40))
         send(0x205, 0, point_at(24, 10, 40))
         press(0x0d)
-        assert draft.read_text().splitlines() == diagonal[:3] + [climb[0]] + climb[2:] + outside
+        assert draft.read_text().splitlines() == precise + [climb[0]] + climb[2:] + outside
         press(0x1b)
         send(0x000f)
         select_cell(4, 9)  # E10 to C12, selected in reverse
@@ -367,7 +368,7 @@ def run(viewer, pack, folder):
         drag_cells((15, 9), (15, 10))  # P10 to P11, top to bottom
         drag_profile(8, 0, -8, last=16)
         press(0x0d)
-        assert draft.read_text().splitlines() == diagonal[:3] + ['point 8 1 -8', climb[0]] + climb[2:] + [
+        assert draft.read_text().splitlines() == precise + ['point 8 1 -8', climb[0]] + climb[2:] + [
             'point 31 1 9', 'point 32 1 -15', 'point 38 10 -12'], draft.read_text()
         before = diagonal[:3] + ['point 8 1 -8']
         after = ['point 31 1 9', 'point 32 1 -15', 'point 38 10 -12']
@@ -440,10 +441,11 @@ def run(viewer, pack, folder):
         click(split + slot_width // 2, tools_y)  # Smooth through the peak
         press(0x0d)
         smooth = draft.read_text().splitlines()
-        curve = ['point 19 1 7', 'point 20 1 18', 'point 20 5 20', 'point 21 1 18', 'point 22 1 7']
+        curve = ['point 19 1 7.03125', 'point 20 1 17.90625', 'point 20 5 20',
+                 'point 21 1 17.90625', 'point 22 1 7.03125']
         assert [line for line in smooth if not line.startswith('auto ')] == (
-            ['little-ramp-v4'] + before[1:] + curve + after), smooth
-        assert 'auto 18 5 2' in smooth
+            ['little-ramp-v6'] + before[1:] + curve + after), smooth
+        assert 'auto 18 5 2.09375' in smooth
         press(ord('R'))  # Reload from disk and resume at the same stretch
         press(0x1b)
         press(ord('Z'))  # Undo the entire curve
@@ -489,9 +491,9 @@ def run(viewer, pack, folder):
         assert check_jump(previous) == first_jump
         base = ['little-ramp-v5'] + before[1:]
         start = base + ['point 21 1 16']
-        bend = ['point 25 1 6', 'point 26 1 11', 'point 27 1 17', 'point 27 5 20',
-                'point 28 1 17', 'point 29 1 13', 'point 30 1 6']
-        assert draft.read_text().splitlines() == start + bend + after[1:], draft.read_text()
+        bend = ['point 25 1 5.53125', 'point 26 1 11.03125', 'point 27 1 17.25', 'point 27 5 20',
+                'point 28 1 17.3125', 'point 29 1 12.96875', 'point 30 1 5.9375']
+        assert draft.read_text().splitlines() == ['little-ramp-v6'] + start[1:] + bend + after[1:], draft.read_text()
         press(0x1b)
         press(ord('S'))
         press(0x0d)

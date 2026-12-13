@@ -74,7 +74,7 @@ public:
     // A native menu session supplies its own freshly initialized race memory.
     void loadNativeState(const std::array<std::uint8_t,0x80000>& memory,
         const std::vector<std::uint8_t>& payload,const std::filesystem::path& recordingsDirectory,
-        TrackRenderCapacity capacity=TrackRenderCapacity::Original);
+        TrackProfileMode mode=TrackProfileMode::Original);
     // Host Leave Race: select the normal quit outcome without another tick.
     // Recorded keyboard quit input continues to use the original gated path.
     void quitLive();

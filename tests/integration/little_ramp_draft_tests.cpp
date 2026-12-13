@@ -248,7 +248,7 @@ void stretchSelection(const scr::replay::LittleRampMap& map){
     check(!range.hasPins(changes)&&changes==joins&&changes.height(19,4)==120,
           "Unpin all must release only interior points and restore interpolation");
     range.shape(changes,19,0,240);
-    check(!range.hasPins(changes)&&changes.height(19,4)==187,"Released points did not follow a stretch edit");
+    check(!range.hasPins(changes)&&changes.height(19,4)==186.6875,"Released points did not follow a stretch edit");
 }
 void bottomLeftBend(const fs::path& pack,const NativeStartupData& stock,
                     const std::vector<ReplayInput>& inputs,const fs::path& out){
@@ -292,7 +292,7 @@ void bottomLeftBend(const fs::path& pack,const NativeStartupData& stock,
     hill.setHeight(23,0,2);
     hill.setHeight(29,11,4);
     turn.shape(hill,26,4,20);
-    check(hill.height(25,9)==17&&hill.height(26,0)==17&&hill.height(28,13)==6,
+    check(hill.height(25,9)==17.25&&hill.height(26,0)==17.25&&hill.height(28,13)==5.9375,
           "Shift-drag did not taper by sample distance around the bend");
     turn.smooth(hill);
     check(hill.height(26,4)==20&&hill.pinned(26,4)&&hill.forJumpTest()==LittleRampDraft{},
@@ -314,7 +314,7 @@ void bottomLeftBend(const fs::path& pack,const NativeStartupData& stock,
             check(piece.profile[p]==40+hill.height(s,p),"Edited centre height differs from rendered bend");
     }
     RaceScene scene,baseline;
-    scene.loadNativeState(*edited.memory,edited.payload,{},hill.renderCapacity());
+    scene.loadNativeState(*edited.memory,edited.payload,{},hill.profileMode());
     baseline.loadNativeState(*stock.memory,stock.payload,{});
     bool climbed=false,exited=false;
     std::ofstream trace(out/"bend.csv");
@@ -338,7 +338,7 @@ void bottomLeftBend(const fs::path& pack,const NativeStartupData& stock,
     check(!turn.hasPins(hill),"Flatten left a bend pin");
     for(unsigned i=0;i<=66;++i){
         const auto [s,p]=reverse.pointAt(original,i);
-        check(hill.height(s,p)==std::lround(2+2.0*i/66),"Grade broke at a change in piece length");
+        check(hill.height(s,p)==std::round((2+2.0*i/66)*32)/32,"Grade broke at a change in piece length");
     }
     turn.reset(hill);
     check(hill==LittleRampDraft{},"Bend reset left a join or automatic point");
@@ -374,11 +374,81 @@ void bottomLeftBend(const fs::path& pack,const NativeStartupData& stock,
         check(rejected,"Accepted an invalid bend sample or duplicated join");
     }
 }
+void preciseGradients(const fs::path& pack,const fs::path& out){
+    using namespace scr::replay;
+    const auto path=out/"precision.txt";
+    // The old editor recorded only exceptions to its rounded interpolation.
+    // Reopening such a hill must not introduce a backwards step at an exception.
+    std::ofstream(path)<<"little-ramp-v5\ncrest-steps 0\nlanding-steps 0\n"
+                       <<"point 17 1 3\npoint 18 1 5\nauto 17 3 3\nauto 17 7 4\nauto 17 8 4\npoint 32 12 30\n";
+    const auto old=readLittleRampDraft(path);
+    check(old.profile(16)==std::vector<double>{3,3,3,4,4,4,4,4,5},"Old automatic samples introduced a dip");
+
+    ElevationStretch climb(16);
+    check(climb.extend(31)&&climb.lastIndex()==144,"Expected 144 intervals from K16 to E10");
+    auto grade=old;
+    climb.flatten(grade);
+    check(grade.samples.empty()&&!climb.hasPins(grade),"A constant slope needs only its joins");
+    saveLittleRampDraft(path,old,grade);
+    check(readLittleRampDraft(path)==grade,"Lost fractional joins on reload");
+    const auto race=loadLittleRampDraft(pack,path);
+    const LittleRampMap road(*race.memory);
+    auto data=scr::state::trackProgress::readData(*race.memory);
+    data.track.profileMode=grade.profileMode();
+    scr::TrackProgressState camera{};camera.viewX=8;camera.viewZ=8;
+    unsigned distance=0;
+    for(unsigned s=16;s<=31;++s){
+        const auto strips=scr::buildDetailedTrackDepth(data,camera,std::uint8_t(s));
+        for(unsigned p=0;p<=lastPoint(s);++p){
+            const auto rise=3+(distance+p)*6.0/32;
+            check(grade.height(s,p)==rise&&road.pieces[s].profile[p]==40+rise,
+                  "K16 to E10 lost the constant 6/32 rise");
+        }
+        // Compare wheel contact halfway along every rendered strip, including
+        // the banked, reversed A15. Local axes reverse together on that piece.
+        for(unsigned p=0;p<strips.size();++p){
+            scr::TrackSamplingInputs input{};
+            input.playerSegment=std::uint8_t(s);
+            input.forwardOrigin=std::uint16_t(p*256+128);
+            input.lateralOrigin=128;
+            scr::TrackSamplingState state{};
+            for(const auto& wheel:scr::sampleTrackWheelHeights(data.track,input,state)){
+                const auto& quad=strips[wheel.reverseDirection?strips.size()-1-p:p];
+                const double left=-(quad[0].down+quad[3].down),right=-(quad[1].down+quad[2].down);
+                const int weight=wheel.reverseDirection?256-wheel.lateral:wheel.lateral;
+                check(wheel.rawHeight==std::uint32_t(std::lround(left*(256-weight)+right*weight)),
+                      "Wheel height disagrees with the fractional road surface");
+            }
+        }
+        distance+=lastPoint(s);
+    }
+    // A constant fractional offset fits in the base of a compact profile.
+    LittleRampDraft lowered;
+    lowered.setHeight(17,0,-0.03125);
+    lowered.setHeight(17,8,-0.03125);
+    saveLittleRampDraft(path,grade,lowered);
+    check(readLittleRampDraft(path)==lowered,"Lost a negative 1/32 edit");
+    const auto dip=loadLittleRampDraft(pack,path);
+    auto track=scr::state::trackProgress::readData(*dip.memory).track;
+    check(!(track.primaryGeometry[17]&0x80),"Uniform offset wasted a wide profile");
+    scr::TrackSamplingState sampling{};
+    scr::TrackSamplingInputs input{};
+    input.playerSegment=17;
+    track.profileMode=lowered.profileMode();
+    check(scr::sampleTrackWheelHeights(track,input,sampling)[0].rawHeight==40*256-8,
+          "Compact base lost its fractional height");
+    for(const char* row:{"point 17 2 0.01","auto 18 3 -0.1","point 27 5 941.03125"}){
+        std::ofstream(path)<<"little-ramp-v6\ncrest-steps 0\nlanding-steps 0\n"<<row<<'\n';
+        bool rejected=false;
+        try{(void)readLittleRampDraft(path);}catch(const std::exception&){rejected=true;}
+        check(rejected,"Accepted an unrepresentable height");
+    }
+}
 void longClimbVisibility(const fs::path& pack,const fs::path& out){
     using namespace scr::replay;
     LittleRampDraft grade;
-    check(grade.renderCapacity()==scr::TrackRenderCapacity::Original,"An empty draft changed the stock renderer");
-    // A fractional grade retains nearly every section from K16 to E10.
+    check(grade.profileMode()==scr::TrackProfileMode::Original,"An empty draft changed the stock renderer");
+    // The long climb from K16 to E10 used to clip the far side of the bend.
     // From the grid the bend is visible beyond all three original scratch limits.
     ElevationStretch climb(16);
     check(climb.extend(31),"Cannot select the full climb");
@@ -387,7 +457,7 @@ void longClimbVisibility(const fs::path& pack,const fs::path& out){
     climb.flatten(grade);
     const auto race=buildLittleRampDraft(pack,grade);
     RaceScene detailed,original;
-    detailed.loadNativeState(*race.memory,race.payload,{},grade.renderCapacity());
+    detailed.loadNativeState(*race.memory,race.payload,{},grade.profileMode());
     original.loadNativeState(*race.memory,race.payload,{});
     const auto showsBendExit=[](const RaceFrame& frame){
         for(const auto& cmd:frame.nearTrack.commands)
@@ -418,11 +488,11 @@ void terrainTools(const fs::path& pack,const std::vector<ReplayInput>& inputs,co
     hill.setHeight(19,4,60);
     hill.setHeight(20,0,96);
     run.smooth(hill);
-    check(hill.height(17,4)==6&&hill.height(18,0)==21&&hill.height(19,0)==54&&hill.height(19,4)==60,
+    check(hill.height(17,4)==6.25&&hill.height(18,0)==21.125&&hill.height(19,0)==53.75&&hill.height(19,4)==60,
           "Smooth missed the pin or left a kink at an old join");
     check(hill.points.size()==5&&!hill.samples.empty(),"Smooth created extra pins");
     for(unsigned i=0;i<=20;++i){
-        const int y=hill.height(17+i/8,i%8);
+        const auto y=hill.height(17+i/8,i%8);
         check(y>=0&&y<=60&&y==hill.height(21-i/8,8-i%8),"Asymmetric or overshooting crest");
     }
     const auto once=hill;
@@ -437,7 +507,7 @@ void terrainTools(const fs::path& pack,const std::vector<ReplayInput>& inputs,co
     for(unsigned s=17;s<=21;++s)for(unsigned p=0;p<=8;++p)
         check(road.pieces[s].profile.at(p)==40+hill.height(s,p),"Practice did not use the smoothed profile");
     RaceScene scene;
-    scene.loadNativeState(*edited.memory,edited.payload,{},hill.renderCapacity());
+    scene.loadNativeState(*edited.memory,edited.payload,{},hill.profileMode());
     bool climbed=false,returned=false;
     for(const auto& input:inputs){
         check(scene.stepLive(input.controls),"Smoothed drive stopped");
@@ -449,14 +519,14 @@ void terrainTools(const fs::path& pack,const std::vector<ReplayInput>& inputs,co
     check(climbed&&returned&&scene.timingStatistics()->crossings==1,"Did not drive over smoothed crest");
 
     run.shape(hill,19,4,80);
-    check(hill.height(17,4)==10&&!hill.pinned(17,4),"Shift-drag lost the curve or pinned it");
+    check(hill.height(17,4)==10.25&&!hill.pinned(17,4),"Shift-drag lost the curve or pinned it");
     run.unpinAll(hill);
     const auto joins=hill.points;
     run.smooth(hill);
     check(joins==hill.points&&!run.hasPins(hill)&&hill.height(19,0)>0,"Smooth erased a hill made of joins");
     hill.setHeight(17,4,11);
     hill.release(17,4);
-    check(!hill.pinned(17,4)&&hill.height(17,4)==(hill.height(18,0)+1)/2,"Edited point did not return to automatic");
+    check(!hill.pinned(17,4)&&hill.height(17,4)==std::round(hill.height(18,0)*16)/32,"Edited point did not return to automatic");
     run.reset(hill);
     check(hill==LittleRampDraft{},"Reset left generated samples");
 
@@ -472,7 +542,7 @@ void terrainTools(const fs::path& pack,const std::vector<ReplayInput>& inputs,co
     grade.setHeight(20,5,0);
     grade.setHeight(21,2,200);
     run.smooth(grade);
-    for(unsigned s=17;s<=21;++s)for(int y:grade.profile(s))
+    for(unsigned s=17;s<=21;++s)for(double y:grade.profile(s))
         check(y>=-24&&y<=960,"Smoothed road exceeded the driving limits");
     check(grade.height(17,5)==960&&grade.height(19,3)==-24&&grade.height(21,2)==200,"Smooth moved a pin");
     run.flatten(grade);
@@ -480,7 +550,7 @@ void terrainTools(const fs::path& pack,const std::vector<ReplayInput>& inputs,co
           grade.takeoff==1&&grade.landing==2,"Flatten moved a neighbour, modified a ramp or kept a pin");
     for(unsigned s=17;s<=21;++s)for(unsigned p=0;p<=8;++p){
         const auto distance=(s-17)*8+p;
-        check(grade.height(s,p)==std::lround((-280+19*int(distance))/40.0),"Uneven grade across a join");
+        check(grade.height(s,p)==std::round((-280+19*int(distance))*32.0/40)/32,"Uneven grade across a join");
     }
     saveLittleRampDraft(path,once,grade);
     check(readLittleRampDraft(path)==grade,"Fractional grade lost precision on reload");
@@ -530,7 +600,7 @@ void tallHills(const fs::path& pack,const std::vector<ReplayInput>& inputs,const
     run.shape(hill,20,0,60);
     const auto edited=buildLittleRampDraft(pack,hill);
     RaceScene scene;
-    scene.loadNativeState(*edited.memory,edited.payload,{});
+    scene.loadNativeState(*edited.memory,edited.payload,{},hill.profileMode());
     bool climbed=false,returned=false;
     for(const auto& input:inputs){
         check(scene.stepLive(input.controls),"Tall hill drive stopped");
@@ -558,7 +628,7 @@ void freeform(const fs::path& pack,const NativeStartupData& stock,const std::vec
     reverse.setHeight(19,0,4);
     check(reverse.height(18,8)==4&&reverse.points.size()==climb.points.size(),"Entry did not update preceding exit");
     reverse.release(19,3);
-    check(reverse.height(19,3)==5,"Released point did not follow the slope");
+    check(reverse.height(19,3)==5.125,"Released point did not follow the slope");
     reverse.reset(19);
     check(!reverse.modified(19)&&!reverse.height(18,8)&&!reverse.height(20,0)&&reverse.height(18,0)==5,
           "Reset must clear linked ends without moving the far join");
@@ -580,7 +650,7 @@ void freeform(const fs::path& pack,const NativeStartupData& stock,const std::vec
             check(after[j]==before[j]+climb.height(i,j),"Graph and native road differ");
     }
     RaceScene scene;
-    scene.loadNativeState(*edited.memory,edited.payload,{});
+    scene.loadNativeState(*edited.memory,edited.payload,{},climb.profileMode());
     bool climbed=false,returned=false;
     for(const auto& input:inputs){
         check(scene.stepLive(input.controls),"Freeform drive stopped");
@@ -665,8 +735,8 @@ void straights(const fs::path& pack,const NativeStartupData& stock,const std::ve
     const auto lowered=buildLittleRampDraft(pack,dip);
     RaceScene baseline,climb,descent;
     baseline.loadNativeState(*stock.memory,stock.payload,{});
-    climb.loadNativeState(*edited.memory,edited.payload,{});
-    descent.loadNativeState(*lowered.memory,lowered.payload,{});
+    climb.loadNativeState(*edited.memory,edited.payload,{},hill.profileMode());
+    descent.loadNativeState(*lowered.memory,lowered.payload,{},dip.profileMode());
     bool entered=false,passed=false,dipped=false;
     std::uint32_t flatPeak{},hillPeak{};
     std::ofstream trace(out/"hill.csv");
@@ -773,6 +843,7 @@ int main(int argc,char** argv)try{
     freeform(argv[1],stock,inputs,out);
     tallHills(argv[1],inputs,out);
     terrainTools(argv[1],inputs,out);
+    preciseGradients(argv[1],out);
     longClimbVisibility(argv[1],out);
     bottomLeftBend(argv[1],stock,inputs,out);
     writeDraft(local,2,1);

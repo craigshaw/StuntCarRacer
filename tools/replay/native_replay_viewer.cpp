@@ -170,7 +170,7 @@ enum class DriveMode {Practice,TestDrive,TestJump};
 void loadJumpTest(Scene& scene,const Options& options,const LittleRampDraft& values){
     const auto approach=values.forJumpTest();
     const auto jump=scr::replay::buildLittleRampDraft(options.assetPack,approach);
-    scene.loadNativeState(*jump.memory,jump.payload,options.recordingsDirectory,approach.renderCapacity());
+    scene.loadNativeState(*jump.memory,jump.payload,options.recordingsDirectory,approach.profileMode());
     // The first update on the approach diagonal gives about four seconds
     // of live control before takeoff. Step the real race, including its clock,
     // suspension and input recording, without presenting the preceding frames.
@@ -192,7 +192,7 @@ void loadLiveScene(Scene& scene,const Options& options,LittleRampDraft& applied,
         if(mode==DriveMode::TestJump)loadJumpTest(scene,options,values);
         else{
             auto draft=scr::replay::buildLittleRampDraft(options.assetPack,values);
-            scene.loadNativeState(*draft.memory,draft.payload,options.recordingsDirectory,values.renderCapacity());
+            scene.loadNativeState(*draft.memory,draft.payload,options.recordingsDirectory,values.profileMode());
         }
         applied=values;
     }else if(options.assetPack.empty())scene.loadLive(options.chip,options.payload,options.recordingsDirectory);
@@ -265,7 +265,7 @@ private:
     RECT hillGraph_{};
     std::optional<LittleRampDraft> dragStart_;
     scr::replay::ElevationScale dragScale_;
-    int dragCorrection_{};
+    double dragCorrection_{};
     bool shapeStretch_{};
     DriveMode driveMode_=DriveMode::Practice;
     bool releasePad_{};
@@ -368,7 +368,7 @@ private:
     void dragHill(HWND window,int y){
         try{
             auto next=*dragStart_;
-            const int value=scr::replay::clampOffset(selectedSegment_,selectedPoint_,dragScale_.offsetAt(hillGraph_,y)+dragCorrection_);
+            const auto value=scr::replay::clampOffset(selectedSegment_,selectedPoint_,dragScale_.offsetAt(hillGraph_,y)+dragCorrection_);
             if(shapeStretch_)stretch_.shape(next,selectedSegment_,selectedPoint_,value);
             else if(value!=next.height(selectedSegment_,selectedPoint_))next.setHeight(selectedSegment_,selectedPoint_,value);
             preview(next);
@@ -411,10 +411,12 @@ private:
                 else if(action==EditAction::Release){
                     if(profile)next.release(selectedSegment_,selectedPoint_);
                 }else{
-                    const int step=profile&&GetKeyState(VK_CONTROL)>=0?scr::replay::hillStepHeight:1;
-                    const int value=before.height(selectedSegment_,selectedPoint_)+(action==EditAction::Raise?step:-step);
+                    double step=1;
+                    if(profile&&GetKeyState(VK_CONTROL)>=0)step=scr::replay::hillStepHeight;
+                    else if(profile&&GetKeyState(VK_SHIFT)<0)step=1.0/32;
+                    const auto value=before.height(selectedSegment_,selectedPoint_)+(action==EditAction::Raise?step:-step);
                     next.setHeight(selectedSegment_,selectedPoint_,profile?scr::replay::clampOffset(selectedSegment_,selectedPoint_,value):
-                                   std::clamp(value,0,scr::replay::maximumRampSteps));
+                                   std::clamp(value,0.0,double(scr::replay::maximumRampSteps)));
                 }
                 preview(next);
                 recordHeight(before);
@@ -438,7 +440,7 @@ private:
                 const bool jump=action==EditAction::TestJump;
                 auto fresh=std::make_unique<Scene>();
                 if(jump)loadJumpTest(*fresh,options_,draft.values);
-                else fresh->loadNativeState(*draft.race.memory,draft.race.payload,options_.recordingsDirectory,draft.values.renderCapacity());
+                else fresh->loadNativeState(*draft.race.memory,draft.race.payload,options_.recordingsDirectory,draft.values.profileMode());
                 const bool save=!options_.trackDraft.empty()&&!(draft.values==applied_);
                 if(save)scr::replay::saveLittleRampDraft(options_.trackDraft,applied_,draft.values);
                 applied_=draft.values;
@@ -557,7 +559,7 @@ private:
             if(stretch_.size()==1&&piece.vertical())out<<(left?L"Top ":L"Bottom ");
             const bool lip=end.neighbour==scr::replay::gapSegment;
             out<<(lip?L"Gap ":compact?L"#":L"Piece ")<<end.neighbour+1;
-            out<<(lip?L"  ·  Lip ":compact?L" · H":L"  ·  Height ")<<end.height;
+            out<<(lip?L"  ·  Lip ":compact?L" · H":L"  ·  Height ")<<scr::replay::heightLabel(end.height);
             return out.str();
         };
         const auto width=[&](const std::wstring& value,HFONT font){
@@ -604,7 +606,7 @@ private:
         const auto& piece=map.pieces.at(selectedSegment_);
         const bool editable=editableSegment(selectedSegment_);
         const auto& draft=editor_->values;
-        const int height=editable?draft.height(selectedSegment_,selectedPoint_):0;
+        const auto height=editable?draft.height(selectedSegment_,selectedPoint_):0;
         const auto [low,high]=hill?scr::replay::centreLimits(selectedSegment_,selectedPoint_):
                                    std::pair<int,int>{0,scr::replay::maximumRampSteps};
         // Keep a location visible between gestures, including keyboard and pad edits.
@@ -694,11 +696,13 @@ private:
             editButtons_[unsigned(EditAction::Next)]={};
         }
         if(editable){
-            const int x=multiple?right-119:260,y=multiple?actions:row;
-            const int displayed=hill?int(piece.profile.at(selectedPoint_)):height;
+            const int x=multiple?right-153:hill?242:260,y=multiple?actions:row;
+            const auto displayed=hill?piece.profile.at(selectedPoint_):height;
+            const auto label=scr::replay::heightLabel(displayed);
+            const int plus=x+(hill?117:83);
             button(EditAction::Lower,{x,y,x+36,y+38},L"−",false,displayed>low);
-            text(dc,{x+37,y,x+82,y+38},std::to_wstring(displayed),displayed>=1000?buttonFont_:titleFont_,ink,DT_CENTER|DT_SINGLELINE|DT_VCENTER);
-            button(EditAction::Raise,{x+83,y,x+119,y+38},L"+",false,displayed<high);
+            text(dc,{x+37,y,plus-1,y+38},label,label.size()>7?smallFont_:label.size()>5?buttonFont_:titleFont_,ink,DT_CENTER|DT_SINGLELINE|DT_VCENTER);
+            button(EditAction::Raise,{plus,y,plus+36,y+38},L"+",false,displayed<high);
         }else{
             editButtons_[unsigned(EditAction::Lower)]={};
             editButtons_[unsigned(EditAction::Raise)]={};
@@ -717,7 +721,7 @@ private:
                 auto label=join?L"Join "+std::to_wstring(before)+L" / "+std::to_wstring(before+1):
                     L"#"+std::to_wstring(selectedSegment_+1)+L"  ·  Point "+std::to_wstring(selectedPoint_+1);
                 if(right>=820)label+=L"   ·   "+std::wstring(state)+L"   ·   Height";
-                text(dc,{390,actions,right-128,actions+38},label,buttonFont_,ink,DT_RIGHT|DT_SINGLELINE|DT_VCENTER);
+                text(dc,{390,actions,right-160,actions+38},label,buttonFont_,ink,DT_RIGHT|DT_SINGLELINE|DT_VCENTER);
             }else{
                 const auto pointLabel=selectedPoint_==0?L"Entry from "+scr::replay::cellName(map.pieces[selectedSegment_-1]):
                     selectedPoint_==last?L"Exit to "+scr::replay::cellName(map.pieces[selectedSegment_+1]):
@@ -827,7 +831,7 @@ private:
                     dragStart_=editor_->values;
                     shapeStretch_=stretch_.size()>1&&(w&MK_SHIFT);
                     SetCapture(window);
-                    const int current=dragStart_->height(selectedSegment_,selectedPoint_);
+                    const auto current=dragStart_->height(selectedSegment_,selectedPoint_);
                     // Freeze the input scale for the gesture while the preview fits
                     // the growing hill. Grabbing a handle must not round its height.
                     dragScale_=scr::replay::elevationScale(editor_->map,stretch_);

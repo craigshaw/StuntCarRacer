@@ -1,5 +1,6 @@
 #pragma once
 #include "assets/native_startup.h"
+#include "render/near_track_geometry.h"
 #include <array>
 #include <map>
 #include <optional>
@@ -33,6 +34,9 @@ struct LittleRampDraft {
     // Only the automatic samples that differ from ordinary interpolation.
     // They shape the road without creating extra orange pins.
     std::map<Point,int> samples;
+    TrackRenderCapacity renderCapacity()const{
+        return points.empty()&&samples.empty()?TrackRenderCapacity::Original:TrackRenderCapacity::Detailed;
+    }
     bool pinned(unsigned segment,unsigned sample)const;
     bool modified(unsigned segment)const;
     std::vector<int> profile(unsigned segment)const;

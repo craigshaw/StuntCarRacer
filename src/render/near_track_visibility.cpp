@@ -37,7 +37,7 @@ unsigned lineBytes(const NearTrackEdge& e){
 NearTrackEdge absent(){NearTrackEdge e{};e.clipFlags=0x80;return e;}
 void storeEdge(NearTrackQueueState& q,unsigned offset,NearTrackEdge edge){
     if(offset>=q.entries.size()*32||offset%32>=28||(offset&3))throw std::out_of_range("Near queue edge offset outside slots");
-    if(edge.present){if(q.lineBytes>=trackPresentationLineLimit(q.horizontalPadding,q.topPadding,q.bottomPadding))edge=absent();else q.lineBytes=std::uint16_t(q.lineBytes+lineBytes(edge));}
+    if(edge.present){if(q.lineBytes>=trackPresentationLineLimit(q))edge=absent();else q.lineBytes=std::uint16_t(q.lineBytes+lineBytes(edge));}
     edge.originQueueOffset=std::uint16_t(offset&~31u);edge.originEdge=std::uint8_t((offset&31)/4);
     q.entries[offset/32].edges[(offset&31)/4]=edge;
 }
@@ -57,7 +57,8 @@ std::uint8_t previousOffset(const NearTrackGeometryState& s,const NearTrackQueue
 NearTrackPoint endpoint(const NearTrackEdge& e,unsigned flags){return flags&0x40?e.clippedFrom:e.clippedTo;}
 int perimeter(NearTrackPoint p,int padding,int topPadding,int bottomPadding){const int width=256+2*padding,height=128+topPadding+bottomPadding;p.x+=padding;p.y+=topPadding;if(!p.y)return p.x;if(p.x==width)return width+p.y;if(p.y==height)return 2*width+height-p.x;return 2*(width+height)-p.y;}
 bool closeBoundary(std::vector<NearTrackEdge>& edges,NearTrackPoint start,NearTrackPoint target,
-    unsigned renderingFlag,const NearTrackDrawInputs& in,std::uint16_t* lineBytes,int padding,int topPadding,int bottomPadding){
+    unsigned renderingFlag,const NearTrackDrawInputs& in,std::uint16_t* lineBytes,const NearTrackQueueState& q){
+    const int padding=q.horizontalPadding,topPadding=q.topPadding,bottomPadding=q.bottomPadding;
     const int left=-padding,right=256+padding,top=-topPadding,bottom=128+bottomPadding,middle=(bottom-topPadding)/2,halfPerimeter=384+2*padding+topPadding+bottomPadding;
     const int delta=perimeter(target,padding,topPadding,bottomPadding)-perimeter(start,padding,topPadding,bottomPadding);
     const bool required=delta<0?-delta<halfPerimeter:delta>=halfPerimeter;
@@ -88,7 +89,7 @@ bool closeBoundary(std::vector<NearTrackEdge>& edges,NearTrackPoint start,NearTr
         if(c.inverseDepth<=0)c.inverseDepth=depthAt(c);
         // Original clipLineAndMakeEdge0x6814a admits a line at the arena's
         // exact end; its guard is strict>, unlike drawClippedLine's>= guard.
-        if(lineBytes&&*lineBytes>trackPresentationLineLimit(padding,topPadding,bottomPadding))return false;
+        if(lineBytes&&*lineBytes>trackPresentationLineLimit(q))return false;
         auto e=makeNearTrackEdge(a,c,padding,topPadding,bottomPadding);e.originQueueOffset=0xffff;e.originEdge=0xff;
         if(lineBytes)*lineBytes=std::uint16_t(*lineBytes+e.storageBytes);edges.push_back(e);return true;
     };
@@ -152,7 +153,7 @@ FillResult fill(std::vector<NearTrackDrawCommand>& output,const NearTrackQueueSt
         // edge exists. Original extraction then reads the initial edge just
         // written at that base, rather than an absent edge sentinel.
         const auto target=endpoint(back.empty()?front.front():back.back(),backFlags);
-        if(!closeBoundary(front,start,target,surface==NearTrackSurface::rightSide?0x80:surface==NearTrackSurface::leftSide?2:0,in,lineBytes,q.horizontalPadding,q.topPadding,q.bottomPadding))return {barrierOffset};
+        if(!closeBoundary(front,start,target,surface==NearTrackSurface::rightSide?0x80:surface==NearTrackSurface::leftSide?2:0,in,lineBytes,q))return {barrierOffset};
     }else{
         const auto& edge=q.entries.at(cursor/32).edges[vertical];clip&=edge.clipFlags;if(!edge.present)return {barrierOffset};front.push_back(edge);
     }

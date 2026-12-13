@@ -122,6 +122,16 @@ def run(viewer, pack, folder):
             send(0x202, 0, cell_at(*end))
             send(0x000f)
 
+        # Hover and click at both ends of the ramp profiles. The marker
+        # must stay on solid road and these graphs must remain read-only.
+        for ramp in ((6, 7), (8, 5)):
+            select_cell(*ramp)
+            for edge in (0, 8):
+                point = point_at(edge, 0)
+                send(0x200, 0, point)
+                send(0x000f)
+                send(0x201, 1, point)
+                send(0x202, 0, point)
         select_cell(8, 5)  # Landing
         click(360, bounds.bottom - 157)  # Raise
         click(90, bounds.bottom - 65)    # Test Drive

@@ -126,7 +126,7 @@ void LittleRampMapView::draw(HDC dc,RECT bounds,const LittleRampMap& map,const E
     if(marker){
         const auto [segment,sample]=*marker;
         const auto pos=screenPoint(map.pieces.at(segment).samples.at(sample));
-        const int radius=std::clamp(cell_/5,3,6);
+        const int radius=std::clamp(cell_/4,4,7);
         const auto oldBrush=SelectObject(dc,GetStockObject(DC_BRUSH));
         const auto oldPen=SelectObject(dc,GetStockObject(NULL_PEN));
         const auto dot=[&](int r,COLORREF colour){
@@ -140,9 +140,15 @@ void LittleRampMapView::draw(HDC dc,RECT bounds,const LittleRampMap& map,const E
 }
 
 LittleRampDraft::Point elevationPointAt(RECT rect,const LittleRampMap& map,const ElevationStretch& stretch,int x){
-    const auto last=int(stretch.lastIndex());
+    const auto segment=stretch.first();
+    const auto& piece=map.pieces.at(segment);
+    const bool editable=elevationSegment(segment);
+    const auto last=editable?int(stretch.lastIndex()):int(piece.profile.size())-1;
     const int index=MulDiv(x-rect.left-graphInset,last,rect.right-rect.left-2*graphInset);
-    return stretch.pointAt(map,unsigned(std::clamp(index,0,last)));
+    const auto point=unsigned(std::clamp(index,0,last));
+    if(editable)return stretch.pointAt(map,point);
+    // The landing profile omits the gap sample before its lip.
+    return {segment,piece.graphIndex(point)+(segment==landingSegment?1u:0u)};
 }
 ElevationScale elevationScale(const LittleRampMap& map,const ElevationStretch& stretch){
     ElevationScale scale;

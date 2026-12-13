@@ -30,7 +30,8 @@ unsigned horizonStorage(NearTrackPoint a,NearTrackPoint c,int padding,int topPad
 NearTrackPoint point(const NearTrackVertex& p){return {sw(unsigned(p.x)),sw(unsigned(p.y)),p.inverseDepth,p.source};}
 NearTrackEdge line(OpponentFarTrackFrame& out,const NearTrackVertex& a,const NearTrackVertex& c,unsigned offset,unsigned index){
     NearTrackEdge e{};e.clipFlags=0x80;e.originQueueOffset=std::uint16_t(offset);e.originEdge=std::uint8_t(index);
-    if((a.height|c.height)&0x8000||out.queue.lineBytes>=trackPresentationLineLimit(out.queue.horizontalPadding,out.queue.topPadding,out.queue.bottomPadding))return e;e=makeNearTrackEdge(point(a),point(c),out.queue.horizontalPadding,out.queue.topPadding,out.queue.bottomPadding);e.originQueueOffset=std::uint16_t(offset);e.originEdge=std::uint8_t(index);out.queue.lineBytes=std::uint16_t(out.queue.lineBytes+e.storageBytes);return e;
+    if((a.height|c.height)&0x8000||out.queue.lineBytes>=trackPresentationLineLimit(out.queue))return e;
+    e=makeNearTrackEdge(point(a),point(c),out.queue.horizontalPadding,out.queue.topPadding,out.queue.bottomPadding);e.originQueueOffset=std::uint16_t(offset);e.originEdge=std::uint8_t(index);out.queue.lineBytes=std::uint16_t(out.queue.lineBytes+e.storageBytes);return e;
 }
 void quad(std::vector<NearTrackDrawCommand>& out,const NearTrackQueueState& q,unsigned end,unsigned first,NearTrackSurface surface,unsigned color,std::array<const NearTrackEdge*,4> edges){
     unsigned common=15;for(const auto* e:edges){if(!e->present)return;common&=e->clipFlags;}if(common)return;
@@ -41,9 +42,9 @@ void quad(std::vector<NearTrackDrawCommand>& out,const NearTrackQueueState& q,un
 } // namespace
 OpponentFarTrackFrame buildOpponentFarTrack(const OpponentFarTrackData& data,const RenderProjectionTables& tables,const NearTrackGeometryState& initial,const NearTrackQueueState& dense){
     if(data.mesh.sections.empty()||!data.mesh.segmentCount)throw std::invalid_argument("Far track needs generated cache sections");OpponentFarTrackFrame out{};out.geometry=initial;out.queue=dense;out.denseEnd=dense.offset;auto& s=out.geometry;
-    const bool expanded=expandedTrackView(s.horizontalPadding,s.topPadding,s.bottomPadding);
-    // The original scratch buffer fits 29 new cross-sections. Expanded views
-    // may need more before reaching an edge; one complete cache circuit bounds
+    const bool expanded=expandedTrackStorage(dense);
+    // The original scratch buffer fits 29 new cross-sections. Wider views or
+    // denser roads can need more. One complete cache circuit bounds
     // the work even when every section remains inside the viewport.
     const unsigned sections=expanded?unsigned(data.mesh.sections.size()):29;
     if(sections+out.queue.offset/32+2>=2048)throw std::out_of_range("Expanded track queue exceeds its word-offset domain");
@@ -107,6 +108,7 @@ std::uint16_t allocateOpponentBackgroundLines(std::uint16_t bytes,const Mountain
         const auto y=w(int(multiplyMatrixWord(down,camera.cosRoll))-multiplyMatrixWord(w(side),camera.sinRoll));
         return NearTrackPoint{shr(sw(x),2)+128,shr(sw(y),2)+64};};
     const int padding=history?history->horizontalPadding:0,topPadding=history?history->topPadding:0,bottomPadding=history?history->bottomPadding:0;
+    const auto lineLimit=trackPresentationLineLimit(padding,topPadding,bottomPadding,history?history->capacity:TrackRenderCapacity::Original);
     const auto first=horizonPoint(-0x500),last=horizonPoint(0x500);
     if(history){history->upper[2].x=first.x;history->upper[2].y=first.y;history->upper[3].x=last.x;history->upper[3].y=last.y;}
     bytes=std::uint16_t(bytes+horizonStorage(first,last,padding,topPadding,bottomPadding));
@@ -114,7 +116,8 @@ std::uint16_t allocateOpponentBackgroundLines(std::uint16_t bytes,const Mountain
     for(const auto& instance:mountains.instances){
         if(history)for(unsigned n=0;n<instance.vertices.size();++n){auto& p=n<60?history->upper.at(n):history->lower.at(n-60);p.x=instance.vertices[n].x;p.y=instance.vertices[n].y;}
         for(const auto& edge:data.shapes.at(instance.shapeIndex).edges){
-            if(bytes>=trackPresentationLineLimit(padding,topPadding,bottomPadding))continue;const auto& a=instance.vertices.at(edge[0]);const auto& c=instance.vertices.at(edge[1]);
+            if(bytes>=lineLimit)continue;
+            const auto& a=instance.vertices.at(edge[0]);const auto& c=instance.vertices.at(edge[1]);
             bytes=std::uint16_t(bytes+makeNearTrackEdge({a.x,a.y},{c.x,c.y},padding,topPadding,bottomPadding).storageBytes);
         }
     }return bytes;

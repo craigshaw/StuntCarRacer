@@ -168,8 +168,9 @@ struct HeightEdit {ElevationStretch stretch;unsigned segment,point;LittleRampDra
 enum class DriveMode {Practice,TestDrive,TestJump};
 
 void loadJumpTest(Scene& scene,const Options& options,const LittleRampDraft& values){
-    const auto jump=scr::replay::buildLittleRampDraft(options.assetPack,values.forJumpTest());
-    scene.loadNativeState(*jump.memory,jump.payload,options.recordingsDirectory);
+    const auto approach=values.forJumpTest();
+    const auto jump=scr::replay::buildLittleRampDraft(options.assetPack,approach);
+    scene.loadNativeState(*jump.memory,jump.payload,options.recordingsDirectory,approach.renderCapacity());
     // The first update on the approach diagonal gives about four seconds
     // of live control before takeoff. Step the real race, including its clock,
     // suspension and input recording, without presenting the preceding frames.
@@ -191,7 +192,7 @@ void loadLiveScene(Scene& scene,const Options& options,LittleRampDraft& applied,
         if(mode==DriveMode::TestJump)loadJumpTest(scene,options,values);
         else{
             auto draft=scr::replay::buildLittleRampDraft(options.assetPack,values);
-            scene.loadNativeState(*draft.memory,draft.payload,options.recordingsDirectory);
+            scene.loadNativeState(*draft.memory,draft.payload,options.recordingsDirectory,values.renderCapacity());
         }
         applied=values;
     }else if(options.assetPack.empty())scene.loadLive(options.chip,options.payload,options.recordingsDirectory);
@@ -325,11 +326,12 @@ private:
     }
     void selectPoint(LittleRampDraft::Point point){
         blockedExtension_=false;
+        hoveredPoint_.reset();
         selectedSegment_=point.first;
         selectedPoint_=point.second;
     }
     std::optional<LittleRampDraft::Point> graphPoint(POINT mouse)const{
-        if(!elevationSegment(selectedSegment_)||!PtInRect(&hillGraph_,mouse))return std::nullopt;
+        if(!PtInRect(&hillGraph_,mouse)||editor_->map.pieces[selectedSegment_].profile.empty())return std::nullopt;
         return scr::replay::elevationPointAt(hillGraph_,editor_->map,stretch_,mouse.x);
     }
     void updateEditorHover(HWND window,POINT mouse){
@@ -346,7 +348,7 @@ private:
             TrackMouseEvent(&track);
             InvalidateRect(window,nullptr,FALSE);
         }
-        if(point)SetCursor(LoadCursorW(nullptr,IDC_SIZENS));
+        if(point&&elevationSegment(selectedSegment_))SetCursor(LoadCursorW(nullptr,IDC_SIZENS));
         else if(hit||std::any_of(editButtons_.begin(),editButtons_.end(),[&](const RECT& rect){return PtInRect(&rect,mouse);}))
             SetCursor(LoadCursorW(nullptr,IDC_HAND));
     }
@@ -436,7 +438,7 @@ private:
                 const bool jump=action==EditAction::TestJump;
                 auto fresh=std::make_unique<Scene>();
                 if(jump)loadJumpTest(*fresh,options_,draft.values);
-                else fresh->loadNativeState(*draft.race.memory,draft.race.payload,options_.recordingsDirectory);
+                else fresh->loadNativeState(*draft.race.memory,draft.race.payload,options_.recordingsDirectory,draft.values.renderCapacity());
                 const bool save=!options_.trackDraft.empty()&&!(draft.values==applied_);
                 if(save)scr::replay::saveLittleRampDraft(options_.trackDraft,applied_,draft.values);
                 applied_=draft.values;
@@ -605,9 +607,12 @@ private:
         const int height=editable?draft.height(selectedSegment_,selectedPoint_):0;
         const auto [low,high]=hill?scr::replay::centreLimits(selectedSegment_,selectedPoint_):
                                    std::pair<int,int>{0,scr::replay::maximumRampSteps};
+        // Keep a location visible between gestures, including keyboard and pad edits.
         auto marker=hoveredPoint_;
-        if(dragStart_)marker=LittleRampDraft::Point{selectedSegment_,selectedPoint_};
-        const auto hovered=marker?marker->first:hoveredSegment_.value_or(selectedSegment_);
+        if(hill&&(!marker||dragStart_))marker=LittleRampDraft::Point{selectedSegment_,selectedPoint_};
+        if(!marker&&selectedSegment_==takeoffSegment)marker=LittleRampDraft::Point{takeoffSegment,unsigned(piece.profile.size()-1)};
+        if(!marker&&selectedSegment_==landingSegment)marker=LittleRampDraft::Point{landingSegment,1};
+        const auto hovered=hoveredSegment_.value_or(marker?marker->first:selectedSegment_);
         text(dc,{32,top-34,180,top-6},L"Track map",buttonFont_,ink);
         const auto caption=scr::replay::cellName(map.pieces[hovered])+L"  ·  "+scr::replay::pieceName(map,hovered);
         text(dc,{114,top-34,32+side,top-6},caption,smallFont_,muted,DT_RIGHT|DT_VCENTER|DT_SINGLELINE);
@@ -645,6 +650,7 @@ private:
         const int quick=top+side-40;
         std::wstring tip;
         if(blockedExtension_)tip=L"Choose adjoining teal road pieces";
+        else if(hoveredPoint_)tip=L"White dot on map  ·  "+scr::replay::cellName(map.pieces[hovered])+L"  ·  Piece "+std::to_wstring(hovered+1);
         else if(!hill)tip=L"Drag across teal road to select a stretch";
         else if(hoveredTool_==EditAction::Smooth)tip=stretch_.hasPins(draft)?
             L"S  ·  Curve through pins and both ends":L"S  ·  Round the road through its joins";
@@ -699,7 +705,7 @@ private:
             text(dc,{260,row,379,row+38},L"Read-only",bodyFont_,muted);
         }
         const RECT profile{multiple?32:403,panelTop+(multiple?51:34),right,panelTop+(multiple?147:130)};
-        hillGraph_=hill?profile:RECT{};
+        hillGraph_=profile;
         paintElevationHeading(dc,{profile.left,panelTop+3,right,panelTop+(multiple?26:32)},hill?rgb(99,207,192):ink,muted);
         scr::replay::drawElevation(dc,profile,map,stretch_,draft,selectedSegment_,selectedPoint_,smallFont_);
         if(hill){
@@ -806,7 +812,7 @@ private:
             InvalidateRect(window,nullptr,FALSE);return 0;
         case WM_RBUTTONDOWN:{
             const POINT p{int(short(LOWORD(l))),int(short(HIWORD(l)))};
-            if(editor_&&!dragStart_&&!selecting_){
+            if(editor_&&!dragStart_&&!selecting_&&elevationSegment(selectedSegment_)){
                 if(const auto point=graphPoint(p)){
                     selectPoint(*point);
                     editAction(window,EditAction::Release);
@@ -816,9 +822,8 @@ private:
         case WM_LBUTTONDOWN:{const POINT p{int(short(LOWORD(l))),int(short(HIWORD(l)))};
             if(editor_){
                 if(dragStart_||selecting_)return 0;
-                if(const auto point=graphPoint(p)){
+                if(const auto point=graphPoint(p);point&&elevationSegment(selectedSegment_)){
                     selectPoint(*point);
-                    hoveredPoint_.reset();
                     dragStart_=editor_->values;
                     shapeStretch_=stretch_.size()>1&&(w&MK_SHIFT);
                     SetCapture(window);

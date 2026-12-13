@@ -314,7 +314,7 @@ void bottomLeftBend(const fs::path& pack,const NativeStartupData& stock,
             check(piece.profile[p]==40+hill.height(s,p),"Edited centre height differs from rendered bend");
     }
     RaceScene scene,baseline;
-    scene.loadNativeState(*edited.memory,edited.payload,{});
+    scene.loadNativeState(*edited.memory,edited.payload,{},hill.renderCapacity());
     baseline.loadNativeState(*stock.memory,stock.payload,{});
     bool climbed=false,exited=false;
     std::ofstream trace(out/"bend.csv");
@@ -374,6 +374,41 @@ void bottomLeftBend(const fs::path& pack,const NativeStartupData& stock,
         check(rejected,"Accepted an invalid bend sample or duplicated join");
     }
 }
+void longClimbVisibility(const fs::path& pack,const fs::path& out){
+    using namespace scr::replay;
+    LittleRampDraft grade;
+    check(grade.renderCapacity()==scr::TrackRenderCapacity::Original,"An empty draft changed the stock renderer");
+    // A fractional grade retains nearly every section from K16 to E10.
+    // From the grid the bend is visible beyond all three original scratch limits.
+    ElevationStretch climb(16);
+    check(climb.extend(31),"Cannot select the full climb");
+    grade.setHeight(16,0,3);
+    grade.setHeight(31,lastPoint(31),30);
+    climb.flatten(grade);
+    const auto race=buildLittleRampDraft(pack,grade);
+    RaceScene detailed,original;
+    detailed.loadNativeState(*race.memory,race.payload,{},grade.renderCapacity());
+    original.loadNativeState(*race.memory,race.payload,{});
+    const auto showsBendExit=[](const RaceFrame& frame){
+        for(const auto& cmd:frame.nearTrack.commands)
+            if(cmd.kind==scr::NearTrackCommandKind::fill&&cmd.surface==scr::NearTrackSurface::road&&
+               std::find(cmd.depthSegments.begin(),cmd.depthSegments.end(),28)!=cmd.depthSegments.end())return true;
+        return false;
+    };
+    for(unsigned tick=0;tick<=60;++tick){
+        check(detailed.stepLive(0)&&original.stepLive(0),"Grid drop ended early");
+        const auto& frame=detailed.frames().back();
+        const auto& reference=original.frames().back();
+        check(frame.pose.worldPosition==reference.pose.worldPosition,"Rendering detail moved the car");
+        if(tick!=0&&tick!=60)continue;
+        check(showsBendExit(frame)&&!showsBendExit(reference),"Long grade cut off the visible bend");
+        for(bool interpolate:{false,true}){
+            const auto& pixels=detailed.renderLive(0.5,false,interpolate);
+            check(pixels!=original.renderLive(0.5,false,interpolate),"Distant road missing from the cockpit view");
+        }
+        detailed.saveBitmap(out/("long-climb-"+std::to_string(tick)+".bmp"));
+    }
+}
 void terrainTools(const fs::path& pack,const std::vector<ReplayInput>& inputs,const fs::path& out){
     using namespace scr::replay;
     ElevationStretch run(21);
@@ -402,7 +437,7 @@ void terrainTools(const fs::path& pack,const std::vector<ReplayInput>& inputs,co
     for(unsigned s=17;s<=21;++s)for(unsigned p=0;p<=8;++p)
         check(road.pieces[s].profile.at(p)==40+hill.height(s,p),"Practice did not use the smoothed profile");
     RaceScene scene;
-    scene.loadNativeState(*edited.memory,edited.payload,{});
+    scene.loadNativeState(*edited.memory,edited.payload,{},hill.renderCapacity());
     bool climbed=false,returned=false;
     for(const auto& input:inputs){
         check(scene.stepLive(input.controls),"Smoothed drive stopped");
@@ -738,6 +773,7 @@ int main(int argc,char** argv)try{
     freeform(argv[1],stock,inputs,out);
     tallHills(argv[1],inputs,out);
     terrainTools(argv[1],inputs,out);
+    longClimbVisibility(argv[1],out);
     bottomLeftBend(argv[1],stock,inputs,out);
     writeDraft(local,2,1);
     NativeTrackPreview landing;

@@ -47,7 +47,11 @@ added outer pixels. Menus, previews and saved finish images remain Original 4:3.
 
 Expanded views must update projection admission, clipping, queue storage,
 mountains, opponents and raster bounds together. Their larger buffers and line
-budgets are private and bounded; Original retains its recovered limits.
+budgets are private and bounded. Original retains its recovered limits on
+stock tracks. The Practice runner opts into larger drawing buffers for
+edited elevation profiles, which can retain every road sample. This keeps
+the same viewport and camera, honours shorter track-specific cuts and
+limits far projection to one circuit of the mesh.
 
 Derive exterior transparency from indexed artwork topology, before palette fades;
 a global black colour key would erase opaque car details. Compose the wide cage

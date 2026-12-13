@@ -65,8 +65,10 @@ To edit the **bottom-left bend**, click **D16** and **Shift-click C12**.
 The graph spans 67 points on pieces 24–30, including both banked approaches.
 The first piece sets the graph direction for the whole selection. Start at
 **J16**, extend to **D16**, then **B13** and the arrow keeps pointing left.
-Start a new selection at **B13** and it points right. Hover over the graph
-to see a white dot on the map at the corresponding point on the road.
+Start a new selection at **B13** and it points right. The **white dot** on
+the map marks the selected point or ramp lip. Hover over the graph to trace
+the road without changing your selection. Dragging keeps the dot on the
+point you're moving.
 Try **Shift-dragging** a point on **A15** (piece 27), then **Smooth** and
 **Test Drive**. The longest selection runs from **K16** to **E10** through
 the bend.
@@ -140,12 +142,14 @@ Flat straights normally share profile zero with other pieces. Each modified
 piece gets a private profile before race initialization. If either edge
 spans more than 127 units, both use the native 16-bit height format. At a
 read-only neighbour, the shared change tapers to zero at its far end. Both
-edges move equally to preserve banking. The distant mesh retains set points
-so shallow hills and dips survive the normal simplification.
+edges move equally to preserve banking. The distant mesh retains pins and
+shaped profiles so shallow hills and dips survive simplification. A long
+grade can use more than the original 29 distant sections. Drafts with
+elevation edits use larger drawing buffers in the same cockpit view.
 
 Build `native_replay_viewer` and `little_ramp_draft_tests` with the Windows
 Release preset and run `ctest --preset windows-release -R little_ramp -V`.
-The native test covers smoothed climbs, uniform grades, joins, the banked
+The native test covers long climb visibility, smoothed climbs, uniform grades, joins, the banked
 bend drive, the jump, a timed lap and crane recovery, with previews,
 cockpit images and traces under `build/windows/test-output/Release/little_ramp_draft_tests/`.
 The Python UI test uses a disposable draft in a hidden viewer. It checks

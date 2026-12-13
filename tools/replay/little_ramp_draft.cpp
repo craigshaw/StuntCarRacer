@@ -3,6 +3,7 @@
 #include "little_ramp_draft.h"
 #include "persistence/career_file_io.h"
 #include "persistence/windows_file_path.h"
+#include "presentation/native_track_preview.h"
 #include "race/native_race_initialization.h"
 #include "state/draw_bridge_adapter.h"
 #include "state/track_progress_adapter.h"
@@ -359,7 +360,8 @@ void saveLittleRampDraft(const std::filesystem::path& path,LittleRampDraft expec
         throw std::runtime_error(error);
 }
 
-runtime::NativeStartupData buildLittleRampDraft(const std::filesystem::path& pack,const LittleRampDraft& draft){
+runtime::NativeStartupData buildLittleRampDraft(const std::filesystem::path& pack,const LittleRampDraft& draft,
+                                               runtime::NativeTrackPreview* preview){
     validate(draft);
     auto data=runtime::startNativeGame(pack);
     const auto crest=profileStart(*data.memory,0x29);
@@ -368,12 +370,12 @@ runtime::NativeStartupData buildLittleRampDraft(const std::filesystem::path& pac
         raiseSample(*data.memory,crest,section,int(section)*draft.takeoff);
     for(unsigned section=1;section<=10;++section)
         raiseSample(*data.memory,landing,section,int(11-section)*draft.landing);
-    if(!draft.points.empty()||!draft.samples.empty()){
-        // Install the private profiles before car placement and warm-up.
-        initializeNativeTrack(*data.memory,0);
-        shapeStraights(*data.memory,draft);
-        runtime::initializeNativeRace(*data.memory);
-    }else runtime::initializeNativePractice(*data.memory,0);
+    initializeNativeTrack(*data.memory,0);
+    if(!draft.points.empty()||!draft.samples.empty())shapeStraights(*data.memory,draft);
+    // As in the Practice menu, render before car placement. The overview
+    // retains the low position bits, so a grid start would skip column A.
+    if(preview)preview->load(*data.memory);
+    runtime::initializeNativeRace(*data.memory);
     return data;
 }
 runtime::NativeStartupData loadLittleRampDraft(const std::filesystem::path& pack,const std::filesystem::path& path){

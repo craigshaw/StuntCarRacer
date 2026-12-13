@@ -1,11 +1,13 @@
 #include "little_ramp_draft.h"
 #include "presentation/native_track_preview.h"
+#include "race/native_race_initialization.h"
 #include "race/race_scene.h"
 #include "state/replay_io.h"
 #include "state/track_mesh_adapter.h"
 #include "state/track_progress_adapter.h"
 #include "render/near_track_geometry.h"
 #include "track/track_sampling.h"
+#include "track/track_initialization.h"
 #include <algorithm>
 #include <cmath>
 #include <fstream>
@@ -16,6 +18,8 @@ namespace {
 using namespace scr::runtime;
 namespace fs=std::filesystem;
 using scr::replay::loadLittleRampDraft;
+using scr::replay::buildLittleRampDraft;
+using scr::replay::readLittleRampDraft;
 using scr::state::replay::ReplayInput;
 
 void check(bool value,const char* what){if(!value)throw std::runtime_error(what);}
@@ -440,9 +444,9 @@ void freeform(const fs::path& pack,const NativeStartupData& stock,const std::vec
         const auto jump=all.forJumpTest();
         check(jump.height(31,0)==0&&jump.height(31,2)==sign*7&&!jump.modified(30)&&!jump.modified(16),
               "Jump run-up retained an edited join or lost a later point");
-        const auto seed=buildLittleRampDraft(pack,all);
+        NativeTrackPreview preview;
+        const auto seed=buildLittleRampDraft(pack,all,&preview);
         const auto data=scr::state::trackProgress::readData(*seed.memory);
-        NativeTrackPreview preview;preview.load(*seed.memory);
         scr::TrackProgressState camera{};camera.viewX=8;camera.viewZ=8;
         for(unsigned i=0;i<original.pieces.size();++i){
             const auto a=scr::buildDetailedTrackDepth(data,camera,std::uint8_t(i));
@@ -471,7 +475,8 @@ void freeform(const fs::path& pack,const NativeStartupData& stock,const std::vec
         check(rejected,"Malformed freeform profile was accepted");
     }
 }
-void straights(const fs::path& pack,const NativeStartupData& stock,const std::vector<ReplayInput>& inputs,const fs::path& out){
+void straights(const fs::path& pack,const NativeStartupData& stock,const std::vector<ReplayInput>& inputs,
+               const fs::path& out,const NativeTrackPreview& flat){
     using namespace scr::replay;
     const LittleRampMap original(*stock.memory);
     const auto local=out/"hill.txt";
@@ -481,7 +486,8 @@ void straights(const fs::path& pack,const NativeStartupData& stock,const std::ve
     hill.setHeight(target,centrePoint(target),3*hillStepHeight);
     saveLittleRampDraft(local,{},hill);
     check(readLittleRampDraft(local)==hill,"Lost hill on reload");
-    const auto edited=loadLittleRampDraft(pack,local);
+    NativeTrackPreview raised;
+    const auto edited=buildLittleRampDraft(pack,readLittleRampDraft(local),&raised);
     const LittleRampMap map(*edited.memory);
     const auto hillMesh=scr::state::mesh::decodeTrackMesh(*edited.memory);
     check(std::any_of(hillMesh.sections.begin(),hillMesh.sections.end(),[&](const auto& section){
@@ -490,9 +496,8 @@ void straights(const fs::path& pack,const NativeStartupData& stock,const std::ve
     for(unsigned i=0;i<map.pieces.size();++i)if(i!=target)
         check(map.pieces[i].profile==original.pieces[i].profile,"A shared straight profile changed");
     check(edited.payload==stock.payload,"Hill changed the supplied payload");
-    NativeTrackPreview flat,raised;
-    flat.load(*stock.memory);raised.load(*edited.memory);
     check(flat.pixels()!=raised.pixels(),"Hill missing from the preview");
+    check(*edited.memory==*loadLittleRampDraft(pack,local).memory,"Preview changed the edited race state");
     savePreview(out/"hill.ppm",raised);
     auto dip=hill;
     dip.setHeight(target,centrePoint(target),-2*hillStepHeight);
@@ -583,24 +588,33 @@ int main(int argc,char** argv)try{
     const fs::path out=argv[4];fs::create_directories(out);
     const auto local=out/"editable-copy.txt";
     writeDraft(local,0,0);
-    const auto stock=startNativeRace(argv[1],0),copy=loadLittleRampDraft(argv[1],local),draft=loadLittleRampDraft(argv[1],argv[2]);
+    NativeTrackPreview baseline,raised;
+    const auto stock=startNativeRace(argv[1],0);
+    const auto copy=buildLittleRampDraft(argv[1],readLittleRampDraft(local),&baseline);
+    const auto draft=buildLittleRampDraft(argv[1],readLittleRampDraft(argv[2]),&raised);
     std::ofstream(out/"draft-entry.bin",std::ios::binary).write(reinterpret_cast<const char*>(draft.memory->data()),draft.memory->size());
     check(*stock.memory==*copy.memory&&stock.payload==copy.payload&&stock.payload==draft.payload,
           "Draft changed stock startup or source assets");
     const auto inputs=scr::state::replay::loadInputs(argv[3]);
-    NativeTrackPreview baseline,raised;
-    baseline.load(*stock.memory);raised.load(*draft.memory);
+    // Match the original Practice menu framing, including the bend in column A.
+    const auto menu=startNativeGame(argv[1]);
+    initializeNativePlayerConfiguration(*menu.memory);
+    scr::initializeNativeTrack(*menu.memory,0);
+    NativeTrackPreview overview;
+    overview.load(*menu.memory);
+    check(baseline.pixels()==overview.pixels(),"Draft preview differs from the Little Ramp menu overview");
     check(baseline.pixels()!=raised.pixels(),"Raised crest was absent from the track preview");
     savePreview(out/"stock.ppm",baseline);savePreview(out/"raised.ppm",raised);
     drive(stock,copy,draft,inputs,out);
     recovery(draft,inputs,out);
-    straights(argv[1],stock,inputs,out);
+    straights(argv[1],stock,inputs,out,baseline);
     graphOrientation(argv[1]);
     freeform(argv[1],stock,inputs,out);
     tallHills(argv[1],inputs,out);
     terrainTools(argv[1],inputs,out);
     writeDraft(local,2,1);
-    const auto revised=loadLittleRampDraft(argv[1],local);
+    NativeTrackPreview landing;
+    const auto revised=buildLittleRampDraft(argv[1],readLittleRampDraft(local),&landing);
     using scr::replay::LittleRampMap;
     const LittleRampMap map(*draft.memory),changed(*revised.memory);
     check(map.pieces.size()==44&&map.startLine==16,"Map did not cover the Little Ramp course");
@@ -624,7 +638,6 @@ int main(int argc,char** argv)try{
     scr::replay::saveLittleRampDraft(local,{2,1},{3,1});
     try{scr::replay::saveLittleRampDraft(local,{2,0},{3,0});}catch(const std::runtime_error&){stale=true;}
     check(stale&&scr::replay::readLittleRampDraft(local)==scr::replay::LittleRampDraft{3,1},"Stale editor overwrote a newer draft");
-    NativeTrackPreview landing;landing.load(*revised.memory);
     check(landing.pixels()!=raised.pixels(),"Reopened landing edit did not reach the preview");
     writeDraft(local,5,0);
     bool rejected=false;try{(void)loadLittleRampDraft(argv[1],local);}catch(const std::runtime_error&){rejected=true;}

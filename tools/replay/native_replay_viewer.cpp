@@ -156,13 +156,11 @@ void drawPixels(HDC dc,const RECT& area,const std::vector<std::uint32_t>& pixels
 }
 struct DraftView {
     LittleRampDraft values;
+    scr::runtime::NativeTrackPreview preview;
     scr::runtime::NativeStartupData race;
     scr::replay::LittleRampMap map;
-    scr::runtime::NativeTrackPreview preview;
     DraftView(const std::filesystem::path& pack,LittleRampDraft draft):values(draft),
-        race(scr::replay::buildLittleRampDraft(pack,draft)),map(*race.memory){
-        preview.load(*race.memory);
-    }
+        race(scr::replay::buildLittleRampDraft(pack,draft,&preview)),map(*race.memory){}
 };
 enum class EditAction {Takeoff,Landing,Previous,Next,PreviousPoint,NextPoint,Lower,Raise,Release,UnpinAll,
                        Smooth,Flatten,Reset,Undo,Redo,TestDrive,TestJump,Back,Count};

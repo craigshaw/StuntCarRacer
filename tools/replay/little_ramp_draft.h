@@ -5,6 +5,8 @@
 #include <optional>
 #include <vector>
 
+namespace scr::runtime {class NativeTrackPreview;}
+
 namespace scr::replay {
 inline constexpr unsigned jumpApproachSegment=31,takeoffSegment=33,gapSegment=34,landingSegment=35;
 inline constexpr int maximumRampSteps=4,maximumHillSteps=4,hillStepHeight=5;
@@ -42,7 +44,8 @@ struct LittleRampDraft {
 };
 LittleRampDraft readLittleRampDraft(const std::filesystem::path&);
 void saveLittleRampDraft(const std::filesystem::path&,LittleRampDraft expected,LittleRampDraft draft);
-runtime::NativeStartupData buildLittleRampDraft(const std::filesystem::path& pack,const LittleRampDraft&);
+runtime::NativeStartupData buildLittleRampDraft(const std::filesystem::path& pack,const LittleRampDraft&,
+                                               runtime::NativeTrackPreview* preview=nullptr);
 struct MapSample {
     double x,y; // Grid units from the top left, independent of the window size.
     double elevation; // Centre of the road in native height steps.

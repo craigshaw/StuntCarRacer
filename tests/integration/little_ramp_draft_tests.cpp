@@ -2,6 +2,8 @@
 #include "presentation/native_track_preview.h"
 #include "race/race_scene.h"
 #include "state/replay_io.h"
+#include "state/track_mesh_adapter.h"
+#include <algorithm>
 #include <cmath>
 #include <fstream>
 #include <iomanip>
@@ -136,6 +138,112 @@ void recovery(const NativeStartupData& draft,const std::vector<ReplayInput>& inp
     }
     throw std::runtime_error("No return to driving after the fall");
 }
+void straights(const fs::path& pack,const NativeStartupData& stock,const std::vector<ReplayInput>& inputs,const fs::path& out){
+    using namespace scr::replay;
+    const LittleRampMap original(*stock.memory);
+    const auto local=out/"hill.txt";
+    writeDraft(local,0,0);
+    LittleRampDraft hill;
+    const unsigned target=original.at(7,15).value(); // H16, on the start straight
+    hill.steps(target)=3;
+    saveLittleRampDraft(local,{},hill);
+    check(readLittleRampDraft(local)==hill,"Lost hill on reload");
+    const auto edited=loadLittleRampDraft(pack,local);
+    const LittleRampMap map(*edited.memory);
+    const auto hillMesh=scr::state::mesh::decodeTrackMesh(*edited.memory);
+    check(std::any_of(hillMesh.sections.begin(),hillMesh.sections.end(),[&](const auto& section){
+        return section.segment==target&&section.points[0][2]==map.pieces[target].profile[4]*32;
+    }),"Shallow hill missing from distant mesh");
+    for(unsigned i=0;i<map.pieces.size();++i)if(i!=target)
+        check(map.pieces[i].profile==original.pieces[i].profile,"A shared straight profile changed");
+    check(edited.payload==stock.payload,"Hill changed the supplied payload");
+    NativeTrackPreview flat,raised;
+    flat.load(*stock.memory);raised.load(*edited.memory);
+    check(flat.pixels()!=raised.pixels(),"Hill missing from the preview");
+    savePreview(out/"hill.ppm",raised);
+    auto dip=hill;
+    dip.steps(target)=-2;
+    const auto lowered=buildLittleRampDraft(pack,dip);
+    RaceScene baseline,climb,descent;
+    baseline.loadNativeState(*stock.memory,stock.payload,{});
+    climb.loadNativeState(*edited.memory,edited.payload,{});
+    descent.loadNativeState(*lowered.memory,lowered.payload,{});
+    bool entered=false,passed=false,dipped=false;
+    std::uint32_t flatPeak{},hillPeak{};
+    std::ofstream trace(out/"hill.csv");
+    trace<<"tick,segment,stock_y,hill_y,dip_y,contact,speed,restarts\n";
+    for(const auto& input:inputs){
+        check(baseline.stepLive(input.controls)&&climb.stepLive(input.controls)&&descent.stepLive(input.controls),
+              "Hill drive ended early");
+        const auto& a=baseline.frames().back();
+        const auto& b=climb.frames().back();
+        const auto& c=descent.frames().back();
+        if(segment(c)==target&&c.pose.worldPosition[1]<a.pose.worldPosition[1])dipped=true;
+        if(segment(b)==target-2&&!entered)check(a.pose.worldPosition==b.pose.worldPosition,"Approach changed before hill");
+        if(segment(b)==target&&!entered){
+            entered=true;
+            climb.renderLive(1,false,false);
+            climb.saveBitmap(out/"hill-drive.bmp");
+        }
+        if(entered){
+            flatPeak=std::max(flatPeak,a.pose.worldPosition[1]);
+            hillPeak=std::max(hillPeak,b.pose.worldPosition[1]);
+            trace<<climb.liveTicks()<<','<<segment(b)<<','<<a.pose.worldPosition[1]<<','<<b.pose.worldPosition[1]<<','<<c.pose.worldPosition[1]
+                 <<','<<onRoad(b)<<','<<b.forwardSpeed<<','<<b.restarts<<'\n';
+            check(!b.restarts&&!b.nearInputs.progress.offRoadSide,"Car left the road on the hill");
+            if(segment(b)>=target+2&&onRoad(b)){passed=true;break;}
+        }
+    }
+    check(passed&&hillPeak>flatPeak+5*65536,"Car did not climb and return to the flat road");
+    check(dipped&&!descent.frames().back().restarts&&segment(descent.frames().back())>target,"Car did not traverse the dip");
+    check(climb.timingStatistics()->crossings==1&&descent.timingStatistics()->crossings==1,"Hill changed the start crossing");
+    std::cout<<"Hill H16, flat peak "<<flatPeak<<", edited peak "<<hillPeak<<", back on road at update "<<climb.liveTicks()<<'\n';
+
+    LittleRampDraft all{2,1};
+    unsigned count=0;
+    for(unsigned i=0;i<original.pieces.size();++i)if(straightSegment(i)){
+        all.steps(i)=++count%2?maximumHillSteps:-maximumHillSteps;
+    }
+    check(count==15,"Expected fifteen flat straights");
+    saveLittleRampDraft(local,hill,all);
+    check(readLittleRampDraft(local)==all,"Lost concurrent hill and ramp adjustments");
+    const auto combined=loadLittleRampDraft(pack,local);
+    const auto mesh=scr::state::mesh::decodeTrackMesh(*combined.memory);
+    check(mesh.segmentCount==44,"Broken hill mesh");
+    const LittleRampMap both(*combined.memory);
+    const LittleRampMap ramps(*buildLittleRampDraft(pack,{2,1}).memory);
+    for(unsigned i=0;i<both.pieces.size();++i){
+        const auto& before=ramps.pieces[i].profile;
+        const auto& after=both.pieces[i].profile;
+        if(!straightSegment(i)){check(before==after,"Hill changed a bend, gap or ramp");continue;}
+        check(!both.pieces[i].banked&&!both.pieces[i].bend&&before.size()==after.size(),"Hill changed the road type");
+        for(unsigned j=0;j<after.size();++j){
+            check(after[j]==after[after.size()-1-j],"Asymmetric hill");
+            if(j<2)check(before[j]==after[j],"Hill moved a seam");
+        }
+        check(after[after.size()/2]==before.front()+hillStepHeight*all.steps(i),"Wrong hill or dip height");
+        const auto peaks=std::count_if(mesh.sections.begin(),mesh.sections.end(),[&](const auto& section){
+            return section.segment==i&&section.points[0][2]==after[after.size()/2]*32&&
+                   section.points[1][2]==section.points[0][2];
+        });
+        check(peaks==(after.size()%2?1:2),"Distant mesh lost a hill or dip");
+    }
+    saveLittleRampDraft(local,all,{});
+    check(*loadLittleRampDraft(pack,local).memory==*stock.memory,"Reset left a modified road");
+    const auto jump=all.forJumpTest();
+    check(jump.takeoff==2&&jump.landing==1,"Jump test dropped ramp edits");
+    for(unsigned i=0;i<all.hills.size();++i)
+        check(jump.hills[i]==(i>=original.startLine&&i<jumpApproachSegment?0:all.hills[i]),
+              "Test Jump must isolate only the recorded run-up");
+    const auto bad=out/"invalid-hill.txt";
+    for(const char* invalid:{"straight 35 2","straight 34 1","straight 12 1","straight 20 5","straight 20 -5",
+                             "straight 20 2\nstraight 20 3","straight 0 1","straight 45 1","straight 20"}){
+        std::ofstream(bad)<<"little-ramp-v2\ncrest-steps 0\nlanding-steps 0\n"<<invalid<<'\n';
+        bool rejected=false;
+        try{(void)readLittleRampDraft(bad);}catch(const std::exception&){rejected=true;}
+        check(rejected,"Invalid straight edit was accepted");
+    }
+}
 }
 int main(int argc,char** argv)try{
     check(argc==5,"Expected pack, draft, controls and output directory");
@@ -153,6 +261,7 @@ int main(int argc,char** argv)try{
     savePreview(out/"stock.ppm",baseline);savePreview(out/"raised.ppm",raised);
     drive(stock,copy,draft,inputs,out);
     recovery(draft,inputs,out);
+    straights(argv[1],stock,inputs,out);
     writeDraft(local,2,1);
     const auto revised=loadLittleRampDraft(argv[1],local);
     using scr::replay::LittleRampMap;

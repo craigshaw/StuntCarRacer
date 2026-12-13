@@ -10,5 +10,7 @@ using NativeMemory=std::array<std::uint8_t,0x80000>;
 // generated geometry or emulated processor is required. trackId is0..7.
 void initializeNativeTrack(NativeMemory& memory,unsigned trackId);
 // Original cache generation0x65bec, after the preview's first bridge update.
-void rebuildNativeTrackGeometryCache(NativeMemory& memory);
+// A custom road can retain the centre of a shallow hill in the distant mesh.
+// The original courses use the unmodified curvature threshold.
+void rebuildNativeTrackGeometryCache(NativeMemory& memory,const std::array<bool,100>& retainMidpoints={});
 } // namespace scr

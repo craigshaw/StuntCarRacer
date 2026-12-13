@@ -44,6 +44,15 @@ def run(viewer, pack, folder):
         send(0x201, 1, point)
         send(0x202, 0, point)
 
+    def drag_profile(*steps):
+        x = (403 + bounds.right - 32) // 2
+        points = [x | ((bounds.bottom - 124 - step * 6) << 16) for step in steps]
+        send(0x201, 1, points[0])
+        for point in points[1:]:
+            send(0x200, 1, point)
+        send(0x202, 0, points[-1])
+        send(0x000f)
+
     def check_drive(crest, landing, attempts):
         assert draft.read_text().splitlines() == [
             'little-ramp-v1', f'crest-steps {crest}', f'landing-steps {landing}']
@@ -168,6 +177,50 @@ def run(viewer, pack, folder):
                 assert check_jump(previous) == first_jump, (crest, landing)
         press(0x1b)
         press(0x0d)  # Full drive after a rolling start must still start at zero.
+        press(0x1b)
+        send(0x000f)
+        select_cell(7, 15)  # H16, piece 20
+        drag_profile(0, 1, 2, 3)
+        select_cell(10, 3)  # K4, diagonal straight
+        press(0x25)
+        previous = set(drives.glob('*-native.csv'))
+        press(ord('J'))  # The recorded driver needs the stock run-up, even with a new hill at H16.
+        assert check_jump(previous) == first_jump
+        hills = ['little-ramp-v2', 'crest-steps 4', 'landing-steps 4', 'straight 20 3', 'straight 38 -1']
+        assert draft.read_text().splitlines() == hills
+        previous = set(drives.glob('*-native.csv'))
+        press(ord('R'))
+        assert check_jump(previous) == first_jump
+        press(0x1b)
+        press(0x0d)
+        press(ord('R'))  # Reload the combined draft from disk
+        press(0x1b)
+        press(0x25)  # Return to the diagonal and lower again
+        press(0x0d)
+        assert draft.read_text().splitlines() == hills[:-1] + ['straight 38 -2']
+        press(0x1b)
+        send(0x000f)
+        click(bounds.right - 90, 30)  # Reset piece
+        press(0x0d)
+        assert draft.read_text().splitlines() == hills[:-1]
+        press(0x1b)
+        send(0x000f)
+        click(bounds.right - 290, 30)  # Undo reset
+        press(ord('Z'))  # Undo the second keypress
+        press(ord('Z'))  # Undo the first keypress
+        press(ord('Z'))  # Undo the entire drag at once
+        press(0x0d)
+        assert draft.read_text().splitlines() == ['little-ramp-v1', 'crest-steps 4', 'landing-steps 4']
+        press(0x1b)
+        send(0x000f)
+        click(bounds.right - 200, 30)  # Redo the drag
+        press(0x0d)
+        assert draft.read_text().splitlines() == hills[:-1]
+        press(0x1b)
+        press(ord('R'))  # Reset the selected straight, discarding redo history
+        press(ord('Y'))
+        press(0x0d)
+        assert draft.read_text().splitlines() == ['little-ramp-v1', 'crest-steps 4', 'landing-steps 4']
         send(0x10)  # WM_CLOSE
         assert process.wait(timeout=5) == 0
         result = json.loads(report.read_text())

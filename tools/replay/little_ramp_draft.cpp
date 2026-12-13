@@ -4,6 +4,8 @@
 #include "persistence/career_file_io.h"
 #include "persistence/windows_file_path.h"
 #include "state/draw_bridge_adapter.h"
+#include "state/track_progress_adapter.h"
+#include "render/near_track_geometry.h"
 #include <fstream>
 #include <stdexcept>
 #include <string>
@@ -22,8 +24,7 @@ int readSteps(std::istream& in,const char* label){
 // Little Ramp uses these profiles on both road edges of segments 33 and 35.
 // Each profile has 12 samples. Keep both segment seams and the original gap
 // flags. A height step is one 32-unit increment in the native compact encoding.
-unsigned profileStart(const NativeMemory& memory,RampPiece piece){
-    const unsigned profile=piece==RampPiece::Takeoff?0x29:0x2a;
+unsigned profileStart(const NativeMemory& memory,unsigned profile){
     return geometry::geometryAddress(geometry::readWord(memory,0x1efa2+2*profile));
 }
 int compactHeight(std::uint8_t sample){return ((sample&15)<<3)|((sample>>4)&7);}
@@ -71,8 +72,8 @@ void saveLittleRampDraft(const std::filesystem::path& path,LittleRampDraft expec
 runtime::NativeStartupData buildLittleRampDraft(const std::filesystem::path& pack,LittleRampDraft draft){
     validate(draft);
     auto data=runtime::startNativeGame(pack);
-    const auto crest=profileStart(*data.memory,RampPiece::Takeoff);
-    const auto landing=profileStart(*data.memory,RampPiece::Landing);
+    const auto crest=profileStart(*data.memory,0x29);
+    const auto landing=profileStart(*data.memory,0x2a);
     for(unsigned section=1;section<=7;++section)
         raiseSample(*data.memory,crest,section,int(section)*draft.takeoff);
     for(unsigned section=1;section<=10;++section)
@@ -84,12 +85,42 @@ runtime::NativeStartupData loadLittleRampDraft(const std::filesystem::path& pack
     return buildLittleRampDraft(pack,readLittleRampDraft(path));
 }
 
-std::vector<int> littleRampProfile(const runtime::NativeMemory& memory,RampPiece piece){
-    const auto start=profileStart(memory,piece);
-    const bool takeoff=piece==RampPiece::Takeoff;
-    std::vector<int> heights;
-    for(unsigned section=takeoff?0:1;section<=(takeoff?7u:11u);++section)
-        heights.push_back(compactHeight(memory.at(start+section)));
-    return heights;
+LittleRampMap::LittleRampMap(const runtime::NativeMemory& memory){
+    const auto data=state::trackProgress::readData(memory);
+    startLine=memory[0x1ca32];
+    // A centred, unrotated view keeps all grid coordinates in the signed
+    // camera range. Detailed strips include pieces omitted by the far mesh.
+    TrackProgressState camera{};
+    camera.viewX=8;camera.viewZ=8;
+    for(unsigned i=0;i<data.track.segmentCount;++i){
+        const int cell=data.segmentCoordinates[i];
+        const auto config=loadTrackSegmentConfiguration(data.track,std::uint8_t(i));
+        MapPiece piece{cell%16,15-cell/16,(config.steeringFlags&0x80)!=0,false,{},{}};
+        const auto strips=buildDetailedTrackDepth(data,camera,std::uint8_t(i));
+        if(strips.empty())throw std::runtime_error("Missing Little Ramp map geometry");
+        const auto append=[&](const RenderCameraRelative& left,const RenderCameraRelative& right){
+            // One cell spans 128 world units. The renderer halves vertical distances.
+            piece.samples.push_back({8+(left.side+right.side)/256,8-(left.forward+right.forward)/256,
+                                     -(left.down+right.down)});
+            if(left.down!=right.down)piece.banked=true;
+        };
+        append(strips.front()[0],strips.front()[1]);
+        for(const auto& strip:strips)append(strip[3],strip[2]);
+        // Keep the logical jump cells clickable across the gap, but display
+        // only solid road in the profile, ending and starting at the two lips.
+        if(i!=gapSegment){
+            const unsigned first=i==landingSegment?1:0;
+            const unsigned last=i==takeoffSegment?7:config.mode;
+            for(unsigned section=first;section<=last;++section)
+                piece.profile.push_back(piece.samples.at(section).elevation);
+        }
+        pieces.push_back(std::move(piece));
+    }
+}
+
+std::optional<unsigned> LittleRampMap::at(int column,int row)const{
+    for(unsigned i=0;i<pieces.size();++i)
+        if(pieces[i].column==column&&pieces[i].row==row)return i;
+    return std::nullopt;
 }
 } // namespace scr::replay

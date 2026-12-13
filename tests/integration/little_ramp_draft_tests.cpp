@@ -2,6 +2,7 @@
 #include "presentation/native_track_preview.h"
 #include "race/race_scene.h"
 #include "state/replay_io.h"
+#include <cmath>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
@@ -154,11 +155,24 @@ int main(int argc,char** argv)try{
     recovery(draft,inputs,out);
     writeDraft(local,2,1);
     const auto revised=loadLittleRampDraft(argv[1],local);
-    using scr::replay::littleRampProfile;
-    using scr::replay::RampPiece;
-    check(littleRampProfile(*revised.memory,RampPiece::Takeoff)==littleRampProfile(*draft.memory,RampPiece::Takeoff),
+    using scr::replay::LittleRampMap;
+    const LittleRampMap map(*draft.memory),changed(*revised.memory);
+    check(map.pieces.size()==44&&map.startLine==16,"Map did not cover the Little Ramp course");
+    for(unsigned i=0;i<map.pieces.size();++i){
+        const auto& piece=map.pieces[i];
+        check(map.at(piece.column,piece.row)==i,"Piece lookup did not round-trip through its grid cell");
+        check(piece.profile.empty()==(i==34),"Missing elevation or a solid road across the jump gap");
+        const auto& middle=piece.samples[piece.samples.size()/2];
+        check(int(middle.x)==piece.column&&int(middle.y)==piece.row,"Road drawn outside its selectable cell");
+        const auto& end=piece.samples.back();
+        const auto& next=map.pieces[(i+1)%map.pieces.size()].samples.front();
+        check(std::abs(end.x-next.x)<0.01&&std::abs(end.y-next.y)<0.01,"Map has a disconnected seam");
+    }
+    check(map.at(6,7)==33&&map.at(8,5)==35&&!map.at(0,0)&&!map.at(16,0),"Incorrect map coordinates");
+    check(changed.pieces[33].profile==map.pieces[33].profile,
           "Editing the landing changed the displayed takeoff profile");
-    const auto before=littleRampProfile(*draft.memory,RampPiece::Landing),after=littleRampProfile(*revised.memory,RampPiece::Landing);
+    const auto& before=map.pieces[35].profile;
+    const auto& after=changed.pieces[35].profile;
     check(after.front()==before.front()+10&&after.back()==before.back(),"Landing profile missed the raised lip or moved its seam");
     bool stale=false;
     scr::replay::saveLittleRampDraft(local,{2,1},{3,1});

@@ -11,8 +11,8 @@ inline std::unique_ptr<Ram> loadCapture(const char* path) {
     if(!f||f.peek()!=std::char_traits<char>::eof())throw std::runtime_error("Expected exactly 512 KiB of captured Chip RAM");return r;
 }
 struct ReplayInput {unsigned controls{};bool quit{};};
-inline std::vector<ReplayInput> loadInputs(const char* path) {
-    std::ifstream f(path);std::string line;
+inline std::vector<ReplayInput> loadInputs(std::istream& f) {
+    std::string line;
     if(!std::getline(f,line))throw std::runtime_error("Missing replay header");
     if(!line.empty()&&line.back()=='\r')line.pop_back();
     const bool hasMode=line=="tick,controls,quit,hold_acceleration";
@@ -39,6 +39,10 @@ inline std::vector<ReplayInput> loadInputs(const char* path) {
         if(tick!=masks.size()||mask>31||quit>1)throw std::runtime_error("Replay ticks must be contiguous; controls 0..31; quit 0..1");masks.push_back({unsigned(mask),quit!=0});
     }
     if(masks.empty())throw std::runtime_error("Empty replay");return masks;
+}
+inline std::vector<ReplayInput> loadInputs(const char* path) {
+    std::ifstream stream(path);
+    return loadInputs(stream);
 }
 inline void traceHeader(std::ostream& out) {
     out<<"tick,controls,world_x,world_y,world_z,pitch,yaw,roll,speed,segment,progress,lateral,off_track,boost_fuel,damage,original_instructions,lap_counter,crossing_armed,race_complete,outer_action,restarts,quit,opponent_segment,opponent_progress,opponent_speed,opponent_height,opponent_lateral,opponent_lap,opponent_ahead\n";

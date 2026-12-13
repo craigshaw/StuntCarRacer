@@ -1,6 +1,7 @@
 """Exercise the real viewer's edit / drive / return loop with a disposable draft."""
 import ctypes
 from ctypes import wintypes
+import csv
 import json
 from pathlib import Path
 import subprocess
@@ -48,6 +49,21 @@ def run(viewer, pack, folder):
             'little-ramp-v1', f'crest-steps {crest}', f'landing-steps {landing}']
         assert len(list(drives.glob('*-controls.csv'))) == attempts, 'Expected a fresh Practice run'
 
+    def check_jump(previous):
+        created = set(drives.glob('*-native.csv')) - previous
+        assert len(created) == 1, 'Expected one new approach recording'
+        with created.pop().open(newline='') as stream:
+            rows = list(csv.DictReader(stream))
+        # A hidden viewer never has foreground input. The trace ends at handoff.
+        assert len(rows) == 273 and rows[-1]['segment'] == '31'
+        assert int(rows[-1]['speed']) > 15000 and rows[-1]['off_track'] == '0'
+        assert rows[-1]['restarts'] == '0' and rows[-1]['lap_counter'] == '1'
+        recording = Path(__file__).parents[1] / 'replays/laps/little-ramp-raised.csv'
+        with recording.open(newline='') as stream:
+            expected = list(csv.DictReader(stream))[:len(rows)]
+        assert [row['controls'] for row in rows] == [row['controls'] for row in expected]
+        return rows
+
     try:
         # Match the owned process even if another viewer is running on this desktop.
         deadline = time.monotonic() + 10
@@ -73,8 +89,15 @@ def run(viewer, pack, folder):
         assert user.GetClientRect(window, ctypes.byref(bounds))
         click(405, bounds.bottom - 43)  # Edit Draft
         send(0x000f)
-        click(155, bounds.bottom - 127)  # Landing
-        click(329, bounds.bottom - 127)  # Raise
+        cell = min((bounds.right - 88) * 46 // 100 // 16, (bounds.bottom - 312) // 16)
+        top = 104 + (bounds.bottom - 310 - 16 * cell) // 2
+
+        def select_cell(column, row):
+            click(32 + column * cell + cell // 2, top + row * cell + cell // 2)
+            send(0x000f)
+
+        select_cell(8, 5)  # Landing
+        click(360, bounds.bottom - 127)  # Raise
         click(90, bounds.bottom - 65)    # Test Drive
         check_drive(2, 1, 2)
         press(0x1b)  # Return directly from the drive, still on Landing.
@@ -97,9 +120,58 @@ def run(viewer, pack, folder):
             press(0x27)
         press(0x0d)
         check_drive(0, 4, 5)
+        press(0x1b)
+        send(0x000f)
+        select_cell(6, 7)  # Takeoff
+        press(0x27)
+        select_cell(0, 0)  # Empty cell preserves the selection.
+        press(0x27)
+        select_cell(15, 14)  # Banked bend, read-only
+        press(0x27)
+        click(360, bounds.bottom - 127)
+        previous = set(drives.glob('*-native.csv'))
+        click(230, bounds.bottom - 65)  # Test Jump
+        check_drive(2, 4, 6)
+        first_jump = check_jump(previous)
+        previous = set(drives.glob('*-native.csv'))
+        press(ord('R'))
+        assert check_jump(previous) == first_jump, 'Retry changed the rolling start'
+        press(0x1b)
+        press(0x25)  # Still read-only after returning from the jump.
+        press(0x26)
+        press(0x22)  # Page Down to the gap
+        press(0x25)
+        press(0x22)  # Page Down to Landing
+        press(0x25)
+        previous = set(drives.glob('*-native.csv'))
+        press(ord('J'))
+        check_drive(2, 3, 8)
+        check_jump(previous)
+        press(0x1b)
+        press(0x25)  # Still on Landing
+        press(0x0d)
+        check_drive(2, 2, 9)
+        # Every allowed combination should give the same run-up. Stop the
+        # recording at handoff so changes after the approach are unrestricted.
+        for crest in range(5):
+            for landing in range(5):
+                press(0x1b)
+                for shortcut, height in ((0x26, crest), (0x28, landing)):
+                    press(shortcut)
+                    for _ in range(4):
+                        press(0x25)
+                    for _ in range(height):
+                        press(0x27)
+                previous = set(drives.glob('*-native.csv'))
+                press(ord('J'))
+                check_drive(crest, landing, len(previous) + 1)
+                assert check_jump(previous) == first_jump, (crest, landing)
+        press(0x1b)
+        press(0x0d)  # Full drive after a rolling start must still start at zero.
         send(0x10)  # WM_CLOSE
         assert process.wait(timeout=5) == 0
-        assert json.loads(report.read_text())['status'] == 'passed'
+        result = json.loads(report.read_text())
+        assert result['status'] == 'passed' and result['ticks'] == 0
     finally:
         if process.poll() is None:
             process.kill()

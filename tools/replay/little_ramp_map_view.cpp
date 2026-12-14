@@ -57,9 +57,57 @@ std::wstring pieceName(const LittleRampMap& map,unsigned segment){
     if(piece.profile.front()>piece.profile.back())return L"Downhill";
     return L"Straight";
 }
+std::optional<GridCell> LittleRampMapView::cellAt(POINT p)const{
+    if(!cell_||!PtInRect(&bounds_,p))return {};
+    return GridCell{int(p.x-bounds_.left)/cell_,int(p.y-bounds_.top)/cell_};
+}
 std::optional<unsigned> LittleRampMapView::hit(const LittleRampMap& map,POINT p)const{
-    if(!cell_||!PtInRect(&bounds_,p))return std::nullopt;
-    return map.at((p.x-bounds_.left)/cell_,(p.y-bounds_.top)/cell_);
+    const auto cell=cellAt(p);
+    return cell?map.at(cell->column,cell->row):std::nullopt;
+}
+std::optional<Corner> LittleRampMapView::cornerAt(LittleRampLayout layout,POINT p)const{
+    const auto cell=cellAt(p);
+    if(cell)for(auto corner:corners){
+        const auto handle=layout.handle(corner);
+        if(cell->column==handle.column&&cell->row==handle.row&&layout.canMove(corner))return corner;
+    }
+    return {};
+}
+void LittleRampMapView::drawCorners(HDC dc,LittleRampLayout layout,std::optional<Corner> hover)const{
+    const auto centre=[&](GridCell cell){
+        return POINT{bounds_.left+cell.column*cell_+cell_/2,bounds_.top+cell.row*cell_+cell_/2};
+    };
+    const int r=(cell_-3)/2;
+    if(r<4)return;
+    // A destination can lie over the road being moved. Outline it on top
+    // of the road, leaving the current alignment visible through the middle.
+    if(hover){
+        for(unsigned up=0;up<=2;++up)for(unsigned left=0;left<=2-up;++left){
+            const LittleRampLayout candidate{up,left};
+            const auto cell=candidate.handle(*hover);
+            if(candidate==layout||!(layout.destination(*hover,cell)==candidate))continue;
+            const auto [x,y]=centre(cell);
+            const std::vector<POINT> box{{x-r,y-r},{x+r,y-r},{x+r,y+r},{x-r,y+r},{x-r,y-r}};
+            line(dc,box,4,asphalt);
+            line(dc,box,2,honey);
+            rectangle(dc,{x-2,y-2,x+3,y+3},honey);
+        }
+    }
+    // Only the empty square outside each bend starts a layout gesture.
+    for(auto corner:corners){
+        if(!layout.canMove(corner))continue;
+        const auto [x,y]=centre(layout.handle(corner));
+        rectangle(dc,{x-r,y-r,x+r+1,y+r+1},hover==corner?RGB(255,247,213):honey);
+        const int a=r-2;
+        if(corner==Corner::BottomRight){
+            line(dc,{{x-a,y},{x+a+1,y}},2,asphalt);
+            line(dc,{{x,y-a},{x,y+a+1}},2,asphalt);
+        }else{
+            line(dc,{{x-a,y+a},{x+a,y-a}},2,asphalt);
+            line(dc,{{x-a,y},{x-a,y+a},{x,y+a}},2,asphalt);
+            line(dc,{{x,y-a},{x+a,y-a},{x+a,y}},2,asphalt);
+        }
+    }
 }
 void LittleRampMapView::draw(HDC dc,RECT bounds,const LittleRampMap& map,const ElevationStretch& stretch,
                              unsigned selected,std::optional<unsigned> hover,std::optional<LittleRampDraft::Point> marker){

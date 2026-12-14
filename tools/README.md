@@ -76,21 +76,28 @@ Copy-Item tools/replay/tracks/little-ramp-raised.txt analysis/little-ramp-protot
    stretch and point. **Back** leaves the editor and discards edits since
    the last test.
 
-#### Move the bottom straight
+#### Move a corner
 
-Click **Move straight ↑** above the map, press **M** in the editor or click
-the left stick. The start line moves from **K16** to **K15**. The right
-bend moves up one square. The left bend also moves one square right to
-meet the diagonal. The jump and upper circuit stay in place.
+Drag a **gold handle** outside a bend to a gold outline. The map and 3D
+preview show the new road before you release. Try these moves from the
+original layout.
 
-The shorter layout omits the original P11, D16 and C12 pieces. It keeps
-their edits in the draft and keeps the original piece numbers for the
-remaining road. Each new join takes the entry height of the next piece.
-Try selecting **K15** through **D15** and applying a gradient. **Test Drive**
-starts on the new grid. **Test Jump** steers earlier on the shorter run-up.
+- Drag the bottom left from **A16** to **B15** or **C14** to raise the bottom straight.
+- Drag the top right from **P1** to **O2** or **N3** to bring the right straight in.
+- Drag the bottom right from **P16** to **O15** to move both sides at once.
+  This handle can reach all six layouts.
 
-Use **Restore straight ↓** or **M** to return to row 16, keeping your edits.
-The move is a single undo step. Both tests save the layout with the draft.
+The bends reconnect automatically. The two sides can move in by at most
+two squares in total, keeping the jump fixed. Only movable handles appear.
+Road cells still select elevations. **Esc**, right-click or dropping outside
+the outlines cancels a drag. **Z** undoes the entire move and **Y** redoes it.
+**Test Drive** and **Test Jump** save the layout with the draft.
+
+**Move straight ↑** (**M** or left stick) still moves **K16** to **K15**.
+This leaves out P11, D16 and C12. The draft keeps the original piece numbers
+and all edits on omitted pieces. Each new join takes the next piece's entry
+height. Use **Restore layout** (**M** or left stick) to bring back the
+original circuit with your edits.
 
 #### Select a stretch
 
@@ -189,8 +196,8 @@ adjusts height. **X** tests the jump, **A** starts a full drive and **B** goes
 back. In the cockpit, **P** pauses. Restarting with **R** reloads the draft
 file if one was supplied.
 
-Test Jump uses the original run-up from the grid at L16 through the join into
-E10 so the recorded steering still reaches the handoff. Later edits, including
+Test Jump follows the current layout with the original heights from the grid
+through the join into E10 so the recorded steering reaches the handoff. Later edits, including
 points inside E10 and the jump, remain active. The lap clock and recording
 include the approach.
 
@@ -209,18 +216,19 @@ decimal offsets, for example `point 27 1 18.1875`. Edits stored on pieces
 height at that point on the descent. Edits on pieces 1–6, 33, 37 and 40–44
 use `little-ramp-v8`. The 44 / 1 join saves as the entry to piece 1. Existing
 exit records at E10 and L3 keep their old numbering for compatibility.
-The shorter layout uses `little-ramp-v9` with `bottom-row 15` after the two
-ramp settings. Restoring row 16 lets the editor save the earliest format
-that supports the remaining edits. The runner reads v1–v9 and restores the
-rounded samples behind old `auto` rows. Earlier runners cannot open v9 drafts.
+The one-square bottom move uses `little-ramp-v9` with `bottom-row 15` after
+the two ramp settings. Other moved layouts use `little-ramp-v10` with
+`bottom-row` (14–16) and `right-column` (N–P). Restoring the original layout
+saves the earliest format that supports the remaining edits. The runner reads
+v1–v10 and restores the rounded samples behind old `auto` rows.
 With `-TrackDraft`, drive recordings go under `analysis/little-ramp-prototype/drives/`.
 Practice runner drives cannot submit player records.
 
-For row 15, the runner shortens the two repeated straights and removes one
-diagonal from the private Little Ramp record before native initialization.
-The native parser then rebuilds the grid, distances and geometry for 41
-pieces, including the two ramps and gap. Draft keys use the original 44
-piece identities across both layouts.
+Each square moved shortens both repeated straights and removes one flat
+diagonal from the private Little Ramp record. The native parser rebuilds
+the grid, distances and geometry for 44, 41 or 38 pieces. Draft keys use
+the original 44 piece identities across all layouts. Test Jump trims eight
+straight-ahead inputs per square before steering into the first bend.
 
 The draft adjusts the compact height profiles used by both road edges of
 the ramps (profiles `0x29` and `0x2a`, runtime addresses `0x1f557`
@@ -243,10 +251,10 @@ elevation edits use larger drawing buffers in the same cockpit view.
 Build `native_replay_viewer` and `little_ramp_draft_tests` with the Windows
 Release preset and run `ctest --preset windows-release -R little_ramp -V`.
 The native test covers J5–F9 gradients, wheel contact, long climb visibility,
-the 44 / 1 join, all three bends, the jump, timed laps and crane recovery, with previews,
+the 44 / 1 join, the jump, timed laps and crane recovery across all six layouts, with previews,
 cockpit images and traces under `build/windows/test-output/Release/little_ramp_draft_tests/`.
 The Python UI test uses a disposable draft in a hidden viewer. It checks
-single pieces and stretches, shared joins, both terrain tools, dragging, undo/redo, reset, saved
+single pieces and stretches, shared joins, terrain tools, corner drags, undo/redo, reset, saved
 edits, the recorded approach, retry and returning to the same selection.
 
 ## Crossing estimation proof

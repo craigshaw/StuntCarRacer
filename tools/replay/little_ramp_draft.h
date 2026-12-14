@@ -14,23 +14,43 @@ inline constexpr unsigned jumpApproachSegment=31,takeoffSegment=33,gapSegment=34
 inline constexpr unsigned pieceCount=44;
 constexpr unsigned nextPiece(unsigned s){return (s+1)%pieceCount;}
 constexpr unsigned previousPiece(unsigned s){return (s+pieceCount-1)%pieceCount;}
-// Draft keys stay with the original pieces. The native race uses consecutive
-// indices, omitting P11, D16 and C12 when the bottom straight moves up.
+enum class Corner {BottomLeft,BottomRight,TopRight};
+inline constexpr std::array corners{Corner::BottomLeft,Corner::BottomRight,Corner::TopRight};
+struct GridCell {int column,row;};
+
+// The two sides move inwards. The outside bends slide along the diagonal,
+// consuming one flat approach piece per square. Keep the jump in place.
 struct LittleRampLayout {
-    bool moved{};
-    static constexpr std::array<unsigned,3> omitted{7,23,29};
-    unsigned count()const{return moved?pieceCount-unsigned(omitted.size()):pieceCount;}
+    unsigned bottomUp{},rightIn{};
+    unsigned shortening()const{return bottomUp+rightIn;}
+    bool valid()const{return bottomUp<=2&&rightIn<=2&&shortening()<=2;}
+    bool moved()const{return bottomUp||rightIn;}
+    bool operator==(LittleRampLayout other)const{return bottomUp==other.bottomUp&&rightIn==other.rightIn;}
+    bool canMove(Corner corner)const{
+        return (corner!=Corner::BottomLeft||rightIn<2)&&(corner!=Corner::TopRight||bottomUp<2);
+    }
+    GridCell handle(Corner)const;
+    std::optional<LittleRampLayout> destination(Corner,GridCell)const;
+
+    // Draft keys stay with the original pieces. Native indices skip the
+    // shortened ends of the right, bottom and two diagonal straights.
+    struct Cut {unsigned first,length;};
+    std::array<Cut,4> cuts()const{
+        const auto n=shortening();
+        return {{{8-n,n},{24-n,n},{29,bottomUp},{39-rightIn,rightIn}}};
+    }
+    unsigned count()const{return pieceCount-3*shortening();}
     bool active(unsigned piece)const{
-        if(moved)for(auto skip:omitted)if(piece==skip)return false;
+        for(auto cut:cuts())if(piece>=cut.first&&piece<cut.first+cut.length)return false;
         return piece<pieceCount;
     }
     unsigned nativeIndex(unsigned piece)const{
         auto index=piece;
-        if(moved)for(auto skip:omitted)if(piece>skip)--index;
+        for(auto cut:cuts())if(piece>=cut.first+cut.length)index-=cut.length;
         return index;
     }
     unsigned pieceAt(unsigned index)const{
-        if(moved)for(auto skip:omitted)if(index>=skip)++index;
+        for(auto cut:cuts())if(index>=cut.first)index+=cut.length;
         return index;
     }
     unsigned next(unsigned s)const{
@@ -66,7 +86,7 @@ struct LittleRampDraft {
     std::map<Point,double> samples;
     LittleRampLayout layout;
     TrackProfileMode profileMode()const{
-        return !layout.moved&&points.empty()&&samples.empty()?TrackProfileMode::Original:TrackProfileMode::Edited;
+        return !layout.moved()&&points.empty()&&samples.empty()?TrackProfileMode::Original:TrackProfileMode::Edited;
     }
     bool pinned(unsigned segment,unsigned sample)const;
     bool modified(unsigned segment)const;
@@ -77,7 +97,7 @@ struct LittleRampDraft {
     void reset(unsigned segment);
     LittleRampDraft forJumpTest()const;
     bool operator==(const LittleRampDraft& other)const{
-        return layout.moved==other.layout.moved&&takeoff==other.takeoff&&landing==other.landing&&
+        return layout==other.layout&&takeoff==other.takeoff&&landing==other.landing&&
                points==other.points&&samples==other.samples;
     }
 };
@@ -155,7 +175,7 @@ private:
     LittleRampLayout layout_;
     unsigned anchor_,tip_;
 };
-// The draft contains only elevation adjustments. All geometry comes from the
+// The draft contains layout and elevation adjustments. All geometry comes from the
 // user's validated pack and is changed only in this direct Practice world.
 runtime::NativeStartupData loadLittleRampDraft(const std::filesystem::path& pack,
                                               const std::filesystem::path& draft);

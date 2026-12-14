@@ -112,7 +112,7 @@ void drive(const NativeStartupData& stock,const NativeStartupData& copy,const Na
              <<" ms, Original lap "<<std::hex<<unsigned(lap->original.minutes)<<':'<<std::setfill('0')<<std::setw(2)
              <<unsigned(lap->original.seconds)<<'.'<<std::setw(2)<<unsigned(lap->original.subseconds)<<std::dec<<'\n';
 }
-void recovery(const NativeStartupData& draft,const std::vector<ReplayInput>& inputs,const fs::path& out,
+void recovery(const NativeStartupData& draft,const std::vector<ReplayInput>& inputs,const fs::path& tracePath,
               unsigned driveOffAt=32,scr::TrackProfileMode mode=scr::TrackProfileMode::Original){
     RaceScene scene;scene.loadNativeState(*draft.memory,draft.payload,{},mode);
     for(const auto& input:inputs){
@@ -121,7 +121,7 @@ void recovery(const NativeStartupData& draft,const std::vector<ReplayInput>& inp
     }
     check(segment(scene.frames().back())==driveOffAt,"Recovery fixture missed the selected piece");
     unsigned fallTick=0,liftTick=0,releaseTick=0;
-    std::ofstream trace(out/(driveOffAt==32?"recovery.csv":"moved-recovery.csv"));
+    std::ofstream trace(tracePath);
     trace<<"tick,segment,speed,contact,side,flags,restarts,timer,recoveries\n";
     for(unsigned n=0;n<600;++n){
         const auto& message=scene.frames().back().message;
@@ -636,48 +636,71 @@ void fullRoad(const fs::path& pack,const std::vector<ReplayInput>& inputs,const 
         check(rejected,"Accepted an invalid v8 road edit");
     }
 }
-void movedStraight(const fs::path& pack,const std::vector<ReplayInput>& inputs,const fs::path& out){
+// Adjust just the recorded controls to drive each shorter circuit. A
+// negative cut on the approach holds the throttle for extra updates.
+struct CornerDrive {
+    scr::replay::LittleRampLayout layout;
+    int approach;
+    unsigned exit,descent;
+};
+void movedCorners(const fs::path& pack,const std::vector<ReplayInput>& inputs,const fs::path& out,
+                  CornerDrive drive){
     using namespace scr::replay;
     LittleRampDraft draft{2,0};
     const auto original=buildLittleRampDraft(pack,draft);
     const LittleRampMap old(*original.memory);
-    draft.layout.moved=true;
-    const auto layout=draft.layout;
+    const auto layout=drive.layout;
+    draft.layout=layout;
+    const int up=int(layout.bottomUp),left=int(layout.rightIn);
+    const auto name=std::string(1,char('P'-left))+std::to_string(16-up);
+    const auto n=layout.shortening();
     NativeTrackPreview preview;
     const auto race=buildLittleRampDraft(pack,draft,&preview);
-    savePreview(out/"row15.ppm",preview);
+    savePreview(out/(name+".ppm"),preview);
     const LittleRampMap map(*race.memory);
     const auto data=scr::state::trackProgress::readData(*race.memory);
-    check(data.track.segmentCount==41&&map.at(10,14)==map.startLine&&map.at(15,13)==11&&
-          map.at(1,13)==26&&map.at(2,11)==28&&map.at(4,9)==31,"Bottom bends or start line misplaced");
-    check(std::count_if(data.grid.begin(),data.grid.end(),[](auto i){return i!=0xff;})==41,"Grid overlaps or stale cells");
-    check(scr::state::memory::readWord(*race.memory,0x1ca1e)+27*32==
+    check(map.layout==layout&&map.at(10-left,15-up)==map.startLine&&map.at(15-left,14-up)==11&&
+          map.at(up,14-up)==26&&map.at(1+up,12-up)==28&&map.at(4,9)==31&&map.at(15-left,1+left)==42,
+          "Misplaced corner, jump approach or start line");
+    check(data.track.segmentCount==44-3*n&&
+          std::count_if(data.grid.begin(),data.grid.end(),[](auto i){return i!=0xff;})==44-3*n,
+          "Grid overlaps or stale cells");
+    check(scr::state::memory::readWord(*race.memory,0x1ca1e)+27*32*n==
           scr::state::memory::readWord(*original.memory,0x1ca1e),"Lap length still includes removed road");
-    check((*race.memory)[0x1ca1b]==14&&(*race.memory)[0x1ca1d]==34&&(*race.memory)[0x1c8e9]==31,
-          "Grid, finish or recovery still references the old layout");
-    for(int x=0;x<16;++x)check(!map.at(x,15)&&data.grid[x]==0xff,"Old bottom straight still active");
-    for(unsigned n=0;n<layout.count();++n){
-        const auto s=layout.pieceAt(n);
+    for(auto addr:{0x1ca1b,0x1ca1d,0x1c8e9})
+        check((*race.memory)[addr]==layout.nativeIndex((*original.memory)[addr]),
+              "Grid, finish or recovery still references the old layout");
+    for(auto corner:corners){
+        const auto cell=layout.handle(corner);
+        check(!map.at(cell.column,cell.row)&&layout.destination(corner,cell)==layout,
+              "Corner handle overlaps the road or rejects its own cell");
+        unsigned targets=0;
+        for(int x=0;x<16;++x)for(int y=0;y<16;++y)if(layout.destination(corner,{x,y}))++targets;
+        check(targets==(corner==Corner::BottomRight?6:corner==Corner::BottomLeft?3-left:3-up)&&
+              layout.canMove(corner)==(targets>1),"Unexpected corner destinations");
+    }
+    for(unsigned i=0;i<layout.count();++i){
+        const auto s=layout.pieceAt(i);
         const auto& piece=map.pieces[s];
         const auto& a=piece.samples.back();
         const auto& b=map.pieces[layout.next(s)].samples.front();
-        check(layout.nativeIndex(s)==n&&data.grid[(15-piece.row)*16+piece.column]==n&&
+        check(layout.nativeIndex(s)==i&&data.grid[(15-piece.row)*16+piece.column]==i&&
               piece.profile==old.pieces[s].profile,"Track lookup or elevation changed on a retained piece");
         check(std::abs(a.x-b.x)<0.01&&std::abs(a.y-b.y)<0.01&&a.elevation==b.elevation,
               "Disconnected road after moving the straight");
     }
-    const auto path=out/"row15.txt";
+    const auto path=out/(name+".txt");
     writeDraft(path,2,0);
     LittleRampDraft edited{2,0};
-    for(auto skip:LittleRampLayout::omitted)edited.setHeight(skip,4,12);
+    for(unsigned s=0;s<pieceCount;++s)if(!layout.active(s))edited.setHeight(s,4,12.125);
     const auto hills=edited;
     edited.layout=layout;
     ElevationStretch run(36,layout);
-    check(run.extend(32)&&run.size()==38&&run.lastIndex()==338&&!run.contains(23)&&!run.extend(29),
+    check(run.extend(32)&&run.size()==41-3*n&&run.lastIndex()==365-27*n&&!run.contains(23)&&!run.extend(7),
           "Omitted pieces appeared in the graph");
-    check(!run.applyGradient(edited,50,92.25,Gradient::Constant),"Unexpected bank limit on moved layout");
+    check(!run.applyGradient(edited,50,50+run.lastIndex()/8.0,Gradient::Constant),"Unexpected bank limit on moved layout");
     saveLittleRampDraft(path,{2,0},edited);
-    check(readLittleRampDraft(path)==edited,"Row 15 edits did not round-trip");
+    check(readLittleRampDraft(path)==edited,"Layout edits did not round-trip");
     const auto graded=loadLittleRampDraft(pack,path);
     const LittleRampMap grade(*graded.memory);
     wheelContact(graded,run,layout);
@@ -685,40 +708,54 @@ void movedStraight(const fs::path& pack,const std::vector<ReplayInput>& inputs,c
         const auto [s,p]=run.pointAt(grade,d);
         check(run.indexOf(grade,s,p)==d&&grade.pieces[s].profile[p]==50+d/8.0,"Discontinuous moved gradient");
     }
-    for(auto skip:LittleRampLayout::omitted){
-        check(grade.pieces[skip-1].profile.back()==grade.pieces[skip+1].profile.front(),
+    for(unsigned i=1;i<run.size();++i){
+        check(grade.pieces[run.pieceAt(i-1)].profile.back()==grade.pieces[run.pieceAt(i)].profile.front(),
               "New neighbours disagree on the join height");
     }
     run.reset(edited);
-    edited.layout.moved=false;
+    edited.layout={};
     check(edited==hills,"Restoring the straight lost a stored hill");
-    for(const char* rows:{"bottom-row 14","bottom-row 15\npoint 23 9 1\npoint 25 1 2","point 8 1 2"}){
-        std::ofstream(out/"invalid-row.txt")<<"little-ramp-v9\ncrest-steps 0\nlanding-steps 0\n"<<rows<<'\n';
-        bool rejected=false;
-        try{(void)readLittleRampDraft(out/"invalid-row.txt");}catch(const std::exception&){rejected=true;}
-        check(rejected,"Accepted an invalid bottom row or a duplicate join");
-    }
 
-    // Shorten each approach in the recorded input. No simulation updates
-    // or timing boundaries are skipped, and both bends are driven live.
     RaceScene scene;
     scene.loadNativeState(*race.memory,race.payload,{},draft.profileMode());
     std::array<bool,pieceCount> visited{};
     for(unsigned i=0;i<inputs.size();++i){
-        if((i>=194&&i<202)||(i>=275&&i<285)||(i>=490&&i<503))continue;
+        if(i==275)for(int j=drive.approach;j<0;++j)check(scene.stepLive(1),"Approach ended early");
+        if((i>=202-8*n&&i<202)||(int(i)>=285-drive.approach&&i<285)||
+           (i>=382-drive.exit&&i<382)||(i>=490&&i<490+drive.descent))continue;
         check(scene.stepLive(inputs[i].controls),"Moved drive ended early");
         const auto& frame=scene.frames().back();
         const auto piece=layout.pieceAt(segment(frame));
         if(piece==17&&!visited[piece]){
             scene.renderLive(1,false,false);
-            scene.saveBitmap(out/"row15-drive.bmp");
+            scene.saveBitmap(out/(name+"-drive.bmp"));
         }
         visited[piece]=true;
     }
+    for(int i=0;i<40&&!scene.timingStatistics()->completions;++i)check(scene.stepLive(1),"Finish ended early");
     for(unsigned s=0;s<pieceCount;++s)check(visited[s]==layout.active(s),"Moved lap missed a piece");
     const auto* timing=scene.timingStatistics();
     check(timing->crossings==2&&timing->completions==1&&timing->recoveries==0,"Moved lap timing or recovery failed");
-    recovery(race,inputs,out,layout.nativeIndex(17),draft.profileMode());
+    recovery(race,inputs,out/(name+"-recovery.csv"),layout.nativeIndex(17),draft.profileMode());
+}
+void cornerLayouts(const fs::path& pack,const std::vector<ReplayInput>& inputs,const fs::path& out){
+    constexpr CornerDrive drives[]={
+        {{1,0},10,0,13},{{2,0},21,2,24},{{0,1},-3,12,13},{{0,2},-2,22,20},{{1,1},8,12,26}
+    };
+    for(auto drive:drives)movedCorners(pack,inputs,out,drive);
+    const auto invalid=out/"invalid-layout.txt";
+    constexpr std::pair<int,const char*> badLayouts[]={
+        {9,"bottom-row 14"},{9,"bottom-row 15\npoint 23 9 1\npoint 25 1 2"},{9,"point 8 1 2"},
+        {10,"bottom-row 14\nright-column O"},{10,"bottom-row 15\nright-column N"},
+        {10,"bottom-row 13\nright-column P"},{10,"bottom-row 16\nright-column Q"},
+        {10,"bottom-row 15"},{10,"bottom-row 16\nright-column N\npoint 37 12 1\npoint 40 1 2"}
+    };
+    for(const auto& [version,rows]:badLayouts){
+        std::ofstream(invalid)<<"little-ramp-v"<<version<<"\ncrest-steps 0\nlanding-steps 0\n"<<rows<<'\n';
+        bool rejected=false;
+        try{(void)readLittleRampDraft(invalid);}catch(const std::exception&){rejected=true;}
+        check(rejected,"Accepted an invalid layout or a duplicate join");
+    }
 }
 void longClimbVisibility(const fs::path& pack,const fs::path& out){
     using namespace scr::replay;
@@ -1113,7 +1150,7 @@ int main(int argc,char** argv)try{
     check(baseline.pixels()!=raised.pixels(),"Raised crest was absent from the track preview");
     savePreview(out/"stock.ppm",baseline);savePreview(out/"raised.ppm",raised);
     drive(stock,copy,draft,inputs,out);
-    recovery(draft,inputs,out);
+    recovery(draft,inputs,out/"recovery.csv");
     straights(argv[1],stock,inputs,out,baseline);
     graphOrientation(argv[1]);
     freeform(argv[1],stock,inputs,out);
@@ -1124,7 +1161,7 @@ int main(int argc,char** argv)try{
     bottomLeftBend(argv[1],stock,inputs,out);
     bottomRightBend(argv[1],stock,inputs,out);
     fullRoad(argv[1],inputs,out);
-    movedStraight(argv[1],inputs,out);
+    cornerLayouts(argv[1],inputs,out);
     writeDraft(local,2,1);
     NativeTrackPreview landing;
     const auto revised=buildLittleRampDraft(argv[1],readLittleRampDraft(local),&landing);

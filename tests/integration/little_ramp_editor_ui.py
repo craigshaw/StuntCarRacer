@@ -64,20 +64,20 @@ def run(viewer, pack, folder):
             'little-ramp-v1', f'crest-steps {crest}', f'landing-steps {landing}']
         assert len(list(drives.glob('*-controls.csv'))) == attempts, 'Expected a fresh Practice run'
 
-    def check_jump(previous, moved=False):
+    def check_jump(previous, shortened=0, ticks=273, segment=31):
         created = set(drives.glob('*-native.csv')) - previous
         assert len(created) == 1, 'Expected one new approach recording'
         with created.pop().open(newline='') as stream:
             rows = list(csv.DictReader(stream))
         # A hidden viewer never has foreground input. The trace ends at handoff.
-        assert (len(rows), rows[-1]['segment']) == ((253, '28') if moved else (273, '31'))
+        assert (len(rows), rows[-1]['segment']) == (ticks, str(segment))
         assert int(rows[-1]['speed']) > 15000 and rows[-1]['off_track'] == '0'
         assert rows[-1]['restarts'] == '0' and rows[-1]['lap_counter'] == '1'
         recording = Path(__file__).parents[1] / 'replays/laps/little-ramp-raised.csv'
         with recording.open(newline='') as stream:
             expected = list(csv.DictReader(stream))
-        if moved:
-            del expected[194:202]
+        if shortened:
+            del expected[202 - 8 * shortened:202]
         expected = expected[:len(rows)]
         assert [row['controls'] for row in rows] == [row['controls'] for row in expected]
         return rows
@@ -731,13 +731,62 @@ def run(viewer, pack, folder):
         press(0x0d)
         previous = set(drives.glob('*-native.csv'))
         press(ord('J'))
-        check_jump(previous, moved=True)
+        check_jump(previous, shortened=1, ticks=253, segment=28)
         assert 'point 25 1 48.5\n' in draft.read_text()
         press(0x1b)
         press(ord('Z'))
         press(ord('M'))
         press(0x0d)
         assert draft.read_text() == whole
+        # The handles sit in the empty squares outside the three bends.
+        # Preview two valid positions before dropping outside the targets,
+        # then cancel a second drag. Neither may create an undo entry.
+        press(0x1b)
+        send(0x000f)
+        for cancel in (False, True):
+            send(0x200, 0, cell_at(15, 15))
+            send(0x000f)
+            send(0x201, 1, cell_at(15, 15))
+            for cell_pos in [(15, 14), (14, 14)]:
+                send(0x200, 1, cell_at(*cell_pos))
+                send(0x000f)
+                assert draft.read_text() == whole
+            if cancel:
+                press(0x1b)
+            send(0x202, 0, cell_at(14, 14) if cancel else cell_at(13, 13))
+        press(0x0d)
+        assert draft.read_text() == whole
+
+        # Move each bend. Save and restart on the new grid, then return
+        # to the same handle. Undo/redo keeps the entire grade intact.
+        for start, end, row, column, ticks, segment in [
+                ((0, 15), (2, 13), 14, 'P', 233, 25),
+                ((15, 0), (13, 2), 16, 'N', 258, 27),
+                ((15, 15), (14, 14), 15, 'O', 246, 26),
+                ((15, 0), (14, 1), 16, 'O', 266, 29)]:
+            press(0x1b)
+            send(0x000f)
+            drag_cells(start, end)
+            press(0x0d)
+            saved = ['little-ramp-v10'] + whole.splitlines()[1:3] + [
+                f'bottom-row {row}', f'right-column {column}'] + whole.splitlines()[3:]
+            assert draft.read_text().splitlines() == saved
+            press(ord('R'))
+            press(0x1b)
+            press(ord('Z'))
+            press(0x0d)
+            assert draft.read_text() == whole
+            press(0x1b)
+            press(ord('Y'))
+            previous = set(drives.glob('*-native.csv'))
+            press(ord('J'))
+            check_jump(previous, shortened=16 - row + ord('P') - ord(column), ticks=ticks, segment=segment)
+            assert draft.read_text().splitlines() == saved
+            press(0x1b)
+            send(0x000f)
+            drag_cells(end, start)
+            press(0x0d)
+            assert draft.read_text() == whole
         # Hidden windows receive no timed driving frames. Repeated key
         # messages and forced repaints must not contribute to the FPS counter.
         send(0x100, 0x26, 1)

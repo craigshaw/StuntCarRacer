@@ -76,7 +76,14 @@ Copy-Item tools/replay/tracks/little-ramp-raised.txt analysis/little-ramp-protot
    stretch and point. **Back** leaves the editor and discards edits since
    the last test.
 
-For the full stretch, click **P10** and **Shift-click E10**. Pieces 7–32
+For the whole road, click **J5** after the landing and **Shift-click F9**
+before takeoff. All 41 road pieces share one graph with 366 points.
+Selections follow the road around the jump. Try **L3** to **P6** to include
+the top bend and the join between **P3** (piece 44) and **P4** (piece 1).
+Moving either end of that join moves the other. **Apply Gradient** keeps
+the start and end in driving order if you select the pieces in reverse.
+
+For the two lower bends, click **P10** and **Shift-click E10**. Pieces 7–32
 share 227 points on one graph. Follow the descent through the **bottom-right
 bend** at P15 and O16, the start straight and the bottom-left bend. The
 graph shows the road centre. Both edges move together to keep the banking.
@@ -153,7 +160,8 @@ to move along the graph, **− / +** or **← / →** to adjust by five units, o
 **R** resets the selected piece or stretch, including its shared ends.
 **Undo** (**Z**) and **Redo** (**Y**) cover one step or a whole drag, even
 after a test. **↑ / ↓** select **Takeoff** (G8) and **Landing** (I6), which
-still use steps 0 through 4. Other pieces are read-only.
+still use steps 0 through 4. The road at F9 and J5 blends into the ramps
+without moving the lips. The gap at H7 stays read-only.
 
 On a controller, **Y** opens the editor and **LB / RB** cycle through pieces.
 Hold **Y** while pressing **LB / RB** to extend or shrink the selection.
@@ -179,9 +187,11 @@ the next entry. When a shape needs extra heights, `little-ramp-v4` adds
 points and new shapes with `auto` rows use `little-ramp-v6` with exact
 decimal offsets, for example `point 27 1 18.1875`. Edits stored on pieces
 9–16 use `little-ramp-v7`. Each offset is relative to the original centre
-height at that point on the descent. The runner reads v1–v7.
-On pieces with old `auto` rows it restores the rounded samples those rows
-were based on. Earlier runners cannot open v7 drafts.
+height at that point on the descent. Edits on pieces 1–6, 33, 37 and 40–44
+use `little-ramp-v8`. The 44 / 1 join saves as the entry to piece 1. Existing
+exit records at E10 and L3 keep their old numbering for compatibility.
+The runner reads v1–v8 and restores the rounded samples behind old `auto`
+rows. Earlier runners cannot open v8 drafts.
 With `-TrackDraft`, drive recordings go under `analysis/little-ramp-prototype/drives/`.
 Practice runner drives cannot submit player records.
 
@@ -189,14 +199,15 @@ The draft adjusts the compact height profiles used by both road edges of
 segments 33 and 35 (profiles `0x29` and `0x2a`, runtime addresses `0x1f557`
 and `0x1f563` for the supported pack). The native track builder constructs
 the road from that private copy, including the geometry for the preview.
-Flat straights normally share profile zero with other pieces. Each modified
-piece gets a private profile before race initialization. If either edge
+For elevation edits, the runner packs the active lap's profiles into the
+private native height table before race initialization. This leaves space for
+both edges of every bank even on a full-length gradient. If either edge
 spans more than 127 units or has fractional differences between samples,
 both use the native 16-bit height format. The editor keeps the original
 sample count. On fractional strips, wheel contact interpolates the same
 five fractional bits used by the renderer and rounds once to 1/256 of a
-unit. Stock races retain the original wheel interpolation. At a
-read-only neighbour, the shared change tapers to zero at its far end. Both
+unit. Stock races retain the original wheel interpolation. At either
+ramp, the shared change tapers to zero at the lip. Both
 edges move equally to preserve banking. The distant mesh retains pins and
 shaped profiles so shallow hills and dips survive simplification. A long
 grade can use more than the original 29 distant sections. Drafts with
@@ -204,8 +215,8 @@ elevation edits use larger drawing buffers in the same cockpit view.
 
 Build `native_replay_viewer` and `little_ramp_draft_tests` with the Windows
 Release preset and run `ctest --preset windows-release -R little_ramp -V`.
-The native test covers P10–E10 gradients, wheel contact, long climb visibility,
-joins, both banked bends, the jump, a timed lap and crane recovery, with previews,
+The native test covers J5–F9 gradients, wheel contact, long climb visibility,
+the 44 / 1 join, all three bends, the jump, timed laps and crane recovery, with previews,
 cockpit images and traces under `build/windows/test-output/Release/little_ramp_draft_tests/`.
 The Python UI test uses a disposable draft in a hidden viewer. It checks
 single pieces and stretches, shared joins, both terrain tools, dragging, undo/redo, reset, saved

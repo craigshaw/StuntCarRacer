@@ -162,7 +162,8 @@ ElevationScale elevationScale(const LittleRampMap& map,const ElevationStretch& s
     // Keep one vertical scale through changes of stock grade and banking.
     const int base=stockHeight(stretch.first(),0),extent=ElevationScale::initialExtent;
     ElevationScale scale{base-extent,base+extent};
-    for(auto s=stretch.first();s<=stretch.last();++s){
+    for(unsigned i=0;i<stretch.size();++i){
+        const auto s=stretch.pieceAt(i);
         for(auto h:map.pieces[s].profile){
             scale.low=std::min(scale.low,int(std::floor(h)));
             scale.high=std::max(scale.high,int(std::ceil(h)));
@@ -213,7 +214,7 @@ void drawElevation(HDC dc,RECT rect,const LittleRampMap& map,const ElevationStre
             RECT label{a,rect.top-23,b,rect.top-2};
             rectangle(dc,label,active?RGB(85,57,37):RGB(35,47,58));
             if(active)rectangle(dc,{a,rect.top,b,base},RGB(32,33,34));
-            auto name=L"#"+std::to_wstring(part+1);
+            auto name=(b-a<28?L"":L"#")+std::to_wstring(part+1);
             if(b-a>=110)name+=L"  "+cellName(map.pieces[part]);
             SetTextColor(dc,active?honey:RGB(205,220,228));
             DrawTextW(dc,name.c_str(),-1,&label,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
@@ -263,8 +264,8 @@ void drawElevation(HDC dc,RECT rect,const LittleRampMap& map,const ElevationStre
     points.resize(points.size()-2);
     const auto activeIndex=editable?stretch.indexOf(map,segment,selected):0;
     if(editable){
-        for(unsigned s=stretch.first()+1;s<=stretch.last();++s){
-            const auto x=graphX(stretch.indexOf(map,s,0));
+        for(unsigned i=1;i<stretch.size();++i){
+            const auto x=graphX(stretch.indexOf(map,stretch.pieceAt(i),0));
             rectangle(dc,{x,rect.top,x+1,rect.bottom-2},RGB(71,139,135));
         }
         const auto x=points.at(activeIndex).x;

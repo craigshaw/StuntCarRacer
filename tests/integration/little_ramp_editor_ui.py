@@ -162,7 +162,7 @@ def run(viewer, pack, folder):
         press(0x27)
         select_cell(0, 0)  # Empty cell preserves the selection.
         press(0x27)
-        select_cell(15, 1)  # P2 bend, read-only
+        select_cell(7, 6)  # H7 jump gap, read-only
         press(0x27)
         click(360, bounds.bottom - 157)
         previous = set(drives.glob('*-native.csv'))
@@ -354,7 +354,7 @@ def run(viewer, pack, folder):
         press(ord('Y'))
         press(ord('Z'))
         send(0x000f)
-        select_cell(10, 3, shift=True)  # Cannot cross the jump to reach the other diagonal
+        select_cell(7, 6, shift=True)  # Cannot extend into the jump gap
         send(0x204, 2, point_at(24, 10, 40))
         send(0x205, 0, point_at(24, 10, 40))
         press(0x0d)
@@ -651,6 +651,52 @@ def run(viewer, pack, folder):
         press(ord('Z'))
         press(0x0d)
         assert draft.read_text() == descent
+
+        # The long way around the jump crosses the 44 / 1 numbering boundary.
+        press(0x1b)
+        send(0x000f)
+        select_cell(9, 4)  # J5, immediately after the landing
+        select_cell(5, 8, shift=True)  # F9, immediately before the takeoff
+        press(ord('G'))
+        send(0x000f)
+        assert height_field(0) == '50' and height_field(1) == '85'
+        height_field(0, '55.25')
+        height_field(1, '100.875')
+        press(0x0d)
+        press(0x0d)
+        whole = draft.read_text()
+        assert whole.startswith('little-ramp-v8\n') and 'point 1 1 25.25\n' in whole
+        assert 'point 37 1 5.25\n' in whole and 'point 33 12 15.875\n' in whole
+        assert 'point 44 9 ' not in whole
+        press(ord('R'))
+        press(0x1b)
+        send(0x000f)
+        select_cell(15, 2)  # P3, piece 44
+        for _ in range(4):
+            press(0xdd)  # From the centre to the exit
+        press(0x27)
+        send(0x000f)
+        select_cell(15, 3)  # P4, piece 1
+        press(ord('G'))
+        send(0x000f)
+        assert height_field(0) == '70.25'
+        press(0x1b)
+        press(ord('Z'))
+        send(0x000f)
+        drag_cells((5, 8), (9, 4))  # Full road, selected in reverse
+        press(ord('G'))
+        send(0x000f)
+        assert height_field(0) == '55.25' and height_field(1) == '100.875'
+        press(ord('S'))
+        press(0x0d)
+        previous = set(drives.glob('*-native.csv'))
+        press(ord('J'))
+        check_jump(previous)
+        assert 'auto 1 ' in draft.read_text()
+        press(0x1b)
+        press(ord('Z'))
+        press(0x0d)
+        assert draft.read_text() == whole
         # Hidden windows receive no timed driving frames. Repeated key
         # messages and forced repaints must not contribute to the FPS counter.
         send(0x100, 0x26, 1)

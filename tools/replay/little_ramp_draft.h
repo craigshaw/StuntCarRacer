@@ -11,6 +11,9 @@ namespace scr::runtime {class NativeTrackPreview;}
 
 namespace scr::replay {
 inline constexpr unsigned jumpApproachSegment=31,takeoffSegment=33,gapSegment=34,landingSegment=35;
+inline constexpr unsigned pieceCount=44;
+constexpr unsigned nextPiece(unsigned s){return (s+1)%pieceCount;}
+constexpr unsigned previousPiece(unsigned s){return (s+pieceCount-1)%pieceCount;}
 inline constexpr int maximumRampSteps=4,maximumHillSteps=4,hillStepHeight=5;
 // Ground contact is 0x1000 in wheel units. updateWorldPosition caps car Y at 1000.
 inline constexpr int groundHeight=16,maximumHeight=1000;
@@ -86,10 +89,11 @@ public:
     explicit ElevationStretch(unsigned segment):anchor_(segment),tip_(segment){}
     bool extend(unsigned segment);
     unsigned tip()const{return tip_;}
-    unsigned first()const{return anchor_<tip_?anchor_:tip_;}
-    unsigned last()const{return anchor_>tip_?anchor_:tip_;}
-    unsigned size()const{return last()-first()+1;}
-    bool contains(unsigned segment)const{return segment>=first()&&segment<=last();}
+    unsigned first()const{return order(anchor_)<order(tip_)?anchor_:tip_;}
+    unsigned last()const{return order(anchor_)>order(tip_)?anchor_:tip_;}
+    unsigned size()const{return order(last())-order(first())+1;}
+    bool contains(unsigned s)const{return order(s)>=order(first())&&order(s)<=order(last());}
+    unsigned pieceAt(unsigned i)const{return (first()+i)%pieceCount;}
     bool modified(const LittleRampDraft&)const;
     bool hasPins(const LittleRampDraft&)const;
     void unpinAll(LittleRampDraft&)const;
@@ -102,13 +106,16 @@ public:
     void shape(LittleRampDraft&,unsigned segment,unsigned point,double height)const;
     // Count sample intervals in driving order. Each join appears once,
     // even where adjoining pieces have different numbers of points.
-    unsigned lastIndex()const{return distanceTo(last()+1);}
+    unsigned lastIndex()const{return distanceTo(last())+lastPoint(last());}
     bool reversed(const LittleRampMap&)const;
     std::array<ProfileEnd,2> profileEnds(const LittleRampMap&)const;
     unsigned segmentAt(const LittleRampMap&,unsigned column)const;
     LittleRampDraft::Point pointAt(const LittleRampMap&,unsigned index)const;
     unsigned indexOf(const LittleRampMap&,unsigned segment,unsigned point)const;
 private:
+    // The uninterrupted road begins after the landing and ends before
+    // takeoff. The file's piece 44 / 1 boundary is an ordinary join.
+    static unsigned order(unsigned s){return (s+pieceCount-landingSegment-1)%pieceCount;}
     unsigned distanceTo(unsigned segment)const;
     LittleRampDraft::Point atDistance(unsigned distance)const;
     unsigned anchor_,tip_;

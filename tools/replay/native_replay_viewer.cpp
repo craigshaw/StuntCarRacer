@@ -935,14 +935,14 @@ private:
             const bool join=selectedPoint_==0||selectedPoint_==last;
             const auto state=join?L"Shared":draft.pinned(selectedSegment_,selectedPoint_)?L"Pinned":L"Automatic";
             if(multiple){
-                const auto before=selectedPoint_==0?selectedSegment_:selectedSegment_+1;
-                auto label=join?L"Join "+std::to_wstring(before)+L" / "+std::to_wstring(before+1):
+                const auto before=selectedPoint_==0?scr::replay::previousPiece(selectedSegment_):selectedSegment_;
+                auto label=join?L"Join "+std::to_wstring(before+1)+L" / "+std::to_wstring(scr::replay::nextPiece(before)+1):
                     L"#"+std::to_wstring(selectedSegment_+1)+L"  ·  Point "+std::to_wstring(selectedPoint_+1);
                 if(right>=820)label+=L"   ·   "+std::wstring(state)+L"   ·   Height";
                 text(dc,{390,actions,right-160,actions+38},label,buttonFont_,ink,DT_RIGHT|DT_SINGLELINE|DT_VCENTER);
             }else{
-                const auto pointLabel=selectedPoint_==0?L"Entry from "+scr::replay::cellName(map.pieces[selectedSegment_-1]):
-                    selectedPoint_==last?L"Exit to "+scr::replay::cellName(map.pieces[selectedSegment_+1]):
+                const auto pointLabel=selectedPoint_==0?L"Entry from "+scr::replay::cellName(map.pieces[scr::replay::previousPiece(selectedSegment_)]):
+                    selectedPoint_==last?L"Exit to "+scr::replay::cellName(map.pieces[scr::replay::nextPiece(selectedSegment_)]):
                     L"Point "+std::to_wstring(selectedPoint_+1)+L" of "+std::to_wstring(last+1);
                 text(dc,{32,row+43,230,row+81},pointLabel,bodyFont_,rgb(99,207,192));
                 text(dc,{260,row+43,379,row+81},state,bodyFont_,muted,DT_CENTER|DT_SINGLELINE|DT_VCENTER);

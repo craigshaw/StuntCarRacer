@@ -188,13 +188,13 @@ void graphOrientation(const fs::path& pack){
 }
 void stretchSelection(const scr::replay::LittleRampMap& map){
     using namespace scr::replay;
-    for(const auto [first,last]:{LittleRampDraft::Point{6,31},{37,38}}){
+    for(const auto [first,last]:{LittleRampDraft::Point{6,31},{37,38},{43,0},{36,32}}){
         ElevationStretch forward(first),backward(last);
         check(forward.extend(last)&&backward.extend(first),"Cannot select full run of road");
-        check(!forward.extend(last+1)&&!backward.extend(first-1),"Selection crossed an uneditable piece");
+        check(!forward.extend(takeoffSegment)&&!backward.extend(landingSegment),"Selection crossed a ramp lip");
         check(forward.first()==first&&forward.last()==last&&backward.tip()==first,"Invalid extension lost range");
         unsigned length=0;
-        for(unsigned s=first;s<=last;++s)length+=unsigned(map.pieces[s].profile.size()-1);
+        for(unsigned s=first;s!=nextPiece(last);s=nextPiece(s))length+=unsigned(map.pieces[s].profile.size()-1);
         check(forward.lastIndex()==length,"Incorrect stretch length");
         const bool mirror=map.pieces[first].profileReversed()!=map.pieces[last].profileReversed();
         for(unsigned i=0;i<=forward.lastIndex();++i){
@@ -203,12 +203,12 @@ void stretchSelection(const scr::replay::LittleRampMap& map){
                   "Stretch handle did not round trip");
             check(forward.pointAt(map,i)==backward.pointAt(map,mirror?length-i:i),"Graph ignored the first piece");
         }
-        for(unsigned i=first;i<last;++i)
-            check(forward.indexOf(map,i,lastPoint(i))==forward.indexOf(map,i+1,0),"Duplicated join on stretch");
+        for(unsigned i=first;i!=last;i=nextPiece(i))
+            check(forward.indexOf(map,i,lastPoint(i))==forward.indexOf(map,nextPiece(i),0),"Duplicated join on stretch");
         check(forward.extend(first)&&forward.size()==1,"Cannot shrink to the anchor");
     }
     ElevationStretch range(17);
-    check(!range.extend(32)&&!range.extend(5)&&!range.extend(gapSegment),"Selection spanned separate runs");
+    check(!range.extend(takeoffSegment)&&!range.extend(landingSegment)&&!range.extend(gapSegment),"Selection crossed the jump");
     check(range.extend(21)&&range.segmentAt(map,0)==21&&range.segmentAt(map,4)==17,"Wrong bottom-row order");
     LittleRampDraft changes;
     changes.setHeight(16,2,-7);
@@ -358,10 +358,10 @@ void bottomLeftBend(const fs::path& pack,const NativeStartupData& stock,
     const auto before=scr::state::trackProgress::readData(*stock.memory);
     const auto after=scr::state::trackProgress::readData(*seed.memory);
     scr::TrackProgressState camera{};camera.viewX=8;camera.viewZ=8;
-    for(unsigned s=6;s<=31;++s){
+    for(unsigned s=0;s<pieceCount;++s)if(elevationSegment(s)){
         const auto a=scr::buildDetailedTrackDepth(before,camera,std::uint8_t(s));
         const auto b=scr::buildDetailedTrackDepth(after,camera,std::uint8_t(s));
-        const auto next=scr::buildDetailedTrackDepth(after,camera,std::uint8_t(s+1));
+        const auto next=scr::buildDetailedTrackDepth(after,camera,std::uint8_t(nextPiece(s)));
         for(unsigned edge=0;edge<2;++edge){
             for(unsigned p=0;p<b.size();++p){
                 check(b[p][edge].down==a[p][edge].down-extremes.height(s,p)/2.0,"Bend edge lost its bank");
@@ -382,7 +382,8 @@ void wheelContact(const NativeStartupData& race,const scr::replay::ElevationStre
     auto data=scr::state::trackProgress::readData(*race.memory);
     data.track.profileMode=scr::TrackProfileMode::Edited;
     scr::TrackProgressState camera{};camera.viewX=8;camera.viewZ=8;
-    for(unsigned s=stretch.first();s<=stretch.last();++s){
+    for(unsigned i=0;i<stretch.size();++i){
+        const auto s=stretch.pieceAt(i);
         const auto strips=scr::buildDetailedTrackDepth(data,camera,std::uint8_t(s));
         // Compare wheel contact halfway along every rendered strip, including
         // the banked, reversed A15. Local axes reverse together on that piece.
@@ -562,6 +563,75 @@ void bottomRightBend(const fs::path& pack,const NativeStartupData& stock,
     for(unsigned s=6;s<=31;++s)for(double value:map.pieces[s].profile){
         check(value<=previous&&value>=40,"Smooth introduced a rise through the descent");
         previous=value;
+    }
+}
+void fullRoad(const fs::path& pack,const std::vector<ReplayInput>& inputs,const fs::path& out){
+    using namespace scr::replay;
+    LittleRampDraft draft{2,1};
+    const auto raised=buildLittleRampDraft(pack,draft);
+    const LittleRampMap original(*raised.memory);
+    ElevationStretch road(36),reverse(32);
+    check(original.at(9,4)==36&&original.at(5,8)==32&&road.extend(32)&&reverse.extend(36)&&
+          road.first()==36&&road.last()==32&&road.size()==41&&road.lastIndex()==365,
+          "Expected 366 handles from J5 to F9");
+    for(unsigned s=0;s<pieceCount;++s)
+        check(road.contains(s)==(s<33||s>35),"Full stretch crossed the jump or missed a road piece");
+    const auto path=out/"whole-road.txt";
+    writeDraft(path,2,1);
+    const auto before=draft;
+    check(!reverse.applyGradient(draft,55.25,100.875,Gradient::Constant),"Unexpected bank limit on full grade");
+    saveLittleRampDraft(path,before,draft);
+    check(readLittleRampDraft(path)==draft,"Wrapped stretch changed on reload");
+    const auto race=loadLittleRampDraft(pack,path);
+    const LittleRampMap map(*race.memory);
+    wheelContact(race,road);
+    unsigned distance=0;
+    for(unsigned s=36;s!=takeoffSegment;s=nextPiece(s)){
+        const auto& piece=map.pieces[s];
+        for(unsigned p=0;p<=lastPoint(s);++p){
+            check(stockHeight(s,p)==original.pieces[s].profile[p],"Unexpected stock centre height");
+            check(piece.profile[p]==55.25+(distance+p)/8.0,"Grade broke across a numbered join");
+        }
+        distance+=lastPoint(s);
+    }
+    check(map.pieces[35].profile.back()==55.25&&map.pieces[33].profile.front()==100.875,
+          "Open join between the road and the ramps");
+    for(unsigned s:{takeoffSegment,gapSegment,landingSegment}){
+        const auto& piece=map.pieces[s];
+        for(unsigned p=0;p<piece.samples.size();++p){
+            if((s==takeoffSegment&&p<7)||(s==landingSegment&&p>1))continue;
+            check(piece.samples[p].elevation==original.pieces[s].samples[p].elevation,
+                  "A graded ramp approach moved the lip or filled in the gap");
+        }
+    }
+    const auto grade=draft;
+    road.shape(draft,0,0,40);
+    check(draft.height(43,8)==40&&draft.height(0,0)==40,"Wrapped shift-drag split the 44 / 1 join");
+    road.smooth(draft);
+    check(draft.height(43,8)==40,"Smooth lost a shared crest at the numbering boundary");
+    road.flatten(draft);
+    check(draft==grade,"Flatten left a kink across the top bend");
+    road.reset(draft);
+    check(draft==before&&*buildLittleRampDraft(pack,draft).memory==*raised.memory,
+          "Whole-road reset changed the ramps or kept a private profile");
+    LittleRampDraft dip{2,0};
+    dip.setHeight(43,8,-0.5);
+    const auto lowered=buildLittleRampDraft(pack,dip);
+    RaceScene scene;
+    scene.loadNativeState(*lowered.memory,lowered.payload,{},dip.profileMode());
+    bool crossed=false;
+    for(const auto& input:inputs){
+        check(scene.stepLive(input.controls),"Drive ended before the top bend");
+        const auto& frames=scene.frames();
+        if(segment(frames.front())==43&&segment(frames.back())==0)crossed=true;
+    }
+    check(crossed&&scene.timingStatistics()->completions==1&&!scene.timingStatistics()->recoveries,
+          "Edited 44 / 1 join interrupted a timed lap");
+    for(const char* rows:{"point 44 9 1\npoint 1 1 2","point 41 4 -6","point 35 1 1","auto 40 15 2"}){
+        std::ofstream(path)<<"little-ramp-v8\ncrest-steps 0\nlanding-steps 0\n"<<rows<<'\n';
+        bool rejected=false;
+        try{(void)readLittleRampDraft(path);}catch(const std::exception&){rejected=true;}
+        check(rejected,"Accepted an invalid v8 road edit");
     }
 }
 void longClimbVisibility(const fs::path& pack,const fs::path& out){
@@ -967,6 +1037,7 @@ int main(int argc,char** argv)try{
     longClimbVisibility(argv[1],out);
     bottomLeftBend(argv[1],stock,inputs,out);
     bottomRightBend(argv[1],stock,inputs,out);
+    fullRoad(argv[1],inputs,out);
     writeDraft(local,2,1);
     NativeTrackPreview landing;
     const auto revised=buildLittleRampDraft(argv[1],readLittleRampDraft(local),&landing);

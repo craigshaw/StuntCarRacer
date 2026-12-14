@@ -99,6 +99,36 @@ and all edits on omitted pieces. Each new join takes the next piece's entry
 height. Use **Restore layout** (**M** or left stick) to bring back the
 original circuit with your edits.
 
+#### Build road
+
+Click **Build road** (**B**). Choose **To jump** to rebuild the road from
+the start line to E10, or **To grid** to rebuild from the landing ramp's
+exit back to the grid. **Tab** switches runs and discards the preview.
+The grid and the jump stay fixed.
+
+1. Click a gold piece to cut from there, **Remove last** (Backspace) to
+   remove one piece, or **Clear stretch** (**C**) to start at the first cell.
+   For a quick example on the original layout, choose **To jump** and click
+   **F16**. The suggested shortcut leaves out four pieces.
+2. The white square shows the next cell. Add a **Straight** (**↑** or **S**)
+   or turn **45°** (**← / →**). On diagonal headings the straight button
+   becomes **Diagonal**. Square-on approaches also allow **90°** bends
+   (**Shift + ← / →**). Both halves of a bend move together.
+3. Teal shows a suggested way to reconnect. Click a teal piece to accept
+   through it, or **Join road** (**J**) for the whole suggestion. Try another
+   turn if the builder cannot find a route. The circuit must fit the 16×16
+   grid and 100-piece limit, avoid overlaps and meet the exit heading.
+4. **Apply road** (**Enter**) accepts the complete preview, including any
+   teal suggestion. **Esc** cancels. The new stretch starts with a constant
+   gradient between the ends and unbanked bends. Use the elevation tools to
+   shape it. **Undo** (**Z**) restores the previous run and its heights.
+
+Use **Test Drive** for the new circuit. **Test Jump** saves the whole draft
+but uses the underlying corner layout for its recorded drive. Its steering
+only fits those layouts. Custom roads show piece numbers in lap order.
+**Restore layout** brings back the original pieces, stored height edits
+and draggable corner handles.
+
 #### Select a stretch
 
 On the original layout, click **J5** after the landing and **Shift-click F9**
@@ -220,7 +250,11 @@ The one-square bottom move uses `little-ramp-v9` with `bottom-row 15` after
 the two ramp settings. Other moved layouts use `little-ramp-v10` with
 `bottom-row` (14–16) and `right-column` (N–P). Restoring the original layout
 saves the earliest format that supports the remaining edits. The runner reads
-v1–v10 and restores the rounded samples behind old `auto` rows.
+v1–v11 and restores the rounded samples behind old `auto` rows.
+Custom roads use `little-ramp-v11` with `to-jump` and `to-grid` directions.
+`S` and `D` advance a straight or diagonal, `l` and `r` turn 45° and `L`
+and `R` turn 90°. Internal height keys keep the original 44 pieces separate
+from new road. These keys can differ from the displayed lap numbers.
 With `-TrackDraft`, drive recordings go under `analysis/little-ramp-prototype/drives/`.
 Practice runner drives cannot submit player records.
 
@@ -254,7 +288,7 @@ The native test covers J5–F9 gradients, wheel contact, long climb visibility,
 the 44 / 1 join, the jump, timed laps and crane recovery across all six layouts, with previews,
 cockpit images and traces under `build/windows/test-output/Release/little_ramp_draft_tests/`.
 The Python UI test uses a disposable draft in a hidden viewer. It checks
-single pieces and stretches, shared joins, terrain tools, corner drags, undo/redo, reset, saved
+single pieces and stretches, shared joins, terrain tools, corner drags, road building, undo/redo, reset, saved
 edits, the recorded approach, retry and returning to the same selection.
 
 ## Crossing estimation proof

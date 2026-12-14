@@ -787,6 +787,73 @@ def run(viewer, pack, folder):
             drag_cells(end, start)
             press(0x0d)
             assert draft.read_text() == whole
+        # Cut at F16, then let the builder reconnect the four remaining
+        # straights to E10. Preview and Cancel must not write the draft.
+        press(0x1b)
+        send(0x000f)
+        select_cell(5, 15)
+        click(440, bounds.bottom - 65)
+        send(0x000f)
+        select_cell(5, 15)
+        press(0x1b)
+        press(0x0d)
+        assert draft.read_text() == whole
+        press(0x1b)
+        press(ord('B'))
+        send(0x000f)
+        select_cell(5, 15)
+        press(ord('J'))
+        send(0x000f)
+        press(0x0d)
+        assert draft.read_text() == whole
+        press(0x0d)
+        custom = draft.read_text()
+        assert custom.startswith('little-ramp-v11\n') and 'to-jump SSSSrrr\n' in custom
+        press(ord('R'))
+        press(0x1b)
+        press(ord('Z'))
+        press(0x0d)
+        assert draft.read_text() == whole
+        press(0x1b)
+        press(ord('Y'))
+        previous = set(drives.glob('*-native.csv'))
+        press(ord('J'))
+        check_jump(previous)
+        assert draft.read_text() == custom
+
+        # Lay both types of straight and a bend in a second stretch.
+        press(0x1b)
+        press(ord('B'))
+        press(0x09)  # To grid
+        press(ord('C'))
+        press(ord('S'))  # Diagonal
+        press(0x27)      # Right 45
+        press(ord('S'))  # Straight
+        press(0x08)
+        send(0x000f)
+        press(ord('C'))
+        press(ord('S'))
+        press(ord('S'))
+        press(0x27)
+        send(0x000f)
+        click(bounds.right - 80, bounds.bottom - 160)  # Right 90
+        press(ord('S'))
+        press(ord('S'))
+        press(ord('J'))
+        send(0x000f)
+        click(bounds.right - 150, 30)  # Apply road
+        send(0x000f)
+        select_cell(9, 15)
+        press(0x27)  # Raise the middle of a newly laid straight.
+        press(0x0d)
+        combined = draft.read_text()
+        assert 'to-jump SSSSrrr\n' in combined and 'to-grid DDrRSS' in combined
+        assert 'to-grid DDrRSSSSSSSSSSSSRSS\n' not in combined and '\npoint 45 5 ' in combined
+        press(ord('R'))
+        press(0x1b)
+        press(ord('M'))
+        press(0x0d)
+        assert draft.read_text() == whole
         # Hidden windows receive no timed driving frames. Repeated key
         # messages and forced repaints must not contribute to the FPS counter.
         send(0x100, 0x26, 1)

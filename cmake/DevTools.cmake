@@ -40,7 +40,7 @@ if(WIN32)
     target_link_options(native_ghost_proof PRIVATE /STACK:8388608)
   endif()
   add_executable(native_replay_viewer WIN32 tools/replay/native_replay_viewer.cpp tools/replay/little_ramp_draft.cpp
-    tools/replay/little_ramp_map_view.cpp
+    tools/replay/little_ramp_map_view.cpp tools/replay/little_ramp_road.cpp
     app/platform/windows/drive_input.cpp app/platform/windows/audio_output.cpp)
   # Keep the recorded approach available when the runner starts outside the checkout.
   set(jump_recording "${PROJECT_SOURCE_DIR}/tests/replays/laps/little-ramp-raised.csv")

@@ -1,5 +1,5 @@
 #pragma once
-#include "little_ramp_draft.h"
+#include "little_ramp_road.h"
 #include <string>
 #include <windows.h>
 
@@ -8,6 +8,7 @@ class LittleRampMapView {
 public:
     void draw(HDC,RECT bounds,const LittleRampMap&,const ElevationStretch&,unsigned selected,
               std::optional<unsigned> hover,std::optional<LittleRampDraft::Point> marker);
+    void drawRoad(HDC,RECT,const LittleRampMap&,RoadRun,const RoadPath&,const RoadPath&);
     void drawCorners(HDC,LittleRampLayout,std::optional<Corner> hover)const;
     std::optional<Corner> cornerAt(LittleRampLayout,POINT)const;
     std::optional<GridCell> cellAt(POINT)const;

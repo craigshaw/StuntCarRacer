@@ -1,6 +1,7 @@
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
 #include "little_ramp_draft.h"
+#include "little_ramp_road.h"
 #include "persistence/career_file_io.h"
 #include "persistence/windows_file_path.h"
 #include "presentation/native_track_preview.h"
@@ -25,7 +26,7 @@ GridCell LittleRampLayout::handle(Corner corner)const{
     return {right,bottom};
 }
 std::optional<LittleRampLayout> LittleRampLayout::destination(Corner corner,GridCell cell)const{
-    if(cell.column<0||cell.column>15||cell.row<0||cell.row>15)return {};
+    if(road||cell.column<0||cell.column>15||cell.row<0||cell.row>15)return {};
     auto target=*this;
     if(corner!=Corner::TopRight)target.bottomUp=15-cell.row;
     if(corner!=Corner::BottomLeft)target.rightIn=15-cell.column;
@@ -88,6 +89,10 @@ constexpr auto bySegment=[]{
     return slots;
 }();
 const ElevationSlot& slotFor(unsigned segment){
+    if(segment>=pieceCount&&segment<roadKeyLimit){
+        static constexpr ElevationSlot flat[]={{0,8,level(40)},{0,9,level(40)},{0,11,level(40)},{0,13,level(40)}};
+        return flat[(segment-pieceCount)%4];
+    }
     if(elevationSegment(segment))return *bySegment[segment];
     throw std::invalid_argument("Expected an editable Little Ramp road piece");
 }
@@ -105,6 +110,7 @@ LittleRampDraft::Point filePoint(LittleRampDraft::Point point){
     return point;
 }
 int draftVersion(const LittleRampDraft& draft){
+    if(draft.layout.road)return 11;
     if(draft.layout.moved())return draft.layout==LittleRampLayout{1,0}?9:10;
     int version=draft.samples.empty()?1:6;
     for(const auto& entry:draft.samples)version=std::max(version,firstDraftVersion(entry.first.first));
@@ -117,7 +123,7 @@ int draftVersion(const LittleRampDraft& draft){
     }
     return version;
 }
-LittleRampDraft::Point pointKey(unsigned segment,unsigned sample,LittleRampLayout layout){
+LittleRampDraft::Point pointKey(unsigned segment,unsigned sample,const LittleRampLayout& layout){
     const auto last=lastPoint(segment);
     if(sample>last)throw std::invalid_argument("Point outside Little Ramp road piece");
     if(sample==last&&elevationSegment(layout.next(segment)))return {layout.next(segment),0};
@@ -167,13 +173,13 @@ void validate(const LittleRampDraft& draft){
         throw std::invalid_argument("Little Ramp heights must be in the range 0..4");
     for(const auto& [key,value]:draft.points){
         const auto [segment,sample]=key;
-        if(key!=pointKey(segment,sample,draft.layout)||value!=clampOffset(segment,sample,value)||
+        if((segment>=pieceCount&&!draft.layout.active(segment))||key!=pointKey(segment,sample,draft.layout)||value!=clampOffset(segment,sample,value)||
            (!value&&(!sample||sample==lastPoint(segment))))
             throw std::invalid_argument("Invalid Little Ramp elevation point");
     }
     for(const auto& [key,value]:draft.samples){
         const auto [segment,sample]=key;
-        if(!sample||sample>=lastPoint(segment)||draft.points.count(key)||value!=clampOffset(segment,sample,value))
+        if((segment>=pieceCount&&!draft.layout.active(segment))||!sample||sample>=lastPoint(segment)||draft.points.count(key)||value!=clampOffset(segment,sample,value))
             throw std::invalid_argument("Invalid Little Ramp automatic sample");
     }
 }
@@ -205,7 +211,8 @@ bool centreOnly(const LittleRampDraft& draft,unsigned segment){
 // Edit the supported Little Ramp record before native initialization. This
 // lets the ordinary track parser build the grid, bases, lap distances, lane
 // markings, obstacle tables and cache together, with one normal RNG pass.
-void moveCorners(NativeMemory& memory,LittleRampLayout layout){
+void encodeLayout(NativeMemory& memory,const LittleRampLayout& layout){
+    const LittleRampLayout base{layout.bottomUp,layout.rightIn};
     const auto begin=geometry::geometryAddress(geometry::readWord(memory,0x1f0a2));
     const auto end=geometry::geometryAddress(geometry::readWord(memory,0x1f0a4));
     if(end!=begin+124)throw std::runtime_error("Unexpected Little Ramp record size");
@@ -215,9 +222,9 @@ void moveCorners(NativeMemory& memory,LittleRampLayout layout){
     if(data[0]!=pieceCount||data[9]!=0x9f||data[38]!=0x9f||data[16]||data[47]||
        data[65]!=0x2a||data[66]!=0x42||data[67]||data[116]!=2||data[117]!=2)
         throw std::runtime_error("Unexpected Little Ramp straight or feature data");
-    data[0]=std::uint8_t(layout.count());
+    data[0]=std::uint8_t(base.count());
     // Grid start, lap approach, finish marker, two obstacles and two recovery features.
-    for(auto offset:{1,2,3,118,120,122,123})data[offset]=std::uint8_t(layout.nativeIndex(data[offset]));
+    for(auto offset:{1,2,3,118,120,122,123})data[offset]=std::uint8_t(base.nativeIndex(data[offset]));
     // Packed coordinates increase by 16 going up and 1 going right.
     // Move the three bends with their straight lead-ins. Both diagonal
     // cuts are made at the bend end, leaving the ramp and landing fixed.
@@ -233,6 +240,60 @@ void moveCorners(NativeMemory& memory,LittleRampLayout layout){
     data.erase(data.begin()+65,data.begin()+65+3*up);
     data.erase(data.begin()+48-n,data.begin()+48);
     data.erase(data.begin()+17-n,data.begin()+17);
+    if(layout.road){
+        // Retain the original runs byte for byte where possible. The grid
+        // and jump delimit the two variable-length streams. A new piece
+        // uses a shared flat profile until the elevation pass below.
+        const auto& custom=*layout.road;
+        const bool lower=!custom.codes[0].empty(),upper=!custom.codes[1].empty();
+        const auto grid=std::uint8_t(layout.nativeIndex(upper?gridLead:15));
+        std::vector<std::uint8_t> record{std::uint8_t(layout.count()),grid,grid,
+            std::uint8_t(layout.nativeIndex(layout.next(36))),data[4],data[5]};
+        const auto copy=[&](int first,int last){
+            record.insert(record.end(),data.begin()+first,data.begin()+last);
+        };
+        const auto straight=[&](int column){
+            record.insert(record.end(),{0xe0,std::uint8_t(16*up+column-left),0});
+        };
+        const auto lay=[&](const RoadPath& path){
+            for(const auto& tile:path.tiles){
+                const auto cell=tile.cell;
+                record.insert(record.end(),{std::uint8_t(tile.properties),
+                    std::uint8_t((15-cell.row)*16+cell.column),0});
+            }
+        };
+        if(upper)straight(11);
+        else{
+            data[38-n]=0x1f; // End the original repeat at the grid lead-in.
+            copy(6,40-n);
+        }
+        straight(10);
+        const int jump=71-2*n-3*up,afterJump=jump+18;
+        const int metadata=int(data.size())-12;
+        if(lower)lay(custom.paths[0]);
+        else{
+            for(int x=9;x>=3+n;--x)straight(x);
+            copy(48-2*n,jump);
+        }
+        copy(jump,afterJump);
+        if(!upper){
+            copy(afterJump,metadata+6);
+            for(int i:{6,8,10,11}){
+                record.push_back(std::uint8_t(layout.nativeIndex(base.pieceAt(data[metadata+i]))));
+                if(i<10)record.push_back(data[metadata+i+1]);
+            }
+        }else{
+            lay(custom.paths[1]);
+            // The removed drop no longer needs its obstacle/restart entries.
+            copy(metadata,metadata+4);
+            record.insert(record.end(),{1,1,std::uint8_t(layout.nativeIndex(takeoffSegment)),
+                data[metadata+7],std::uint8_t(layout.nativeIndex(gapSegment))});
+        }
+        data=std::move(record);
+    }
+    // This Practice-only memory contains one playable circuit. A longer
+    // stream can use the other track slots, up to the difficulty tables.
+    if(begin+data.size()>0x1fe2c)throw std::runtime_error("Little Ramp record exceeds the track bank");
     std::copy(data.begin(),data.end(),memory.begin()+begin);
 }
 
@@ -320,9 +381,11 @@ void shapeElevations(NativeMemory& memory,const LittleRampDraft& draft){
         writeEdge(left,false,primary);
         writeEdge(right,true,alternate);
     };
-    for(const auto& slot:road){
-        const auto segment=slot.segment,last=slot.last;
-        if(!layout.active(segment))continue;
+    for(unsigned native=0;native<layout.count();++native){
+        const auto segment=layout.pieceAt(native);
+        if(!elevationSegment(segment))continue;
+        const auto& slot=slotFor(segment);
+        const auto last=slot.last;
         if(!draft.modified(segment)){apply(segment,{});continue;}
         // Check the stock geometry before using its per-point bank limits.
         const auto index=layout.nativeIndex(segment);
@@ -366,7 +429,7 @@ void shapeElevations(NativeMemory& memory,const LittleRampDraft& draft){
 }
 
 bool elevationSegment(unsigned segment){
-    return segment<bySegment.size()&&bySegment[segment];
+    return segment<bySegment.size()?bySegment[segment]!=nullptr:segment<roadKeyLimit;
 }
 int stockHeight(unsigned segment,unsigned sample){return slotFor(segment).centre.at(sample);}
 std::pair<int,int> centreLimits(unsigned segment,unsigned sample){
@@ -461,7 +524,12 @@ LittleRampDraft LittleRampDraft::forJumpTest()const{
     // Restore the grid piece just before the line through the join into
     // E10. Keep the rest of the edited lap available after the handoff.
     auto jump=*this;
-    for(unsigned i=15;i<jumpApproachSegment;i=layout.next(i))jump.reset(i);
+    if(layout.road){
+        // The recorded steering only knows the six corner layouts.
+        restoreRoad(jump);
+        jump.layout={layout.bottomUp,layout.rightIn};
+    }
+    for(unsigned i=15;i<jumpApproachSegment;i=jump.layout.next(i))jump.reset(i);
     return jump;
 }
 
@@ -472,11 +540,12 @@ LittleRampDraft readLittleRampDraft(const std::filesystem::path& draft){
     std::string format;
     int version=0;
     if(in>>format){
-        if(format==prefix+"10")version=10;
+        if(format==prefix+"11")version=11;
+        else if(format==prefix+"10")version=10;
         else if(format.size()==prefix.size()+1&&format.find(prefix)==0&&format.back()>='1'&&format.back()<='9')
             version=format.back()-'0';
     }
-    if(!version)throw std::runtime_error("Expected a Little Ramp v1 to v10 draft");
+    if(!version)throw std::runtime_error("Expected a Little Ramp v1 to v11 draft");
     LittleRampDraft result{readSteps(in,"crest-steps"),readSteps(in,"landing-steps")};
     std::string key;
     if(version==9){
@@ -484,19 +553,25 @@ LittleRampDraft readLittleRampDraft(const std::filesystem::path& draft){
         if(!(in>>key>>row)||key!="bottom-row"||row!=15)
             throw std::runtime_error("Expected bottom-row 15 in a Little Ramp v9 draft");
         result.layout={1,0};
-    }else if(version==10){
+    }else if(version>=10){
         int row{};
         char column{};
         if(!(in>>key>>row)||key!="bottom-row"||row<14||row>16||
            !(in>>key>>column)||key!="right-column"||column<'N'||column>'P')
-            throw std::runtime_error("Expected bottom-row 14..16 and right-column N..P in a Little Ramp v10 draft");
+            throw std::runtime_error("Expected bottom-row 14..16 and right-column N..P in a Little Ramp layout");
         result.layout={unsigned(16-row),unsigned('P'-column)};
         if(!result.layout.valid())throw std::runtime_error("Little Ramp corners are too close together");
+    }
+    if(version==11){
+        std::string lower,upper;
+        if(!(in>>key>>lower)||key!="to-jump"||!(in>>key>>upper)||key!="to-grid")
+            throw std::runtime_error("Expected to-jump and to-grid road directions");
+        result.layout=roadLayout(result.layout,lower,upper);
     }
     while(in>>key){
         int piece{},point{};
         double value{};
-        if(!(in>>piece)||piece<1||!elevationSegment(piece-1)||version<firstDraftVersion(piece-1))
+        if(!(in>>piece)||piece<1||(piece>int(pieceCount)&&!result.layout.active(piece-1))||!elevationSegment(piece-1)||version<firstDraftVersion(piece-1))
             throw std::runtime_error("Expected an editable piece number for this draft version");
         const auto segment=unsigned(piece-1);
         const bool automatic=version>=4&&key=="auto";
@@ -543,9 +618,10 @@ void saveLittleRampDraft(const std::filesystem::path& path,LittleRampDraft expec
     std::string text="little-ramp-v"+std::to_string(version)+"\n";
     text+="crest-steps "+std::to_string(draft.takeoff)+"\nlanding-steps "+std::to_string(draft.landing)+"\n";
     if(version>=9)text+="bottom-row "+std::to_string(16-draft.layout.bottomUp)+"\n";
-    if(version==10)text+="right-column "+std::string(1,char('P'-draft.layout.rightIn))+"\n";
+    if(version>=10)text+="right-column "+std::string(1,char('P'-draft.layout.rightIn))+"\n";
+    if(version==11)text+="to-jump "+roadCodes(draft.layout,RoadRun::ToJump)+"\nto-grid "+roadCodes(draft.layout,RoadRun::ToGrid)+"\n";
     for(const auto& [key,value]:draft.points){
-        const auto [segment,sample]=filePoint(key);
+        const auto [segment,sample]=version==11?key:filePoint(key);
         if(version==2)text+="straight "+std::to_string(segment+1)+" "+std::to_string(int(value)/hillStepHeight)+"\n";
         else text+="point "+std::to_string(segment+1)+" "+std::to_string(sample+1)+" "+heightText(value)+"\n";
     }
@@ -566,7 +642,7 @@ runtime::NativeStartupData buildLittleRampDraft(const std::filesystem::path& pac
         raiseSample(*data.memory,crest,section,int(section)*draft.takeoff);
     for(unsigned section=1;section<=10;++section)
         raiseSample(*data.memory,landing,section,int(11-section)*draft.landing);
-    if(draft.layout.moved())moveCorners(*data.memory,draft.layout);
+    if(draft.layout.moved())encodeLayout(*data.memory,draft.layout);
     initializeNativeTrack(*data.memory,0);
     if(!draft.points.empty()||!draft.samples.empty())shapeElevations(*data.memory,draft);
     // As in the Practice menu, render before car placement. The overview
@@ -579,14 +655,17 @@ runtime::NativeStartupData loadLittleRampDraft(const std::filesystem::path& pack
     return buildLittleRampDraft(pack,readLittleRampDraft(path));
 }
 
-LittleRampMap::LittleRampMap(const runtime::NativeMemory& memory){
+LittleRampMap::LittleRampMap(const runtime::NativeMemory& memory,LittleRampLayout source):layout(source){
     const auto data=state::trackProgress::readData(memory);
-    const auto n=(pieceCount-data.track.segmentCount)/3;
-    const unsigned left=15-data.segmentCoordinates[0]%16;
-    layout={n-left,left};
+    if(!layout.road){
+        if(data.track.segmentCount>pieceCount)throw std::runtime_error("Missing custom road layout");
+        const auto n=(pieceCount-data.track.segmentCount)/3;
+        const unsigned left=15-data.segmentCoordinates[0]%16;
+        layout={n-left,left};
+    }
     if(!layout.valid()||data.track.segmentCount!=layout.count())throw std::runtime_error("Invalid Little Ramp piece count");
     startLine=layout.pieceAt(memory[0x1ca32]);
-    pieces.resize(pieceCount);
+    pieces.resize(layout.road?roadKeyLimit:pieceCount);
     // A centred, unrotated view keeps all grid coordinates in the signed
     // camera range. Detailed strips include pieces omitted by the far mesh.
     TrackProgressState camera{};
@@ -619,8 +698,10 @@ LittleRampMap::LittleRampMap(const runtime::NativeMemory& memory){
 }
 
 std::optional<unsigned> LittleRampMap::at(int column,int row)const{
-    for(unsigned i=0;i<pieces.size();++i)
-        if(layout.active(i)&&pieces[i].column==column&&pieces[i].row==row)return i;
+    for(unsigned n=0;n<layout.count();++n){
+        const auto i=layout.pieceAt(n);
+        if(pieces[i].column==column&&pieces[i].row==row)return i;
+    }
     return std::nullopt;
 }
 

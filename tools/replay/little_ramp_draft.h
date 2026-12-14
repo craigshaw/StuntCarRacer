@@ -3,6 +3,8 @@
 #include "track/track_sampling.h"
 #include <array>
 #include <map>
+#include <memory>
+#include <string>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -16,18 +18,23 @@ constexpr unsigned nextPiece(unsigned s){return (s+1)%pieceCount;}
 constexpr unsigned previousPiece(unsigned s){return (s+pieceCount-1)%pieceCount;}
 enum class Corner {BottomLeft,BottomRight,TopRight};
 inline constexpr std::array corners{Corner::BottomLeft,Corner::BottomRight,Corner::TopRight};
-struct GridCell {int column,row;};
+struct GridCell {
+    int column,row;
+    bool operator==(GridCell other)const{return column==other.column&&row==other.row;}
+};
+struct CustomRoad;
 
 // The two sides move inwards. The outside bends slide along the diagonal,
 // consuming one flat approach piece per square. Keep the jump in place.
 struct LittleRampLayout {
     unsigned bottomUp{},rightIn{};
+    std::shared_ptr<const CustomRoad> road;
     unsigned shortening()const{return bottomUp+rightIn;}
     bool valid()const{return bottomUp<=2&&rightIn<=2&&shortening()<=2;}
-    bool moved()const{return bottomUp||rightIn;}
-    bool operator==(LittleRampLayout other)const{return bottomUp==other.bottomUp&&rightIn==other.rightIn;}
+    bool moved()const{return road||bottomUp||rightIn;}
+    bool operator==(const LittleRampLayout&)const;
     bool canMove(Corner corner)const{
-        return (corner!=Corner::BottomLeft||rightIn<2)&&(corner!=Corner::TopRight||bottomUp<2);
+        return !road&&(corner!=Corner::BottomLeft||rightIn<2)&&(corner!=Corner::TopRight||bottomUp<2);
     }
     GridCell handle(Corner)const;
     std::optional<LittleRampLayout> destination(Corner,GridCell)const;
@@ -39,28 +46,13 @@ struct LittleRampLayout {
         const auto n=shortening();
         return {{{8-n,n},{24-n,n},{29,bottomUp},{39-rightIn,rightIn}}};
     }
-    unsigned count()const{return pieceCount-3*shortening();}
-    bool active(unsigned piece)const{
-        for(auto cut:cuts())if(piece>=cut.first&&piece<cut.first+cut.length)return false;
-        return piece<pieceCount;
-    }
-    unsigned nativeIndex(unsigned piece)const{
-        auto index=piece;
-        for(auto cut:cuts())if(piece>=cut.first+cut.length)index-=cut.length;
-        return index;
-    }
-    unsigned pieceAt(unsigned index)const{
-        for(auto cut:cuts())if(index>=cut.first)index+=cut.length;
-        return index;
-    }
-    unsigned next(unsigned s)const{
-        do{s=nextPiece(s);}while(!active(s));
-        return s;
-    }
-    unsigned previous(unsigned s)const{
-        do{s=previousPiece(s);}while(!active(s));
-        return s;
-    }
+    unsigned count()const;
+    bool active(unsigned piece)const;
+    unsigned nativeIndex(unsigned piece)const;
+    unsigned pieceAt(unsigned index)const;
+    unsigned number(unsigned piece)const{return road?nativeIndex(piece)+1:piece+1;}
+    unsigned next(unsigned s)const;
+    unsigned previous(unsigned s)const;
 };
 inline constexpr int maximumRampSteps=4,maximumHillSteps=4,hillStepHeight=5;
 // Ground contact is 0x1000 in wheel units. updateWorldPosition caps car Y at 1000.
@@ -123,7 +115,7 @@ struct MapPiece {
 };
 struct ProfileEnd {unsigned neighbour;double height;};
 struct LittleRampMap {
-    explicit LittleRampMap(const runtime::NativeMemory&);
+    explicit LittleRampMap(const runtime::NativeMemory&,LittleRampLayout layout={});
     LittleRampLayout layout;
     std::vector<MapPiece> pieces;
     unsigned startLine{};

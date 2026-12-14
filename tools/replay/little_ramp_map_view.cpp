@@ -73,6 +73,64 @@ std::optional<Corner> LittleRampMapView::cornerAt(LittleRampLayout layout,POINT 
     }
     return {};
 }
+void LittleRampMapView::drawRoad(HDC dc,RECT bounds,const LittleRampMap& map,RoadRun run,
+                                 const RoadPath& placed,const RoadPath& suggestion){
+    bounds_=bounds;
+    cell_=(bounds.right-bounds.left)/16;
+    rectangle(dc,bounds,asphalt);
+    const auto tile=[&](GridCell c){
+        const LONG x=bounds.left+c.column*cell_,y=bounds.top+c.row*cell_;
+        return RECT{x,y,x+cell_,y+cell_};
+    };
+    const auto centre=[&](GridCell c){
+        const auto r=tile(c);
+        return POINT{r.left+cell_/2,r.top+cell_/2};
+    };
+    const auto drawPiece=[&](const MapPiece& piece,COLORREF colour){
+        std::vector<POINT> points;
+        for(auto p:piece.samples)points.push_back({bounds.left+std::lround(p.x*cell_),bounds.top+std::lround(p.y*cell_)});
+        line(dc,points,std::max(3,cell_/3),colour);
+    };
+    for(unsigned i=0;i<suggestion.tiles.size();++i)
+        rectangle(dc,tile(suggestion.tiles[i].cell),i<placed.tiles.size()?RGB(92,65,41):RGB(31,74,76));
+    for(int i=0;i<=16;++i){
+        const auto colour=i%4?RGB(39,54,66):RGB(60,78,90);
+        const LONG x=bounds.left+i*cell_,y=bounds.top+i*cell_;
+        rectangle(dc,{x,bounds.top,x+1,bounds.bottom+1},colour);
+        rectangle(dc,{bounds.left,y,bounds.right+1,y+1},colour);
+    }
+    const auto& layout=map.layout;
+    const bool lower=run==RoadRun::ToJump;
+    // Keep the opposite run and both fixed ends visible. A pending road
+    // without a join is just a sketch and has no native geometry yet.
+    const auto lead=layout.previous(16);
+    const auto end=lower?16u:36u;
+    for(auto s=lower?31u:lead;;s=layout.next(s)){
+        if(s!=gapSegment)drawPiece(map.pieces[s],RGB(140,159,173));
+        if(s==end)break;
+    }
+    if(suggestion.joined()){
+        auto s=layout.next(end);
+        for(unsigned i=0;i<suggestion.tiles.size();++i,s=layout.next(s))
+            drawPiece(map.pieces[s],i<placed.tiles.size()?honey:teal);
+    }else{
+        const auto from=map.pieces[end].samples.back();
+        std::vector<POINT> points{{bounds.left+std::lround(from.x*cell_),bounds.top+std::lround(from.y*cell_)}};
+        for(auto t:placed.tiles)points.push_back(centre(t.cell));
+        points.push_back(centre(placed.cursor));
+        line(dc,points,std::max(3,cell_/3),honey);
+    }
+    const auto frame=[&](GridCell cell,COLORREF colour){
+        RECT r=tile(cell);
+        SetDCBrushColor(dc,colour);
+        for(int i=0;i<2;++i){
+            FrameRect(dc,&r,HBRUSH(GetStockObject(DC_BRUSH)));
+            InflateRect(&r,-1,-1);
+        }
+    };
+    frame(placed.target,teal);
+    frame(placed.cursor,RGB(255,255,255));
+}
 void LittleRampMapView::drawCorners(HDC dc,LittleRampLayout layout,std::optional<Corner> hover)const{
     const auto centre=[&](GridCell cell){
         return POINT{bounds_.left+cell.column*cell_+cell_/2,bounds_.top+cell.row*cell_+cell_/2};
@@ -119,8 +177,8 @@ void LittleRampMapView::draw(HDC dc,RECT bounds,const LittleRampMap& map,const E
         return RECT{x,y,x+cell_,y+cell_};
     };
     rectangle(dc,bounds,asphalt);
-    for(unsigned i=0;i<map.pieces.size();++i){
-        if(!map.layout.active(i))continue;
+    for(unsigned n=0;n<map.layout.count();++n){
+        const auto i=map.layout.pieceAt(n);
         const auto background=i==selected?RGB(141,76,38):stretch.contains(i)?RGB(93,63,40):i==hover?RGB(71,93,109):
             editableSegment(i)?RGB(35,91,89):RGB(38,53,66);
         rectangle(dc,tile(map.pieces[i]),background);
@@ -136,8 +194,8 @@ void LittleRampMapView::draw(HDC dc,RECT bounds,const LittleRampMap& map,const E
         return POINT{bounds.left+std::lround(sample.x*cell_),bounds.top+std::lround(sample.y*cell_)};
     };
     const int width=std::max(5,cell_*2/5);
-    for(unsigned i=0;i<map.pieces.size();++i){
-        if(!map.layout.active(i))continue;
+    for(unsigned n=0;n<map.layout.count();++n){
+        const auto i=map.layout.pieceAt(n);
         const auto& piece=map.pieces[i];
         const auto colour=stretch.contains(i)?honey:editableSegment(i)?teal:RGB(197,213,221);
         std::vector<POINT> path;
@@ -148,8 +206,8 @@ void LittleRampMapView::draw(HDC dc,RECT bounds,const LittleRampMap& map,const E
         }
         line(dc,path,width,colour);
     }
-    for(unsigned i=0;i<map.pieces.size();++i){
-        if(!map.layout.active(i))continue;
+    for(unsigned n=0;n<map.layout.count();++n){
+        const auto i=map.layout.pieceAt(n);
         const auto rect=tile(map.pieces[i]);
         const LONG x=rect.left+cell_/2,y=rect.top+cell_/2;
         const auto& piece=map.pieces[i];
@@ -265,7 +323,7 @@ void drawElevation(HDC dc,RECT rect,const LittleRampMap& map,const ElevationStre
             RECT label{a,rect.top-23,b,rect.top-2};
             rectangle(dc,label,active?RGB(85,57,37):RGB(35,47,58));
             if(active)rectangle(dc,{a,rect.top,b,base},RGB(32,33,34));
-            auto name=(b-a<28?L"":L"#")+std::to_wstring(part+1);
+            auto name=(b-a<28?L"":L"#")+std::to_wstring(map.layout.number(part));
             if(b-a>=110)name+=L"  "+cellName(map.pieces[part]);
             SetTextColor(dc,active?honey:RGB(205,220,228));
             DrawTextW(dc,name.c_str(),-1,&label,DT_CENTER|DT_VCENTER|DT_SINGLELINE);

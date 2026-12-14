@@ -58,6 +58,7 @@ foreach(target enhanced_records_tests crossing_estimation_tests lap_timing_tests
   scr_test(${target} "native;unit" "")
 endforeach()
 scr_test(player_data_layout_tests "native;unit;storage" "" "${test_output}/player_data_layout_tests")
+scr_test(frame_timing_tests "native;unit;timing" "")
 scr_test(software_renderer_tests "native;assets" "${SCR_TEST_PAYLOAD}" "${SCR_TEST_PAYLOAD}")
 
 if(WIN32)

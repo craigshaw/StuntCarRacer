@@ -3,6 +3,7 @@
 #include "little_ramp_map_view.h"
 #include <algorithm>
 #include <cmath>
+#include <sstream>
 
 namespace scr::replay {
 namespace {
@@ -33,6 +34,12 @@ constexpr int graphPadding=8;
 std::wstring cellName(const MapPiece& piece){
     return std::wstring(1,wchar_t(L'A'+piece.column))+std::to_wstring(piece.row+1);
 }
+std::wstring heightLabel(double height){
+    std::wostringstream label;
+    label.precision(8);
+    label<<height;
+    return label.str();
+}
 std::wstring pieceName(const LittleRampMap& map,unsigned segment){
     if(segment==takeoffSegment)return L"Takeoff";
     if(segment==landingSegment)return L"Landing";
@@ -41,7 +48,7 @@ std::wstring pieceName(const LittleRampMap& map,unsigned segment){
     if(segment==map.startLine)return L"Start / finish";
     if(piece.bend)return piece.banked?L"Banked bend":L"Bend";
     if(piece.banked)return L"Banked straight";
-    if(straightSegment(segment)){
+    if(elevationSegment(segment)){
         const auto feature=excursion(piece);
         if(feature>0)return L"Hill";
         if(feature<0)return L"Dip";
@@ -55,7 +62,7 @@ std::optional<unsigned> LittleRampMapView::hit(const LittleRampMap& map,POINT p)
     return map.at((p.x-bounds_.left)/cell_,(p.y-bounds_.top)/cell_);
 }
 void LittleRampMapView::draw(HDC dc,RECT bounds,const LittleRampMap& map,const ElevationStretch& stretch,
-                             unsigned selected,std::optional<unsigned> hover){
+                             unsigned selected,std::optional<unsigned> hover,std::optional<LittleRampDraft::Point> marker){
     bounds_=bounds;
     cell_=(bounds.right-bounds.left)/16;
     if(cell_<=0)return;
@@ -76,14 +83,15 @@ void LittleRampMapView::draw(HDC dc,RECT bounds,const LittleRampMap& map,const E
         rectangle(dc,{bounds.left,y,bounds.right+1,y+1},colour);
     }
     // The detailed centre line follows the native bends and diagonals.
+    const auto screenPoint=[&](const MapSample& sample){
+        return POINT{bounds.left+std::lround(sample.x*cell_),bounds.top+std::lround(sample.y*cell_)};
+    };
     const int width=std::max(5,cell_*2/5);
     for(unsigned i=0;i<map.pieces.size();++i){
         const auto& piece=map.pieces[i];
         const auto colour=stretch.contains(i)?honey:editableSegment(i)?teal:RGB(197,213,221);
         std::vector<POINT> path;
-        for(const auto& sample:piece.samples){
-            path.push_back({bounds.left+std::lround(sample.x*cell_),bounds.top+std::lround(sample.y*cell_)});
-        }
+        for(const auto& sample:piece.samples)path.push_back(screenPoint(sample));
         if(i==gapSegment){
             for(unsigned j=0;j+1<path.size();j+=3)line(dc,{path[j],path[j+1]},2,colour);
             continue;
@@ -95,7 +103,7 @@ void LittleRampMapView::draw(HDC dc,RECT bounds,const LittleRampMap& map,const E
         const LONG x=rect.left+cell_/2,y=rect.top+cell_/2;
         const auto& piece=map.pieces[i];
         double rise=0;
-        if(i!=map.startLine&&straightSegment(i)){
+        if(i!=map.startLine&&elevationSegment(i)){
             rise=excursion(piece);
             if(!rise)rise=piece.profile.back()-piece.profile.front();
         }
@@ -122,36 +130,57 @@ void LittleRampMapView::draw(HDC dc,RECT bounds,const LittleRampMap& map,const E
             FrameRect(dc,&frame,HBRUSH(GetStockObject(DC_BRUSH)));
         }
     }
+    if(marker){
+        const auto [segment,sample]=*marker;
+        const auto pos=screenPoint(map.pieces.at(segment).samples.at(sample));
+        const int radius=std::clamp(cell_/4,4,7);
+        const auto oldBrush=SelectObject(dc,GetStockObject(DC_BRUSH));
+        const auto oldPen=SelectObject(dc,GetStockObject(NULL_PEN));
+        const auto dot=[&](int r,COLORREF colour){
+            SetDCBrushColor(dc,colour);
+            Ellipse(dc,pos.x-r,pos.y-r,pos.x+r+1,pos.y+r+1);
+        };
+        dot(radius+2,asphalt);
+        dot(radius,RGB(255,255,255));
+        SelectObject(dc,oldBrush);SelectObject(dc,oldPen);
+    }
 }
 
 LittleRampDraft::Point elevationPointAt(RECT rect,const LittleRampMap& map,const ElevationStretch& stretch,int x){
-    const auto last=int(stretch.lastIndex());
+    const auto segment=stretch.first();
+    const auto& piece=map.pieces.at(segment);
+    const bool editable=elevationSegment(segment);
+    const auto last=editable?int(stretch.lastIndex()):int(piece.profile.size())-1;
     const int index=MulDiv(x-rect.left-graphInset,last,rect.right-rect.left-2*graphInset);
-    return stretch.pointAt(map,unsigned(std::clamp(index,0,last)));
+    const auto point=unsigned(std::clamp(index,0,last));
+    if(editable)return stretch.pointAt(map,point);
+    // The landing profile omits the gap sample before its lip.
+    return {segment,piece.graphIndex(point)+(segment==landingSegment?1u:0u)};
 }
 ElevationScale elevationScale(const LittleRampMap& map,const ElevationStretch& stretch){
-    ElevationScale scale;
-    if(!straightSegment(stretch.first()))return scale;
-    for(auto s=stretch.first();s<=stretch.last();++s){
-        const auto base=stockHeight(s);
+    if(!elevationSegment(stretch.first()))return {};
+    // Keep one vertical scale through changes of stock grade and banking.
+    const int base=stockHeight(stretch.first(),0),extent=ElevationScale::initialExtent;
+    ElevationScale scale{base-extent,base+extent};
+    for(unsigned i=0;i<stretch.size();++i){
+        const auto s=stretch.pieceAt(i);
         for(auto h:map.pieces[s].profile){
-            const int offset=std::lround(h)-base;
-            scale.low=std::min(scale.low,offset);
-            scale.high=std::max(scale.high,offset);
+            scale.low=std::min(scale.low,int(std::floor(h)));
+            scale.high=std::max(scale.high,int(std::ceil(h)));
         }
     }
     // Leave some headroom once the road outgrows the fine-editing view.
     const int margin=std::max(4,(scale.high-scale.low)/10);
-    if(scale.high>ElevationScale::initialExtent)scale.high+=margin;
-    if(scale.low< -ElevationScale::initialExtent)scale.low-=margin;
+    if(scale.high>base+extent)scale.high+=margin;
+    if(scale.low<base-extent)scale.low-=margin;
     return scale;
 }
-int ElevationScale::yAt(RECT rect,int offset)const{
-    return rect.top+graphPadding+MulDiv(high-offset,rect.bottom-rect.top-2*graphPadding,high-low);
+int ElevationScale::yAt(RECT rect,double height)const{
+    return rect.top+graphPadding+MulDiv(int((high-height)*32),rect.bottom-rect.top-2*graphPadding,(high-low)*32);
 }
-int ElevationScale::offsetAt(RECT rect,int y)const{
+double ElevationScale::heightAt(RECT rect,int y)const{
     const int top=rect.top+graphPadding,bottom=rect.bottom-graphPadding;
-    const int linear=high-MulDiv(y-top,high-low,bottom-top);
+    const double linear=high-MulDiv(y-top,(high-low)*32,bottom-top)/32.0;
     // Mouse capture lets a single pull reach the full road height range.
     // Keep the normal resolution inside the graph, accelerating outside it.
     const int beyond=std::clamp(std::clamp(y,top,bottom)-y,-320,320);
@@ -163,46 +192,53 @@ void drawElevation(HDC dc,RECT rect,const LittleRampMap& map,const ElevationStre
     rectangle(dc,rect,RGB(16,23,30));
     const auto& piece=map.pieces[segment];
     if(piece.profile.empty())return;
-    const bool straight=straightSegment(segment);
+    const bool editable=elevationSegment(segment);
     const auto limits=std::minmax_element(piece.profile.begin(),piece.profile.end());
     // Leave room for the maximum landing rise (90) without rescaling on each edit.
     const double floor=std::max(0.0,*limits.first-10);
     const double range=std::max(110.0,*limits.second-floor+8);
     const LONG left=rect.left+graphInset,right=rect.right-graphInset,base=rect.bottom-4;
     const auto scale=elevationScale(map,stretch);
-    const auto last=straight?stretch.lastIndex():unsigned(piece.profile.size()-1);
+    const auto last=editable?stretch.lastIndex():unsigned(piece.profile.size()-1);
     const auto graphX=[&](unsigned index){return left+MulDiv(right-left,int(index),int(last));};
+    const bool reversed=stretch.reversed(map);
     if(stretch.size()>1){
         const auto old=SelectObject(dc,labelFont);
         SetBkMode(dc,TRANSPARENT);
-        const auto stride=lastPoint(segment);
+        const bool showHeights=graphX(8)-left>=64;
+        unsigned start=0;
         for(unsigned column=0;column<stretch.size();++column){
             const auto part=stretch.segmentAt(map,column);
-            const auto a=graphX(column*stride),b=graphX((column+1)*stride);
+            const auto a=graphX(start),b=graphX(start+lastPoint(part));
             const bool active=part==segment;
             RECT label{a,rect.top-23,b,rect.top-2};
             rectangle(dc,label,active?RGB(85,57,37):RGB(35,47,58));
             if(active)rectangle(dc,{a,rect.top,b,base},RGB(32,33,34));
-            auto name=L"#"+std::to_wstring(part+1);
+            auto name=(b-a<28?L"":L"#")+std::to_wstring(part+1);
             if(b-a>=110)name+=L"  "+cellName(map.pieces[part]);
             SetTextColor(dc,active?honey:RGB(205,220,228));
             DrawTextW(dc,name.c_str(),-1,&label,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
-            if(column){
-                const auto [s,p]=stretch.pointAt(map,column*stride);
-                const auto height=std::to_wstring(std::lround(map.pieces[s].profile[p]));
-                RECT value{a-18,label.top,a+18,label.bottom};
-                rectangle(dc,value,asphalt);
-                SetTextColor(dc,teal);
-                DrawTextW(dc,height.c_str(),-1,&value,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
+            if(column&&showHeights){
+                const auto [s,p]=stretch.pointAt(map,start);
+                const auto height=heightLabel(map.pieces[s].profile[p]);
+                const int half=height.size()>4?34:18;
+                if(half==18||graphX(8)-left>=150){
+                    RECT value{a-half,label.top,a+half,label.bottom};
+                    rectangle(dc,value,asphalt);
+                    SetTextColor(dc,teal);
+                    DrawTextW(dc,height.c_str(),-1,&value,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
+                }
             }
+            start+=lastPoint(part);
         }
         SelectObject(dc,old);
     }
-    if(straight){
+    if(editable){
         int spacing=hillStepHeight;
         while(scale.high-scale.low>spacing*10)spacing*=2;
-        for(int i=scale.low/spacing*spacing;i<=scale.high;i+=spacing){
-            const LONG y=scale.yAt(rect,i);
+        const int origin=stockHeight(stretch.first(),0);
+        for(int i=(scale.low-origin)/spacing*spacing;i<=scale.high-origin;i+=spacing){
+            const LONG y=scale.yAt(rect,origin+i);
             rectangle(dc,{left,y,right,y+1},i?RGB(33,45,54):RGB(80,99,111));
         }
     }
@@ -210,11 +246,10 @@ void drawElevation(HDC dc,RECT rect,const LittleRampMap& map,const ElevationStre
     for(unsigned column=0;column<stretch.size();++column){
         const auto part=stretch.segmentAt(map,column);
         const auto& road=map.pieces[part];
-        const auto offsets=straight?draft.profile(part):std::vector<int>{};
         // The preceding column already emitted our first sample.
         for(unsigned i=column?1:0;i<road.profile.size();++i){
-            const auto sample=road.graphIndex(i);
-            const LONG y=straight?scale.yAt(rect,offsets.at(sample))
+            const auto sample=reversed?unsigned(road.profile.size()-1)-i:i;
+            const LONG y=editable?scale.yAt(rect,road.profile[sample])
                                 :base-std::lround((base-rect.top-3)*(road.profile[sample]-floor)/range);
             points.push_back({graphX(unsigned(points.size())),y});
         }
@@ -227,30 +262,38 @@ void drawElevation(HDC dc,RECT rect,const LittleRampMap& map,const ElevationStre
     Polygon(dc,points.data(),int(points.size()));
     SelectObject(dc,oldBrush);SelectObject(dc,oldPen);
     points.resize(points.size()-2);
-    const auto activeIndex=straight?stretch.indexOf(map,segment,selected):0;
-    if(straight){
-        for(unsigned column=1;column<stretch.size();++column){
-            const auto x=graphX(column*lastPoint(segment));
+    const auto activeIndex=editable?stretch.indexOf(map,segment,selected):0;
+    if(editable){
+        for(unsigned i=1;i<stretch.size();++i){
+            const auto x=graphX(stretch.indexOf(map,stretch.pieceAt(i),0));
             rectangle(dc,{x,rect.top,x+1,rect.bottom-2},RGB(71,139,135));
         }
         const auto x=points.at(activeIndex).x;
         rectangle(dc,{x,rect.top+2,x+1,rect.bottom-2},RGB(221,151,90));
     }
     line(dc,points,2,honey);
-    if(straight){
-        const bool dense=right-left<LONG(last*13);
-        for(unsigned i=0;i<points.size();++i){
+    if(editable){
+        const bool dense=right-left<LONG(last*13),crowded=right-left<LONG(last*7);
+        const auto handle=[&](unsigned i){
             const auto [x,y]=points[i];
             const auto [part,sample]=stretch.pointAt(map,i);
             const bool join=sample==0||sample==lastPoint(part);
             const bool set=draft.pinned(part,sample);
-            const int r=(i==activeIndex?5:join?4:3)-(dense?1:0);
             const auto color=join?teal:set?honey:RGB(191,205,218);
+            // P10 to E10 fits 227 handles into the graph. Keep automatic
+            // points small enough for the slope and joins to remain visible.
+            if(crowded&&!set&&!join&&i!=activeIndex){
+                rectangle(dc,{x-1,y-1,x+1,y+2},color);
+                return;
+            }
+            const int r=(i==activeIndex?5:join?4:3)-(dense?1:0);
             if(i==activeIndex)rectangle(dc,{x-r-2,y-r-2,x+r+3,y+r+3},RGB(252,242,223));
             rectangle(dc,{x-r-1,y-r-1,x+r+2,y+r+2},asphalt);
             rectangle(dc,{x-r,y-r,x+r+1,y+r+1},color);
             if(!set&&!join)rectangle(dc,{x-r+2,y-r+2,x+r-1,y+r-1},asphalt);
-        }
+        };
+        for(unsigned i=0;i<points.size();++i)if(i!=activeIndex)handle(i);
+        handle(activeIndex);
     }
 }
 } // namespace scr::replay

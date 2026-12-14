@@ -12,6 +12,7 @@ struct NearTrackVertex {
     RenderCameraRelative source{}; // Unprojected, including half-height down.
 };
 struct NearTrackCutEdge {bool valid{};std::uint8_t fromIndex{},toIndex{};};
+enum class TrackRenderCapacity { Original, Detailed };
 struct NearTrackGeometryState {
     TrackProgressState progress;
     RenderProjectionCamera camera;
@@ -28,6 +29,7 @@ struct NearTrackGeometryState {
     int topPadding{};
     int bottomPadding{};
     int horizontalPadding{}; // Private presentation bounds; never stored in simulation RAM.
+    TrackRenderCapacity capacity{TrackRenderCapacity::Original};
 };
 inline bool nearTrackInsideY(int y,int padding,int bottomPadding=0){return std::uint16_t(y+padding)<128+padding+bottomPadding;}
 inline bool nearTrackInsideX(int x,int padding){return std::uint16_t(x+padding)<256+2*padding;}

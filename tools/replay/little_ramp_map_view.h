@@ -6,7 +6,8 @@
 namespace scr::replay {
 class LittleRampMapView {
 public:
-    void draw(HDC,RECT bounds,const LittleRampMap&,const ElevationStretch&,unsigned selected,std::optional<unsigned> hover);
+    void draw(HDC,RECT bounds,const LittleRampMap&,const ElevationStretch&,unsigned selected,
+              std::optional<unsigned> hover,std::optional<LittleRampDraft::Point> marker);
     std::optional<unsigned> hit(const LittleRampMap&,POINT)const;
 private:
     RECT bounds_{};
@@ -15,14 +16,15 @@ private:
 
 std::wstring pieceName(const LittleRampMap&,unsigned segment);
 std::wstring cellName(const MapPiece&);
+std::wstring heightLabel(double height);
 void drawElevation(HDC,RECT,const LittleRampMap&,const ElevationStretch&,const LittleRampDraft&,
                    unsigned segment,unsigned selected,HFONT labelFont);
 LittleRampDraft::Point elevationPointAt(RECT,const LittleRampMap&,const ElevationStretch&,int x);
 struct ElevationScale {
     static constexpr int initialExtent=20;
-    int low{-initialExtent},high{initialExtent};
-    int yAt(RECT,int offset)const;
-    int offsetAt(RECT,int y)const;
+    int low{},high{};
+    int yAt(RECT,double height)const;
+    double heightAt(RECT,int y)const;
 };
 ElevationScale elevationScale(const LittleRampMap&,const ElevationStretch&);
 } // namespace scr::replay

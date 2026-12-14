@@ -29,18 +29,24 @@ struct NearTrackQueueState {
     std::uint8_t opponentSegment{},opponentSubSegment{},previousOffset{};
     std::uint16_t minimumBoundaryDistance{};
     int horizontalPadding{},topPadding{},bottomPadding{};
+    TrackRenderCapacity capacity{TrackRenderCapacity::Original};
 };
-// Expanded views own native storage rather than the original byte-indexed
-// buffers. Keep the original limits exactly when no viewport padding is used.
-constexpr bool expandedTrackView(int padding,int top,int bottom){return padding||top||bottom;}
-constexpr unsigned trackPresentationLineLimit(int padding,int top,int bottom){
+// Edited profiles can retain every sample even in the original viewport.
+// Grow scratch storage independently of the camera and clipping bounds.
+inline bool expandedTrackStorage(const NearTrackQueueState& q){
+    return q.horizontalPadding||q.topPadding||q.bottomPadding||q.capacity==TrackRenderCapacity::Detailed;
+}
+constexpr unsigned trackPresentationLineLimit(int padding,int top,int bottom,TrackRenderCapacity capacity=TrackRenderCapacity::Original){
     // Scanline storage grows with the exposed area. Leave headroom below the
     // word counter's maximum for the final admitted line and horizon.
     const auto scaled=std::uint64_t(0x2328)*unsigned(256+2*padding)*unsigned(128+top+bottom)/(256*128);
-    return scaled>60000?60000:unsigned(scaled);
+    return capacity==TrackRenderCapacity::Detailed||scaled>60000?60000:unsigned(scaled);
+}
+inline unsigned trackPresentationLineLimit(const NearTrackQueueState& q){
+    return trackPresentationLineLimit(q.horizontalPadding,q.topPadding,q.bottomPadding,q.capacity);
 }
 inline unsigned trackPresentationQueueLimit(const NearTrackQueueState& q){
-    return expandedTrackView(q.horizontalPadding,q.topPadding,q.bottomPadding)?unsigned((q.entries.size()-1)*32):0x5e0;
+    return expandedTrackStorage(q)?unsigned((q.entries.size()-1)*32):0x5e0;
 }
 // Exact clipping metadata needed by queue admission and viewport closure.
 // Edge pixels and scanline coverage remain the native renderer's concern.

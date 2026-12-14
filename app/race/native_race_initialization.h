@@ -1,4 +1,5 @@
 #pragma once
+#include "track/track_sampling.h"
 #include <array>
 #include <cstdint>
 
@@ -22,7 +23,7 @@ void initializeNativeGameTables(NativeMemory& memory);
 // Complete a fresh local Practice or season race after graphics/sample allocation and
 // track loading. Runs the recovered vehicle placement and two warm-up frames.
 // No CPU, captured state or ROM is involved in these native routines.
-void initializeNativeRace(NativeMemory& memory);
+void initializeNativeRace(NativeMemory& memory,TrackProfileMode mode=TrackProfileMode::Original);
 
 // Local original league helpers. The six-round fixture schedule and driver
 // traits are read from the asset image; these routines retain the original RNG

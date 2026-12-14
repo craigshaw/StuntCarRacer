@@ -30,9 +30,9 @@ def run(viewer, pack, folder):
     user.GetClientRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
     window = None
 
-    def send(message, key=0, value=0):
+    def send(message, key=0, value=0, target=None):
         result = ctypes.c_size_t()
-        if not user.SendMessageTimeoutW(window, message, key, value, 2, 3000, ctypes.byref(result)):
+        if not user.SendMessageTimeoutW(target or window, message, key, value, 2, 3000, ctypes.byref(result)):
             raise RuntimeError(f'Viewer did not handle message {message:#x}')
 
     def press(key):
@@ -122,6 +122,16 @@ def run(viewer, pack, folder):
             send(0x202, 0, cell_at(*end))
             send(0x000f)
 
+        # Hover and click at both ends of the ramp profiles. The marker
+        # must stay on solid road and these graphs must remain read-only.
+        for ramp in ((6, 7), (8, 5)):
+            select_cell(*ramp)
+            for edge in (0, 8):
+                point = point_at(edge, 0)
+                send(0x200, 0, point)
+                send(0x000f)
+                send(0x201, 1, point)
+                send(0x202, 0, point)
         select_cell(8, 5)  # Landing
         click(360, bounds.bottom - 157)  # Raise
         click(90, bounds.bottom - 65)    # Test Drive
@@ -152,7 +162,7 @@ def run(viewer, pack, folder):
         press(0x27)
         select_cell(0, 0)  # Empty cell preserves the selection.
         press(0x27)
-        select_cell(15, 14)  # Banked bend, read-only
+        select_cell(7, 6)  # H7 jump gap, read-only
         press(0x27)
         click(360, bounds.bottom - 157)
         previous = set(drives.glob('*-native.csv'))
@@ -320,16 +330,17 @@ def run(viewer, pack, folder):
         send(0x000f)
         drag_profile(32, 0, 5, last=40)
         drag_profile(24, 0, 10, last=40)
-        drag_profile(21, 6, 11, 13, last=40)
+        drag_profile(21, 6, 11, 13, last=40)  # Move by 7 from 6.25, keeping the fractional part
         drag_profile(16, 0, 4, 7, last=40)
         press(0x0d)
-        climb = ['point 19 1 5', 'point 20 1 10', 'point 20 4 13', 'point 21 1 7']
-        assert draft.read_text().splitlines() == diagonal[:3] + climb + outside, draft.read_text()
+        precise = ['little-ramp-v6'] + diagonal[1:3]
+        climb = ['point 19 1 5', 'point 20 1 10', 'point 20 4 13.25', 'point 21 1 7']
+        assert draft.read_text().splitlines() == precise + climb + outside, draft.read_text()
         press(0x1b)
         press(0xdd)  # From the shared join, one step right enters piece 20
         press(0x27)
         press(0x0d)
-        assert 'point 20 8 13' in draft.read_text().splitlines(), draft.read_text()
+        assert 'point 20 8 13.25' in draft.read_text().splitlines(), draft.read_text()
         press(0x1b)
         press(ord('Z'))
         send(0x000f)
@@ -343,11 +354,11 @@ def run(viewer, pack, folder):
         press(ord('Y'))
         press(ord('Z'))
         send(0x000f)
-        select_cell(3, 10, shift=True)  # Cannot cross a bend to reach the diagonal
+        select_cell(7, 6, shift=True)  # Cannot extend into the jump gap
         send(0x204, 2, point_at(24, 10, 40))
         send(0x205, 0, point_at(24, 10, 40))
         press(0x0d)
-        assert draft.read_text().splitlines() == diagonal[:3] + [climb[0]] + climb[2:] + outside
+        assert draft.read_text().splitlines() == precise + [climb[0]] + climb[2:] + outside
         press(0x1b)
         send(0x000f)
         select_cell(4, 9)  # E10 to C12, selected in reverse
@@ -357,7 +368,7 @@ def run(viewer, pack, folder):
         drag_cells((15, 9), (15, 10))  # P10 to P11, top to bottom
         drag_profile(8, 0, -8, last=16)
         press(0x0d)
-        assert draft.read_text().splitlines() == diagonal[:3] + ['point 8 1 -8', climb[0]] + climb[2:] + [
+        assert draft.read_text().splitlines() == precise + ['point 8 1 -8', climb[0]] + climb[2:] + [
             'point 31 1 9', 'point 32 1 -15', 'point 38 10 -12'], draft.read_text()
         before = diagonal[:3] + ['point 8 1 -8']
         after = ['point 31 1 9', 'point 32 1 -15', 'point 38 10 -12']
@@ -430,10 +441,11 @@ def run(viewer, pack, folder):
         click(split + slot_width // 2, tools_y)  # Smooth through the peak
         press(0x0d)
         smooth = draft.read_text().splitlines()
-        curve = ['point 19 1 7', 'point 20 1 18', 'point 20 5 20', 'point 21 1 18', 'point 22 1 7']
+        curve = ['point 19 1 7.03125', 'point 20 1 17.90625', 'point 20 5 20',
+                 'point 21 1 17.90625', 'point 22 1 7.03125']
         assert [line for line in smooth if not line.startswith('auto ')] == (
-            ['little-ramp-v4'] + before[1:] + curve + after), smooth
-        assert 'auto 18 5 2' in smooth
+            ['little-ramp-v6'] + before[1:] + curve + after), smooth
+        assert 'auto 18 5 2.09375' in smooth
         press(ord('R'))  # Reload from disk and resume at the same stretch
         press(0x1b)
         press(ord('Z'))  # Undo the entire curve
@@ -468,10 +480,235 @@ def run(viewer, pack, folder):
         press(ord('F'))
         press(0x0d)
         assert draft.read_text().splitlines() == before + ['point 21 1 16'] + after
+        press(0x1b)
+        send(0x000f)
+        drag_cells((3, 15), (2, 11))  # D16 around the bank to C12
+        press(ord('R'))
+        send(0x000f)
+        drag_profile(37, 0, 20, last=66, shift=True)  # A15 with D16 anchored on the right
+        previous = set(drives.glob('*-native.csv'))
+        press(ord('J'))
+        assert check_jump(previous) == first_jump
+        base = ['little-ramp-v5'] + before[1:]
+        start = base + ['point 21 1 16']
+        bend = ['point 25 1 5.53125', 'point 26 1 11.03125', 'point 27 1 17.25', 'point 27 5 20',
+                'point 28 1 17.3125', 'point 29 1 12.96875', 'point 30 1 5.9375']
+        assert draft.read_text().splitlines() == ['little-ramp-v6'] + start[1:] + bend + after[1:], draft.read_text()
+        press(0x1b)
+        press(ord('S'))
+        press(0x0d)
+        curved = draft.read_text().splitlines()
+        assert 'point 27 5 20' in curved and any(row.startswith('auto 26 ') for row in curved)
+        press(ord('R'))
+        press(0x1b)
+        send(0x000f)
+        select_cell(2, 11)  # Same selection in reverse
+        select_cell(3, 15, shift=True)
+        press(ord('F'))
+        press(0x0d)
+        assert draft.read_text().splitlines() == before + ['point 21 1 16'] + after[1:]
+        press(0x1b)
+        press(ord('Z'))
+        press(0x0d)
+        assert draft.read_text().splitlines() == curved
+        press(0x1b)
+        press(ord('R'))
+        send(0x000f)
+        drag_profile(25, 0, 10, last=66)  # B16 to A15, one shared handle
+        press(0x0d)
+        assert draft.read_text().splitlines() == start + ['point 27 1 10'] + after[1:]
+        press(0x1b)
+        send(0x000f)
+        select_cell(0, 14)  # A15 alone, stock banking is 19 units on each side
+        press(0x25)
+        press(0x25)
+        press(0x25)
+        press(0x0d)
+        assert draft.read_text().splitlines() == start + ['point 27 1 10', 'point 27 6 -5'] + after[1:]
+        press(0x1b)
+        send(0x000f)
+        drag_cells((9, 15), (3, 15))  # J16 to D16
+        select_cell(1, 12, shift=True)  # Extend to B13, keeping J16 on the right
+        for index in (103, 99, 47, 26, 0):
+            send(0x200, 0, point_at(index, 0, 103))  # Hover the road without selecting or editing it
+            send(0x000f)
+        press(0x27)  # Raise the selected centre of B13, even with the mouse at its exit
+        send(0x2a3)  # WM_MOUSELEAVE
+        drag_profile(99, 0, 12, last=103)
+        press(0x0d)
+        kept = ['point 21 1 16', 'point 27 1 10', 'point 27 6 -5', 'point 29 8 5'] + after[1:]
+        assert draft.read_text().splitlines() == base + ['point 18 5 12'] + kept
+        press(0x1b)
+        send(0x000f)
+        drag_cells((1, 12), (9, 15))  # A fresh selection from B13 places J16 on the left
+        drag_profile(4, 12, 8, last=103)
+        press(0x0d)
+        assert draft.read_text().splitlines() == base + ['point 18 5 8'] + kept
+
+        # Apply Gradient edits both absolute heights in driving order. The
+        # focused field follows the graph even when it runs right to left.
+        user.GetDlgItem.argtypes = [wintypes.HWND, ctypes.c_int]
+        user.GetDlgItem.restype = wintypes.HWND
+
+        def height_field(index, value=None):
+            handle = user.GetDlgItem(window, 101 + index)
+            assert handle, 'Missing gradient height field'
+            if value is not None:
+                data = ctypes.create_unicode_buffer(value)
+                send(0x0c, 0, ctypes.addressof(data), handle)  # WM_SETTEXT
+            data = ctypes.create_unicode_buffer(32)
+            send(0x0d, len(data), ctypes.addressof(data), handle)  # WM_GETTEXT
+            return data.value
+
+        original = draft.read_text()
+        press(0x1b)
+        send(0x000f)
+        select_cell(6, 7)  # Takeoff is not a freeform road piece
+        press(ord('G'))
+        assert not user.GetDlgItem(window, 101)
+        drag_cells((10, 15), (4, 9))  # K16 to E10, including the bank
+        click(bounds.right - 100, tools_y)
+        send(0x000f)
+        assert height_field(0) == '40' and height_field(1) == '40'
+        height_field(0, '43')
+        height_field(1, '70')
+        press(ord('S'))
+        press(0x1b)  # Cancel the preview
+        press(0x0d)
+        assert draft.read_text() == original
+        press(0x1b)
+        press(ord('G'))
+        send(0x000f)
+        height_field(0, '43')
+        height_field(1, '1001')
+        press(0x0d)  # Out of bounds, stay in the tool
+        assert height_field(1) == '1001'
+        height_field(1, '69')
+        click(200, bounds.bottom - 50)  # Left-hand + belongs to End
+        assert height_field(1) == '70' and height_field(0) == '43'
+        send(0x000f)
+        click(bounds.right - 100, 32)
+        assert not user.GetDlgItem(window, 101) and draft.read_text() == original
+        press(0x0d)  # Only Test Drive saves the new slope
+        straight = draft.read_text()
+        assert 'point 17 1 3\n' in straight and 'point 32 12 30\n' in straight
+        assert 'point 27 1 18.1875\n' in straight and 'auto ' not in straight
+        press(0x1b)
+        press(ord('Z'))
+        press(0x0d)
+        assert draft.read_text() == original
+        press(0x1b)
+        press(ord('Y'))
+        send(0x000f)
+        drag_cells((4, 9), (10, 15))  # Same road selected in reverse
+        press(ord('G'))
+        send(0x000f)
+        assert height_field(0) == '43' and height_field(1) == '70'
+        click(bounds.right - 100, tools_y)  # Smooth transition
+        press(0x0d)
+        press(0x0d)
+        eased = draft.read_text()
+        assert 'point 17 1 3\n' in eased and 'point 32 12 30\n' in eased
+        assert 'auto 17 ' in eased and eased != straight
+        press(0x1b)
+        press(ord('Z'))
+        press(0x0d)
+        assert draft.read_text() == straight
+
+        # P12 starts at 234 and its penultimate handle sits at 233.
+        press(0x1b)
+        send(0x000f)
+        select_cell(15, 11)
+        drag_profile(7, -1, 4)
+        press(0x0d)
+        assert 'point 9 8 5\n' in draft.read_text()
+        press(0x1b)
+        send(0x000f)
+        drag_cells((15, 9), (4, 9))  # P10 through both bends to E10
+        press(ord('G'))
+        send(0x000f)
+        assert height_field(0) == '234' and height_field(1) == '70'
+        height_field(0, '239.75')
+        height_field(1, '70.25')
+        press(0x0d)
+        press(0x0d)
+        descent = draft.read_text()
+        assert descent.startswith('little-ramp-v7\n') and 'point 9 8 ' not in descent
+        assert 'point 12 1 36.75\n' in descent and 'point 13 1 66\n' in descent
+        assert 'point 17 1 138.25\n' in descent and 'point 32 12 30.25\n' in descent
+        press(ord('R'))  # Reload the file, then return to the full stretch.
+        press(0x1b)
+        press(ord('G'))
+        send(0x000f)
+        assert height_field(0) == '239.75' and height_field(1) == '70.25'
+        press(ord('S'))
+        press(0x0d)
+        previous = set(drives.glob('*-native.csv'))
+        press(ord('J'))
+        check_jump(previous)
+        assert 'auto 12 ' in draft.read_text()
+        press(0x1b)
+        press(ord('Z'))
+        press(0x0d)
+        assert draft.read_text() == descent
+
+        # The long way around the jump crosses the 44 / 1 numbering boundary.
+        press(0x1b)
+        send(0x000f)
+        select_cell(9, 4)  # J5, immediately after the landing
+        select_cell(5, 8, shift=True)  # F9, immediately before the takeoff
+        press(ord('G'))
+        send(0x000f)
+        assert height_field(0) == '50' and height_field(1) == '85'
+        height_field(0, '55.25')
+        height_field(1, '100.875')
+        press(0x0d)
+        press(0x0d)
+        whole = draft.read_text()
+        assert whole.startswith('little-ramp-v8\n') and 'point 1 1 25.25\n' in whole
+        assert 'point 37 1 5.25\n' in whole and 'point 33 12 15.875\n' in whole
+        assert 'point 44 9 ' not in whole
+        press(ord('R'))
+        press(0x1b)
+        send(0x000f)
+        select_cell(15, 2)  # P3, piece 44
+        for _ in range(4):
+            press(0xdd)  # From the centre to the exit
+        press(0x27)
+        send(0x000f)
+        select_cell(15, 3)  # P4, piece 1
+        press(ord('G'))
+        send(0x000f)
+        assert height_field(0) == '70.25'
+        press(0x1b)
+        press(ord('Z'))
+        send(0x000f)
+        drag_cells((5, 8), (9, 4))  # Full road, selected in reverse
+        press(ord('G'))
+        send(0x000f)
+        assert height_field(0) == '55.25' and height_field(1) == '100.875'
+        press(ord('S'))
+        press(0x0d)
+        previous = set(drives.glob('*-native.csv'))
+        press(ord('J'))
+        check_jump(previous)
+        assert 'auto 1 ' in draft.read_text()
+        press(0x1b)
+        press(ord('Z'))
+        press(0x0d)
+        assert draft.read_text() == whole
+        # Hidden windows receive no timed driving frames. Repeated key
+        # messages and forced repaints must not contribute to the FPS counter.
+        send(0x100, 0x26, 1)
+        for _ in range(12):
+            send(0x100, 0x26, 0x40000001)
+            send(0x000f)
+        send(0x101, 0x26)
         send(0x10)  # WM_CLOSE
         assert process.wait(timeout=5) == 0
         result = json.loads(report.read_text())
         assert result['status'] == 'passed' and result['ticks'] == 0
+        assert result['rendered_frames'] == 0 and result['frame_timing']['intervals'] == 0, result
     finally:
         if process.poll() is None:
             process.kill()

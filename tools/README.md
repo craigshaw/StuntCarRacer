@@ -17,6 +17,18 @@ The direct viewer starts paused. Drive with arrows/WASD, Space for boost, or
 XInput stick/D-pad, triggers and A/RB. Acceleration is latched until braking.
 Focus loss or controller disconnection pauses and requires explicit resume.
 
+The viewer targets 60 Hz. The top right shows FPS rounded to the nearest
+whole frame and the average and longest gap between scheduled redraws over
+the last second. Amber flags a gap of 25 ms or more (the target is 16.7 ms).
+Pause to see the peak gap and slow frame count for the drive. Timing
+ends when the runner copies the frame to its window. It excludes monitor
+scanout, paused time and extra window repaints. Physics runs every 120 ms.
+
+On closing Practice, the latest drive's `frame_timing` summary includes
+`max_at_update`, the physics update at the end of the longest gap. Look in
+`analysis/native-startup/window-report.json` or, with `-TrackDraft`,
+`analysis/little-ramp-prototype/window-report.json`.
+
 | Action | Direct driving | Recorded replay |
 | --- | --- | --- |
 | Pause / resume | P, Escape, controller Start | Space |
@@ -44,36 +56,88 @@ Copy-Item tools/replay/tracks/little-ramp-raised.txt analysis/little-ramp-protot
 1. Click **Edit Draft** or press **E**. Click any of the 44 pieces on the
    16×16 map or use **PgUp / PgDn** to follow the course. The lower panel
    shows the selected piece’s grid cell, type and elevation profile.
-2. Select any of the 15 teal straights. The graph follows the map from left
+2. Select a teal road piece. The graph follows the map from left
    to right. For vertical roads, **Top** is on the left and **Bottom** on the
    right. Both ends show the adjoining piece number and height. Drag the left
    end of **J16** (piece 18) and the right end of **I16** (piece 19) follows.
 3. **Drag across the map** from **J16** to **F16**, or click the first piece
    and **Shift-click** the last. Pieces 18–22 share a single graph with 41
-   points. Teal numbers mark the height at each join. Drag a point to edit it
+   points. Teal handles mark the joins. Drag a point to edit it
    or **Shift-drag** the middle up to make one long hill. The change tapers
    towards both ends. Shift-drag an end for a slope to the opposite end.
    The 3D preview updates as you drag. Click one map piece to edit it alone.
-4. Choose **Test Drive** (**Enter**) to drive the complete draft from the grid.
+4. For a single slope, click **Apply Gradient** (**G**), type the start
+   and end heights and choose **Constant** or **Smooth transition**.
+   **Enter** accepts the preview and returns to the editor.
+5. Choose **Test Drive** (**Enter**) to drive the complete draft from the grid.
    **Test Jump** (**J**) gives you a rolling start about four seconds before takeoff.
    Both tests save all edits to a supplied `-TrackDraft` file.
-5. Press **R** to repeat the same test or **Esc** to return to the same
+6. Press **R** to repeat the same test or **Esc** to return to the same
    stretch and point. **Back** leaves the editor and discards edits since
    the last test.
 
-Each straight has 9 points, or 12 on a diagonal. Adjoining straights share
-one point at each join. Moving only the centre gives a rounded hill or dip.
-Drag past the top or bottom of the graph to expand its scale. Straight road
-heights run from ground level (16) to the car's height limit (1,000). Steep
-climbs can be impossible to drive. Spread them over several pieces with
-**Shift-drag**. The longest uninterrupted straight runs from **K16** to **D16**.
+For the whole road, click **J5** after the landing and **Shift-click F9**
+before takeoff. All 41 road pieces share one graph with 366 points.
+Selections follow the road around the jump. Try **L3** to **P6** to include
+the top bend and the join between **P3** (piece 44) and **P4** (piece 1).
+Moving either end of that join moves the other. **Apply Gradient** keeps
+the start and end in driving order if you select the pieces in reverse.
+
+For the two lower bends, click **P10** and **Shift-click E10**. Pieces 7–32
+share 227 points on one graph. Follow the descent through the **bottom-right
+bend** at P15 and O16, the start straight and the bottom-left bend. The
+graph shows the road centre. Both edges move together to keep the banking.
+On the original track the centre drops from 234 at P10 to 40 at K16.
+Press **G** to replace the entire profile with one slope.
+
+To edit just the **bottom-left bend**, click **D16** and **Shift-click C12**.
+The graph spans 67 points on pieces 24–30, including both banked approaches.
+The first piece sets the graph direction for the whole selection. Start at
+**J16**, extend to **D16**, then **B13** and the arrow keeps pointing left.
+Start a new selection at **B13** and it points right. The **white dot** on
+the map marks the selected point or ramp lip. Hover over the graph to trace
+the road without changing your selection. Dragging keeps the dot on the
+point you're moving.
+Try **Shift-dragging** a point on **A15** (piece 27), then **Smooth** and
+**Test Drive**.
+
+#### Apply Gradient
+
+Try selecting **K16** through **E10** and pressing **G**. Set **Start** to
+43, press **Tab** and set **End** to 70. These are road centre heights in
+driving order, so K16 stays the start even if you selected E10 first.
+Each box sits at its end of the graph. The white map dot follows the active
+box. Type a height or use **↑ / ↓** for one unit and **Ctrl + ↑ / ↓** for
+1/32 of a unit. The preview rounds to the nearest 1/32.
+
+- **Constant (C)** spreads the change evenly across the whole selection.
+- **Smooth transition (S)** starts and finishes level, with the steepest
+  slope in the middle. Both options replace interior pins and joins.
+
+Check the graph and 3D preview. The editor flags any adjustments needed
+to keep the bank within its limits. **Esc** cancels. **Apply Gradient**
+(**Enter**) accepts the whole change as one undo step. Test Drive or Test
+Jump saves it to a supplied draft file.
+
+On a controller, click the right stick to open Apply Gradient. Use D-pad
+left/right to switch ends, up/down for height, **X** to switch slope,
+**A** to apply and **B** to cancel.
+
+#### Shaping the road by hand
+
+Each join has one shared point. Moving only the centre gives a rounded hill
+or dip. Drag past the graph to expand its scale. Both edges must stay between
+ground level (16) and the car's height limit (1,000). On the bank, both edges
+move together and the editor shows the available centre height range. At A15
+this is 35–981. The limits also apply to automatic points and can restrict
+very low or high grades. Spread steep climbs over several pieces to ease them.
 
 Orange points are pinned. Select one and click **Unpin** to let it follow
-the slope again, like the hollow points. **Unpin all** (**U**) releases all
+the slope again. **Unpin all** (**U**) releases all
 orange points in the selection in one step, keeping the teal joins intact.
 Right-click or **Delete** clears a single point, including a shared join.
 
-Select one straight or a stretch and use the buttons below the preview.
+Select one teal piece or a stretch and use the buttons below the preview.
 
 - **Smooth (S)** draws a curve through the orange pins and both ends.
   It recalculates the internal joins without overshooting the pins. With
@@ -84,25 +148,29 @@ Select one straight or a stretch and use the buttons below the preview.
   the two ends. Equal ends give a level road.
 
 Both keep the end heights fixed and undo in one step. Generated points
-stay hollow. Editing a point by hand restores ordinary interpolation to
+stay unpinned. Editing a point by hand restores ordinary interpolation to
 the nearest pins or joins on either side. Press **S** again to refit the curve.
+Edited slopes use 1/32-unit heights. To remove the whole-unit steps in an
+older climb, select the same stretch and press **F** for a straight grade
+or **S** to keep its hills. Check the shape before saving with Test Drive.
 
 **Shift + PgUp / PgDn** extends or shrinks the selection. Use **[** and **]**
 to move along the graph, **− / +** or **← / →** to adjust by five units, or
-**Ctrl + ← / →** for single units at any scale.
+**Ctrl + ← / →** for single units or **Ctrl + Shift + ← / →** for 1/32 of a unit.
 **R** resets the selected piece or stretch, including its shared ends.
 **Undo** (**Z**) and **Redo** (**Y**) cover one step or a whole drag, even
 after a test. **↑ / ↓** select **Takeoff** (G8) and **Landing** (I6), which
-still use steps 0 through 4. Other pieces are read-only.
+still use steps 0 through 4. The road at F9 and J5 blends into the ramps
+without moving the lips. The gap at H7 stays read-only.
 
 On a controller, **Y** opens the editor and **LB / RB** cycle through pieces.
 Hold **Y** while pressing **LB / RB** to extend or shrink the selection.
-D-pad up/down selects points on a straight or the ramps elsewhere. Left/right
+D-pad up/down selects points on teal pieces or the ramps elsewhere. Left/right
 adjusts height. **X** tests the jump, **A** starts a full drive and **B** goes
 back. In the cockpit, **P** pauses. Restarting with **R** reloads the draft
 file if one was supplied.
 
-Test Jump uses the original run-up from the start line through the join into
+Test Jump uses the original run-up from the grid at L16 through the join into
 E10 so the recorded steering still reaches the handoff. Later edits, including
 points inside E10 and the jump, remain active. The lap clock and recording
 include the approach.
@@ -112,10 +180,18 @@ five-unit steps keep `little-ramp-v2` (for example, `straight 20 3` raises
 the centre by 15). Larger or freeform edits use `little-ramp-v3`.
 Each row such as `point 20 4 13` gives
 the displayed piece and point numbers, both starting at 1 in driving order,
-then the signed offset from stock. A join between straights saves once as
+then the signed offset from stock. A join between editable pieces saves once as
 the next entry. When a shape needs extra heights, `little-ramp-v4` adds
 `auto` rows with the same numbering and units for unpinned interior samples.
-Earlier runners cannot read v4. The current runner still reads v1 to v3.
+`little-ramp-v5` allows the banked section (pieces 25–29). Fractional
+points and new shapes with `auto` rows use `little-ramp-v6` with exact
+decimal offsets, for example `point 27 1 18.1875`. Edits stored on pieces
+9–16 use `little-ramp-v7`. Each offset is relative to the original centre
+height at that point on the descent. Edits on pieces 1–6, 33, 37 and 40–44
+use `little-ramp-v8`. The 44 / 1 join saves as the entry to piece 1. Existing
+exit records at E10 and L3 keep their old numbering for compatibility.
+The runner reads v1–v8 and restores the rounded samples behind old `auto`
+rows. Earlier runners cannot open v8 drafts.
 With `-TrackDraft`, drive recordings go under `analysis/little-ramp-prototype/drives/`.
 Practice runner drives cannot submit player records.
 
@@ -123,17 +199,24 @@ The draft adjusts the compact height profiles used by both road edges of
 segments 33 and 35 (profiles `0x29` and `0x2a`, runtime addresses `0x1f557`
 and `0x1f563` for the supported pack). The native track builder constructs
 the road from that private copy, including the geometry for the preview.
-Flat straights normally share profile zero with other pieces. Each modified
-straight gets a private profile before race initialization. If either edge
-spans more than 127 units, both use the native 16-bit height format. At a
-read-only neighbour, the shared change tapers to zero at its far end. Both
-edges move equally to preserve banking. The distant mesh retains set points
-so shallow hills and dips survive the normal simplification.
+For elevation edits, the runner packs the active lap's profiles into the
+private native height table before race initialization. This leaves space for
+both edges of every bank even on a full-length gradient. If either edge
+spans more than 127 units or has fractional differences between samples,
+both use the native 16-bit height format. The editor keeps the original
+sample count. On fractional strips, wheel contact interpolates the same
+five fractional bits used by the renderer and rounds once to 1/256 of a
+unit. Stock races retain the original wheel interpolation. At either
+ramp, the shared change tapers to zero at the lip. Both
+edges move equally to preserve banking. The distant mesh retains pins and
+shaped profiles so shallow hills and dips survive simplification. A long
+grade can use more than the original 29 distant sections. Drafts with
+elevation edits use larger drawing buffers in the same cockpit view.
 
 Build `native_replay_viewer` and `little_ramp_draft_tests` with the Windows
 Release preset and run `ctest --preset windows-release -R little_ramp -V`.
-The native test covers smoothed climbs, uniform grades, joins, banking, the jump, a timed
-lap and crane recovery, with previews,
+The native test covers J5–F9 gradients, wheel contact, long climb visibility,
+the 44 / 1 join, all three bends, the jump, timed laps and crane recovery, with previews,
 cockpit images and traces under `build/windows/test-output/Release/little_ramp_draft_tests/`.
 The Python UI test uses a disposable draft in a hidden viewer. It checks
 single pieces and stretches, shared joins, both terrain tools, dragging, undo/redo, reset, saved

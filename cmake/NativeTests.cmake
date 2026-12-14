@@ -50,6 +50,9 @@ scr_add_test_executable(drive_input_tests tests/unit/drive_input_tests.cpp app/i
 target_include_directories(drive_input_tests PRIVATE app)
 target_link_libraries(drive_input_tests PRIVATE scr_render)
 target_compile_features(drive_input_tests PRIVATE cxx_std_17)
+scr_add_test_executable(frame_timing_tests tests/unit/frame_timing_tests.cpp)
+target_include_directories(frame_timing_tests PRIVATE tools/replay app src)
+target_compile_features(frame_timing_tests PRIVATE cxx_std_17)
 
 if(WIN32)
   scr_add_test_executable(native_multiplayer_store_tests tests/integration/native_multiplayer_store_tests.cpp)

@@ -17,6 +17,18 @@ The direct viewer starts paused. Drive with arrows/WASD, Space for boost, or
 XInput stick/D-pad, triggers and A/RB. Acceleration is latched until braking.
 Focus loss or controller disconnection pauses and requires explicit resume.
 
+The viewer targets 60 Hz. The top right shows FPS rounded to the nearest
+whole frame and the average and longest gap between scheduled redraws over
+the last second. Amber flags a gap of 25 ms or more (the target is 16.7 ms).
+Pause to see the peak gap and slow frame count for the drive. Timing
+ends when the runner copies the frame to its window. It excludes monitor
+scanout, paused time and extra window repaints. Physics runs every 120 ms.
+
+On closing Practice, the latest drive's `frame_timing` summary includes
+`max_at_update`, the physics update at the end of the longest gap. Look in
+`analysis/native-startup/window-report.json` or, with `-TrackDraft`,
+`analysis/little-ramp-prototype/window-report.json`.
+
 | Action | Direct driving | Recorded replay |
 | --- | --- | --- |
 | Pause / resume | P, Escape, controller Start | Space |

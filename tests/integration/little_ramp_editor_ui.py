@@ -614,10 +614,18 @@ def run(viewer, pack, folder):
         press(ord('Z'))
         press(0x0d)
         assert draft.read_text() == straight
+        # Hidden windows receive no timed driving frames. Repeated key
+        # messages and forced repaints must not contribute to the FPS counter.
+        send(0x100, 0x26, 1)
+        for _ in range(12):
+            send(0x100, 0x26, 0x40000001)
+            send(0x000f)
+        send(0x101, 0x26)
         send(0x10)  # WM_CLOSE
         assert process.wait(timeout=5) == 0
         result = json.loads(report.read_text())
         assert result['status'] == 'passed' and result['ticks'] == 0
+        assert result['rendered_frames'] == 0 and result['frame_timing']['intervals'] == 0, result
     finally:
         if process.poll() is None:
             process.kill()

@@ -54,10 +54,13 @@ Copy-Item tools/replay/tracks/little-ramp-raised.txt analysis/little-ramp-protot
    or **Shift-drag** the middle up to make one long hill. The change tapers
    towards both ends. Shift-drag an end for a slope to the opposite end.
    The 3D preview updates as you drag. Click one map piece to edit it alone.
-4. Choose **Test Drive** (**Enter**) to drive the complete draft from the grid.
+4. For a single slope, click **Apply Gradient** (**G**), type the start
+   and end heights and choose **Constant** or **Smooth transition**.
+   **Enter** accepts the preview and returns to the editor.
+5. Choose **Test Drive** (**Enter**) to drive the complete draft from the grid.
    **Test Jump** (**J**) gives you a rolling start about four seconds before takeoff.
    Both tests save all edits to a supplied `-TrackDraft` file.
-5. Press **R** to repeat the same test or **Esc** to return to the same
+6. Press **R** to repeat the same test or **Esc** to return to the same
    stretch and point. **Back** leaves the editor and discards edits since
    the last test.
 
@@ -72,6 +75,30 @@ point you're moving.
 Try **Shift-dragging** a point on **A15** (piece 27), then **Smooth** and
 **Test Drive**. The longest selection runs from **K16** to **E10** through
 the bend.
+
+#### Apply Gradient
+
+Try selecting **K16** through **E10** and pressing **G**. Set **Start** to
+43, press **Tab** and set **End** to 70. These are road centre heights in
+driving order, so K16 stays the start even if you selected E10 first.
+Each box sits at its end of the graph. The white map dot follows the active
+box. Type a height or use **↑ / ↓** for one unit and **Ctrl + ↑ / ↓** for
+1/32 of a unit. The preview rounds to the nearest 1/32.
+
+- **Constant (C)** spreads the change evenly across the whole selection.
+- **Smooth transition (S)** starts and finishes level, with the steepest
+  slope in the middle. Both options replace interior pins and joins.
+
+Check the graph and 3D preview. The editor flags any adjustments needed
+to keep the bank within its limits. **Esc** cancels. **Apply Gradient**
+(**Enter**) accepts the whole change as one undo step. Test Drive or Test
+Jump saves it to a supplied draft file.
+
+On a controller, click the right stick to open Apply Gradient. Use D-pad
+left/right to switch ends, up/down for height, **X** to switch slope,
+**A** to apply and **B** to cancel.
+
+#### Shaping the road by hand
 
 Each join has one shared point. Moving only the centre gives a rounded hill
 or dip. Drag past the graph to expand its scale. Both edges must stay between

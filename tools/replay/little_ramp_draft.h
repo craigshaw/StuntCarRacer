@@ -78,6 +78,8 @@ struct LittleRampMap {
     std::array<ProfileEnd,2> profileEnds(unsigned segment)const;
 };
 
+enum class Gradient { Constant, Smooth };
+
 // A single piece can be inspected anywhere. A range stays within one
 // uninterrupted run of editable road, in either selection direction.
 class ElevationStretch {
@@ -95,6 +97,9 @@ public:
     void reset(LittleRampDraft&)const;
     void smooth(LittleRampDraft&)const;
     void flatten(LittleRampDraft&)const;
+    // Absolute centre heights in driving order. Returns true if a bank
+    // forced any intermediate height to the edge of its allowed range.
+    bool applyGradient(LittleRampDraft&,double start,double end,Gradient)const;
     void shape(LittleRampDraft&,unsigned segment,unsigned point,double height)const;
     // Count sample intervals in driving order. Each join appears once,
     // even where adjoining pieces have different numbers of points.

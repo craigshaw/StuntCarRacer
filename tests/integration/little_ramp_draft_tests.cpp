@@ -389,6 +389,12 @@ void preciseGradients(const fs::path& pack,const fs::path& out){
     auto grade=old;
     climb.flatten(grade);
     check(grade.samples.empty()&&!climb.hasPins(grade),"A constant slope needs only its joins");
+    LittleRampDraft applied;
+    applied.setHeight(23,4,100);
+    applied.setHeight(27,0,50);
+    ElevationStretch reverse(31);
+    check(reverse.extend(16)&&!reverse.applyGradient(applied,43,70,Gradient::Constant)&&applied==grade,
+          "Apply Gradient depends on selection order, pins or old joins");
     saveLittleRampDraft(path,old,grade);
     check(readLittleRampDraft(path)==grade,"Lost fractional joins on reload");
     const auto race=loadLittleRampDraft(pack,path);
@@ -422,11 +428,45 @@ void preciseGradients(const fs::path& pack,const fs::path& out){
         }
         distance+=lastPoint(s);
     }
+    // A smooth transition fits a single curve through the two ends, even
+    // when an earlier edit put a crest or an automatic sample in its way.
+    applied.setHeight(25,3,90);
+    check(!climb.applyGradient(applied,70,43,Gradient::Smooth)&&!climb.hasPins(applied),
+          "A two-end transition retained a pin or hit a bank limit");
+    saveLittleRampDraft(path,grade,applied);
+    check(readLittleRampDraft(path)==applied,"Smooth transition changed on reload");
+    const auto eased=loadLittleRampDraft(pack,path);
+    const LittleRampMap downhill(*eased.memory);
+    distance=0;
+    for(unsigned s=16;s<=31;++s){
+        for(unsigned p=0;p<=lastPoint(s);++p){
+            const double t=(distance+p)/144.0;
+            const double expected=std::round((70-27*t*t*(3-2*t))*32)/32;
+            check(downhill.pieces[s].profile[p]==expected,"Smooth transition broke at a join");
+        }
+        distance+=lastPoint(s);
+    }
+    climb.applyGradient(applied,70,43,Gradient::Smooth);
+    check(applied==readLittleRampDraft(path),"Repeat application changed the slope");
+    check(climb.applyGradient(applied,16,16,Gradient::Constant)&&applied.height(26,4)==-5,
+          "A low gradient failed to report the bank limit");
+    const auto safe=applied;
+    bool invalid=false;
+    try{ElevationStretch(26).applyGradient(applied,40,982,Gradient::Smooth);}
+    catch(const std::invalid_argument&){invalid=true;}
+    check(invalid&&applied==safe,"An invalid end changed the road");
+
+    LittleRampDraft adjacent;
+    ElevationStretch(6).applyGradient(adjacent,234,235.125,Gradient::Smooth);
+    const auto original=adjacent.profile(6);
+    ElevationStretch(7).applyGradient(adjacent,235.125,240.5,Gradient::Constant);
+    check(adjacent.profile(6)==original&&adjacent.height(7,0)==1.125&&adjacent.height(7,8)==6.5,
+          "Editing the high straight moved an unchanged neighbour or used offsets as heights");
     // A constant fractional offset fits in the base of a compact profile.
     LittleRampDraft lowered;
     lowered.setHeight(17,0,-0.03125);
     lowered.setHeight(17,8,-0.03125);
-    saveLittleRampDraft(path,grade,lowered);
+    saveLittleRampDraft(path,readLittleRampDraft(path),lowered);
     check(readLittleRampDraft(path)==lowered,"Lost a negative 1/32 edit");
     const auto dip=loadLittleRampDraft(pack,path);
     auto track=scr::state::trackProgress::readData(*dip.memory).track;

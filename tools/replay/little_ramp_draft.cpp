@@ -556,27 +556,36 @@ std::vector<double> smoothHeights(std::vector<Knot> knots){
     }
     return values;
 }
-void replaceSamples(LittleRampDraft& draft,unsigned segment,const std::vector<double>& values,unsigned offset=0){
+bool replaceSamples(LittleRampDraft& draft,unsigned segment,const std::vector<double>& values,unsigned offset=0){
     const auto last=lastPoint(segment);
+    bool limited=false;
     for(unsigned p=1;p<last;++p)draft.samples.erase({segment,p});
     const auto ordinary=draft.profile(segment);
     for(unsigned p=1;p<last;++p){
-        const auto value=clampOffset(segment,p,values.at(offset+p));
+        const auto target=values.at(offset+p);
+        const auto value=clampOffset(segment,p,target);
+        if(value!=target)limited=true;
         if(!draft.pinned(segment,p)&&value!=ordinary[p])draft.samples[{segment,p}]=value;
     }
+    return limited;
 }
-void applyHeights(const ElevationStretch& stretch,LittleRampDraft& draft,const std::vector<double>& values){
+bool applyHeights(const ElevationStretch& stretch,LittleRampDraft& draft,const std::vector<double>& values){
     // Recalculate each shared join exactly once, before fitting the interiors.
+    bool limited=false;
     unsigned offset=0;
     for(unsigned s=stretch.first();s<stretch.last();++s){
         offset+=lastPoint(s);
-        draft.setHeight(s+1,0,clampOffset(s+1,0,values.at(offset)));
+        const auto target=values.at(offset);
+        const auto value=clampOffset(s+1,0,target);
+        if(value!=target)limited=true;
+        draft.setHeight(s+1,0,value);
     }
     offset=0;
     for(unsigned s=stretch.first();s<=stretch.last();++s){
-        replaceSamples(draft,s,values,offset);
+        if(replaceSamples(draft,s,values,offset))limited=true;
         offset+=lastPoint(s);
     }
+    return limited;
 }
 }
 void ElevationStretch::smooth(LittleRampDraft& draft)const{
@@ -594,13 +603,26 @@ void ElevationStretch::smooth(LittleRampDraft& draft)const{
 }
 void ElevationStretch::flatten(LittleRampDraft& draft)const{
     if(!elevationSegment(first()))return;
-    const auto a=draft.height(first(),0),b=draft.height(last(),lastPoint(last()));
+    applyGradient(draft,stockHeight(first())+draft.height(first(),0),
+                  stockHeight(last())+draft.height(last(),lastPoint(last())),Gradient::Constant);
+}
+bool ElevationStretch::applyGradient(LittleRampDraft& draft,double start,double end,Gradient mode)const{
+    const auto finish=lastPoint(last());
+    const auto a=start-stockHeight(first()),b=end-stockHeight(last());
+    if(a!=clampOffset(first(),0,a)||b!=clampOffset(last(),finish,b))
+        throw std::invalid_argument("Invalid gradient endpoint");
     const int length=int(lastIndex());
-    // Round once across the whole run, even when the grade is fractional.
+    // All pieces in an editable run share a stock centre height. Fit just
+    // the two ends, so an old crest or a join cannot kink the new slope.
     std::vector<double> values;
-    for(int i=0;i<=length;++i)values.push_back(interpolate(a,b,i,length));
+    if(mode==Gradient::Smooth)values=smoothHeights({{0,a},{length,b}});
+    else for(int i=0;i<=length;++i)values.push_back(interpolate(a,b,i,length));
+    // Rewriting an unchanged shared endpoint would discard automatic
+    // samples on the neighbouring piece outside the selection.
+    if(a!=draft.height(first(),0))draft.setHeight(first(),0,a);
+    if(b!=draft.height(last(),finish))draft.setHeight(last(),finish,b);
     unpinAll(draft);
-    applyHeights(*this,draft,values);
+    return applyHeights(*this,draft,values);
 }
 void ElevationStretch::shape(LittleRampDraft& draft,unsigned segment,unsigned point,double height)const{
     // Shift-drag moves the existing shape, tapering the adjustment to zero

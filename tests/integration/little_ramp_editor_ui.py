@@ -30,9 +30,9 @@ def run(viewer, pack, folder):
     user.GetClientRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
     window = None
 
-    def send(message, key=0, value=0):
+    def send(message, key=0, value=0, target=None):
         result = ctypes.c_size_t()
-        if not user.SendMessageTimeoutW(window, message, key, value, 2, 3000, ctypes.byref(result)):
+        if not user.SendMessageTimeoutW(target or window, message, key, value, 2, 3000, ctypes.byref(result)):
             raise RuntimeError(f'Viewer did not handle message {message:#x}')
 
     def press(key):
@@ -544,6 +544,76 @@ def run(viewer, pack, folder):
         drag_profile(4, 12, 8, last=103)
         press(0x0d)
         assert draft.read_text().splitlines() == base + ['point 18 5 8'] + kept
+
+        # Apply Gradient edits both absolute heights in driving order. The
+        # focused field follows the graph even when it runs right to left.
+        user.GetDlgItem.argtypes = [wintypes.HWND, ctypes.c_int]
+        user.GetDlgItem.restype = wintypes.HWND
+
+        def height_field(index, value=None):
+            handle = user.GetDlgItem(window, 101 + index)
+            assert handle, 'Missing gradient height field'
+            if value is not None:
+                data = ctypes.create_unicode_buffer(value)
+                send(0x0c, 0, ctypes.addressof(data), handle)  # WM_SETTEXT
+            data = ctypes.create_unicode_buffer(32)
+            send(0x0d, len(data), ctypes.addressof(data), handle)  # WM_GETTEXT
+            return data.value
+
+        original = draft.read_text()
+        press(0x1b)
+        send(0x000f)
+        select_cell(6, 7)  # Takeoff is not a freeform road piece
+        press(ord('G'))
+        assert not user.GetDlgItem(window, 101)
+        drag_cells((10, 15), (4, 9))  # K16 to E10, including the bank
+        click(bounds.right - 100, tools_y)
+        send(0x000f)
+        assert height_field(0) == '40' and height_field(1) == '40'
+        height_field(0, '43')
+        height_field(1, '70')
+        press(ord('S'))
+        press(0x1b)  # Cancel the preview
+        press(0x0d)
+        assert draft.read_text() == original
+        press(0x1b)
+        press(ord('G'))
+        send(0x000f)
+        height_field(0, '43')
+        height_field(1, '1001')
+        press(0x0d)  # Out of bounds, stay in the tool
+        assert height_field(1) == '1001'
+        height_field(1, '69')
+        click(200, bounds.bottom - 50)  # Left-hand + belongs to End
+        assert height_field(1) == '70' and height_field(0) == '43'
+        send(0x000f)
+        click(bounds.right - 100, 32)
+        assert not user.GetDlgItem(window, 101) and draft.read_text() == original
+        press(0x0d)  # Only Test Drive saves the new slope
+        straight = draft.read_text()
+        assert 'point 17 1 3\n' in straight and 'point 32 12 30\n' in straight
+        assert 'point 27 1 18.1875\n' in straight and 'auto ' not in straight
+        press(0x1b)
+        press(ord('Z'))
+        press(0x0d)
+        assert draft.read_text() == original
+        press(0x1b)
+        press(ord('Y'))
+        send(0x000f)
+        drag_cells((4, 9), (10, 15))  # Same road selected in reverse
+        press(ord('G'))
+        send(0x000f)
+        assert height_field(0) == '43' and height_field(1) == '70'
+        click(bounds.right - 100, tools_y)  # Smooth transition
+        press(0x0d)
+        press(0x0d)
+        eased = draft.read_text()
+        assert 'point 17 1 3\n' in eased and 'point 32 12 30\n' in eased
+        assert 'auto 17 ' in eased and eased != straight
+        press(0x1b)
+        press(ord('Z'))
+        press(0x0d)
+        assert draft.read_text() == straight
         send(0x10)  # WM_CLOSE
         assert process.wait(timeout=5) == 0
         result = json.loads(report.read_text())

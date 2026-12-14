@@ -162,7 +162,7 @@ def run(viewer, pack, folder):
         press(0x27)
         select_cell(0, 0)  # Empty cell preserves the selection.
         press(0x27)
-        select_cell(15, 14)  # Banked bend, read-only
+        select_cell(15, 1)  # P2 bend, read-only
         press(0x27)
         click(360, bounds.bottom - 157)
         previous = set(drives.glob('*-native.csv'))
@@ -614,6 +614,43 @@ def run(viewer, pack, folder):
         press(ord('Z'))
         press(0x0d)
         assert draft.read_text() == straight
+
+        # P12 starts at 234 and its penultimate handle sits at 233.
+        press(0x1b)
+        send(0x000f)
+        select_cell(15, 11)
+        drag_profile(7, -1, 4)
+        press(0x0d)
+        assert 'point 9 8 5\n' in draft.read_text()
+        press(0x1b)
+        send(0x000f)
+        drag_cells((15, 9), (4, 9))  # P10 through both bends to E10
+        press(ord('G'))
+        send(0x000f)
+        assert height_field(0) == '234' and height_field(1) == '70'
+        height_field(0, '239.75')
+        height_field(1, '70.25')
+        press(0x0d)
+        press(0x0d)
+        descent = draft.read_text()
+        assert descent.startswith('little-ramp-v7\n') and 'point 9 8 ' not in descent
+        assert 'point 12 1 36.75\n' in descent and 'point 13 1 66\n' in descent
+        assert 'point 17 1 138.25\n' in descent and 'point 32 12 30.25\n' in descent
+        press(ord('R'))  # Reload the file, then return to the full stretch.
+        press(0x1b)
+        press(ord('G'))
+        send(0x000f)
+        assert height_field(0) == '239.75' and height_field(1) == '70.25'
+        press(ord('S'))
+        press(0x0d)
+        previous = set(drives.glob('*-native.csv'))
+        press(ord('J'))
+        check_jump(previous)
+        assert 'auto 12 ' in draft.read_text()
+        press(0x1b)
+        press(ord('Z'))
+        press(0x0d)
+        assert draft.read_text() == descent
         # Hidden windows receive no timed driving frames. Repeated key
         # messages and forced repaints must not contribute to the FPS counter.
         send(0x100, 0x26, 1)

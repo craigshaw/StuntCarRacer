@@ -158,25 +158,26 @@ LittleRampDraft::Point elevationPointAt(RECT rect,const LittleRampMap& map,const
     return {segment,piece.graphIndex(point)+(segment==landingSegment?1u:0u)};
 }
 ElevationScale elevationScale(const LittleRampMap& map,const ElevationStretch& stretch){
-    ElevationScale scale;
-    if(!elevationSegment(stretch.first()))return scale;
+    if(!elevationSegment(stretch.first()))return {};
+    // Keep one vertical scale through changes of stock grade and banking.
+    const int base=stockHeight(stretch.first(),0),extent=ElevationScale::initialExtent;
+    ElevationScale scale{base-extent,base+extent};
     for(auto s=stretch.first();s<=stretch.last();++s){
-        const auto base=stockHeight(s);
         for(auto h:map.pieces[s].profile){
-            scale.low=std::min(scale.low,int(std::floor(h))-base);
-            scale.high=std::max(scale.high,int(std::ceil(h))-base);
+            scale.low=std::min(scale.low,int(std::floor(h)));
+            scale.high=std::max(scale.high,int(std::ceil(h)));
         }
     }
     // Leave some headroom once the road outgrows the fine-editing view.
     const int margin=std::max(4,(scale.high-scale.low)/10);
-    if(scale.high>ElevationScale::initialExtent)scale.high+=margin;
-    if(scale.low< -ElevationScale::initialExtent)scale.low-=margin;
+    if(scale.high>base+extent)scale.high+=margin;
+    if(scale.low<base-extent)scale.low-=margin;
     return scale;
 }
-int ElevationScale::yAt(RECT rect,double offset)const{
-    return rect.top+graphPadding+MulDiv(int((high-offset)*32),rect.bottom-rect.top-2*graphPadding,(high-low)*32);
+int ElevationScale::yAt(RECT rect,double height)const{
+    return rect.top+graphPadding+MulDiv(int((high-height)*32),rect.bottom-rect.top-2*graphPadding,(high-low)*32);
 }
-double ElevationScale::offsetAt(RECT rect,int y)const{
+double ElevationScale::heightAt(RECT rect,int y)const{
     const int top=rect.top+graphPadding,bottom=rect.bottom-graphPadding;
     const double linear=high-MulDiv(y-top,(high-low)*32,bottom-top)/32.0;
     // Mouse capture lets a single pull reach the full road height range.
@@ -234,8 +235,9 @@ void drawElevation(HDC dc,RECT rect,const LittleRampMap& map,const ElevationStre
     if(editable){
         int spacing=hillStepHeight;
         while(scale.high-scale.low>spacing*10)spacing*=2;
-        for(int i=scale.low/spacing*spacing;i<=scale.high;i+=spacing){
-            const LONG y=scale.yAt(rect,i);
+        const int origin=stockHeight(stretch.first(),0);
+        for(int i=(scale.low-origin)/spacing*spacing;i<=scale.high-origin;i+=spacing){
+            const LONG y=scale.yAt(rect,origin+i);
             rectangle(dc,{left,y,right,y+1},i?RGB(33,45,54):RGB(80,99,111));
         }
     }
@@ -246,7 +248,7 @@ void drawElevation(HDC dc,RECT rect,const LittleRampMap& map,const ElevationStre
         // The preceding column already emitted our first sample.
         for(unsigned i=column?1:0;i<road.profile.size();++i){
             const auto sample=reversed?unsigned(road.profile.size()-1)-i:i;
-            const LONG y=editable?scale.yAt(rect,road.profile[sample]-stockHeight(part))
+            const LONG y=editable?scale.yAt(rect,road.profile[sample])
                                 :base-std::lround((base-rect.top-3)*(road.profile[sample]-floor)/range);
             points.push_back({graphX(unsigned(points.size())),y});
         }
@@ -270,19 +272,27 @@ void drawElevation(HDC dc,RECT rect,const LittleRampMap& map,const ElevationStre
     }
     line(dc,points,2,honey);
     if(editable){
-        const bool dense=right-left<LONG(last*13);
-        for(unsigned i=0;i<points.size();++i){
+        const bool dense=right-left<LONG(last*13),crowded=right-left<LONG(last*7);
+        const auto handle=[&](unsigned i){
             const auto [x,y]=points[i];
             const auto [part,sample]=stretch.pointAt(map,i);
             const bool join=sample==0||sample==lastPoint(part);
             const bool set=draft.pinned(part,sample);
-            const int r=(i==activeIndex?5:join?4:3)-(dense?1:0);
             const auto color=join?teal:set?honey:RGB(191,205,218);
+            // P10 to E10 fits 227 handles into the graph. Keep automatic
+            // points small enough for the slope and joins to remain visible.
+            if(crowded&&!set&&!join&&i!=activeIndex){
+                rectangle(dc,{x-1,y-1,x+1,y+2},color);
+                return;
+            }
+            const int r=(i==activeIndex?5:join?4:3)-(dense?1:0);
             if(i==activeIndex)rectangle(dc,{x-r-2,y-r-2,x+r+3,y+r+3},RGB(252,242,223));
             rectangle(dc,{x-r-1,y-r-1,x+r+2,y+r+2},asphalt);
             rectangle(dc,{x-r,y-r,x+r+1,y+r+1},color);
             if(!set&&!join)rectangle(dc,{x-r+2,y-r+2,x+r-1,y+r-1},asphalt);
-        }
+        };
+        for(unsigned i=0;i<points.size();++i)if(i!=activeIndex)handle(i);
+        handle(activeIndex);
     }
 }
 } // namespace scr::replay

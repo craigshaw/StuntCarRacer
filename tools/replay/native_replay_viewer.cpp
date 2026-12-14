@@ -237,7 +237,7 @@ struct GradientEdit {
     }
     void step(unsigned i,double delta){
         const auto [s,p]=ends[i];
-        const auto base=scr::replay::stockHeight(s);
+        const auto base=scr::replay::stockHeight(s,p);
         const auto offset=read(i).value_or(base+before.height(s,p))-base;
         const auto label=scr::replay::heightLabel(base+scr::replay::clampOffset(s,p,offset+delta));
         SetWindowTextW(fields[i],label.c_str());
@@ -449,7 +449,9 @@ private:
     void dragHill(HWND window,int y){
         try{
             auto next=*dragStart_;
-            const auto value=scr::replay::clampOffset(selectedSegment_,selectedPoint_,dragScale_.offsetAt(hillGraph_,y)+dragCorrection_);
+            const auto height=dragScale_.heightAt(hillGraph_,y)+dragCorrection_;
+            const auto offset=height-scr::replay::stockHeight(selectedSegment_,selectedPoint_);
+            const auto value=scr::replay::clampOffset(selectedSegment_,selectedPoint_,offset);
             if(shapeStretch_)stretch_.shape(next,selectedSegment_,selectedPoint_,value);
             else if(value!=next.height(selectedSegment_,selectedPoint_))next.setHeight(selectedSegment_,selectedPoint_,value);
             preview(next);
@@ -1075,14 +1077,14 @@ private:
                     dragStart_=editor_->values;
                     shapeStretch_=stretch_.size()>1&&(w&MK_SHIFT);
                     SetCapture(window);
-                    const auto current=dragStart_->height(selectedSegment_,selectedPoint_);
+                    const auto current=editor_->map.pieces[selectedSegment_].profile.at(selectedPoint_);
                     // Freeze the input scale for the gesture while the preview fits
                     // the growing hill. Grabbing a handle must not round its height.
                     dragScale_=scr::replay::elevationScale(editor_->map,stretch_);
                     dragCorrection_=0;
                     if(std::abs(dragScale_.yAt(hillGraph_,current)-p.y)>5)dragHill(window,p.y);
                     else{
-                        dragCorrection_=current-dragScale_.offsetAt(hillGraph_,p.y);
+                        dragCorrection_=current-dragScale_.heightAt(hillGraph_,p.y);
                         InvalidateRect(window,nullptr,FALSE);
                     }
                     return 0;

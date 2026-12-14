@@ -15,11 +15,10 @@ inline constexpr int maximumRampSteps=4,maximumHillSteps=4,hillStepHeight=5;
 // Ground contact is 0x1000 in wheel units. updateWorldPosition caps car Y at 1000.
 inline constexpr int groundHeight=16,maximumHeight=1000;
 inline constexpr int legacyHillOffset=maximumHillSteps*hillStepHeight;
-int stockHeight(unsigned segment);
+int stockHeight(unsigned segment,unsigned sample);
 std::pair<int,int> centreLimits(unsigned segment,unsigned sample);
 double clampOffset(unsigned segment,unsigned sample,double offset);
 bool elevationSegment(unsigned segment);
-bool straightSegment(unsigned segment);
 unsigned lastPoint(unsigned segment);
 unsigned centrePoint(unsigned segment);
 inline bool editableSegment(unsigned segment){

@@ -76,7 +76,14 @@ Copy-Item tools/replay/tracks/little-ramp-raised.txt analysis/little-ramp-protot
    stretch and point. **Back** leaves the editor and discards edits since
    the last test.
 
-To edit the **bottom-left bend**, click **D16** and **Shift-click C12**.
+For the full stretch, click **P10** and **Shift-click E10**. Pieces 7–32
+share 227 points on one graph. Follow the descent through the **bottom-right
+bend** at P15 and O16, the start straight and the bottom-left bend. The
+graph shows the road centre. Both edges move together to keep the banking.
+On the original track the centre drops from 234 at P10 to 40 at K16.
+Press **G** to replace the entire profile with one slope.
+
+To edit just the **bottom-left bend**, click **D16** and **Shift-click C12**.
 The graph spans 67 points on pieces 24–30, including both banked approaches.
 The first piece sets the graph direction for the whole selection. Start at
 **J16**, extend to **D16**, then **B13** and the arrow keeps pointing left.
@@ -85,8 +92,7 @@ the map marks the selected point or ramp lip. Hover over the graph to trace
 the road without changing your selection. Dragging keeps the dot on the
 point you're moving.
 Try **Shift-dragging** a point on **A15** (piece 27), then **Smooth** and
-**Test Drive**. The longest selection runs from **K16** to **E10** through
-the bend.
+**Test Drive**.
 
 #### Apply Gradient
 
@@ -120,7 +126,7 @@ this is 35–981. The limits also apply to automatic points and can restrict
 very low or high grades. Spread steep climbs over several pieces to ease them.
 
 Orange points are pinned. Select one and click **Unpin** to let it follow
-the slope again, like the hollow points. **Unpin all** (**U**) releases all
+the slope again. **Unpin all** (**U**) releases all
 orange points in the selection in one step, keeping the teal joins intact.
 Right-click or **Delete** clears a single point, including a shared join.
 
@@ -135,7 +141,7 @@ Select one teal piece or a stretch and use the buttons below the preview.
   the two ends. Equal ends give a level road.
 
 Both keep the end heights fixed and undo in one step. Generated points
-stay hollow. Editing a point by hand restores ordinary interpolation to
+stay unpinned. Editing a point by hand restores ordinary interpolation to
 the nearest pins or joins on either side. Press **S** again to refit the curve.
 Edited slopes use 1/32-unit heights. To remove the whole-unit steps in an
 older climb, select the same stretch and press **F** for a straight grade
@@ -156,7 +162,7 @@ adjusts height. **X** tests the jump, **A** starts a full drive and **B** goes
 back. In the cockpit, **P** pauses. Restarting with **R** reloads the draft
 file if one was supplied.
 
-Test Jump uses the original run-up from the start line through the join into
+Test Jump uses the original run-up from the grid at L16 through the join into
 E10 so the recorded steering still reaches the handoff. Later edits, including
 points inside E10 and the jump, remain active. The lap clock and recording
 include the approach.
@@ -171,9 +177,11 @@ the next entry. When a shape needs extra heights, `little-ramp-v4` adds
 `auto` rows with the same numbering and units for unpinned interior samples.
 `little-ramp-v5` allows the banked section (pieces 25–29). Fractional
 points and new shapes with `auto` rows use `little-ramp-v6` with exact
-decimal offsets, for example `point 27 1 18.1875`. The runner reads v1–v6.
+decimal offsets, for example `point 27 1 18.1875`. Edits stored on pieces
+9–16 use `little-ramp-v7`. Each offset is relative to the original centre
+height at that point on the descent. The runner reads v1–v7.
 On pieces with old `auto` rows it restores the rounded samples those rows
-were based on. Earlier runners cannot open v6 drafts.
+were based on. Earlier runners cannot open v7 drafts.
 With `-TrackDraft`, drive recordings go under `analysis/little-ramp-prototype/drives/`.
 Practice runner drives cannot submit player records.
 
@@ -196,8 +204,8 @@ elevation edits use larger drawing buffers in the same cockpit view.
 
 Build `native_replay_viewer` and `little_ramp_draft_tests` with the Windows
 Release preset and run `ctest --preset windows-release -R little_ramp -V`.
-The native test covers long climb visibility, smoothed climbs, uniform grades, joins, the banked
-bend drive, the jump, a timed lap and crane recovery, with previews,
+The native test covers P10–E10 gradients, wheel contact, long climb visibility,
+joins, both banked bends, the jump, a timed lap and crane recovery, with previews,
 cockpit images and traces under `build/windows/test-output/Release/little_ramp_draft_tests/`.
 The Python UI test uses a disposable draft in a hidden viewer. It checks
 single pieces and stretches, shared joins, both terrain tools, dragging, undo/redo, reset, saved

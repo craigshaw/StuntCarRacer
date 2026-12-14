@@ -22,9 +22,9 @@ void drawElevation(HDC,RECT,const LittleRampMap&,const ElevationStretch&,const L
 LittleRampDraft::Point elevationPointAt(RECT,const LittleRampMap&,const ElevationStretch&,int x);
 struct ElevationScale {
     static constexpr int initialExtent=20;
-    int low{-initialExtent},high{initialExtent};
-    int yAt(RECT,double offset)const;
-    double offsetAt(RECT,int y)const;
+    int low{},high{};
+    int yAt(RECT,double height)const;
+    double heightAt(RECT,int y)const;
 };
 ElevationScale elevationScale(const LittleRampMap&,const ElevationStretch&);
 } // namespace scr::replay

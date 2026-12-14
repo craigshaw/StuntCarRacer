@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <bitset>
 #include <deque>
+#include <queue>
 #include <stdexcept>
 #include <string_view>
 
@@ -215,25 +216,249 @@ void restoreRoad(LittleRampDraft& draft){
     clearRun(draft,RoadRun::ToGrid);
     draft.layout={};
 }
-LittleRampDraft replaceRoad(const LittleRampDraft& source,RoadRun run,const std::string& codes){
+LittleRampDraft prepareRoad(const LittleRampDraft& source,RoadRun run,const LittleRampLayout& layout){
     auto draft=source;
-    if(codes==roadCodes(source.layout,run))return draft;
-    const bool lower=run==RoadRun::ToJump;
-    auto layout=roadLayout(source.layout,lower?codes:roadCodes(source.layout,RoadRun::ToJump),
-                           lower?roadCodes(source.layout,RoadRun::ToGrid):codes);
-    const auto entry=lower?16u:36u;
-    const auto from=source.height(entry,lastPoint(entry));
-    const auto to=source.height(lower?31:16,0);
     clearRun(draft,run);
     draft.layout=layout;
     if(layout.road&&!layout.road->codes[unsigned(run)].empty()){
         // Seed the new join before grading so setting it doesn't clear
         // high-precision samples on the retained piece just before it.
+        const auto entry=run==RoadRun::ToJump?16u:36u;
+        const auto from=source.height(entry,lastPoint(entry));
         if(from)draft.points[{layout.next(entry),0}]=from;
+    }
+    return draft;
+}
+LittleRampDraft replaceRoad(const LittleRampDraft& source,RoadRun run,const std::string& codes){
+    if(codes==roadCodes(source.layout,run))return source;
+    const bool lower=run==RoadRun::ToJump;
+    const auto layout=roadLayout(source.layout,lower?codes:roadCodes(source.layout,RoadRun::ToJump),
+                                  lower?roadCodes(source.layout,RoadRun::ToGrid):codes);
+    auto draft=prepareRoad(source,run,layout);
+    if(layout.road&&!layout.road->codes[unsigned(run)].empty()){
+        const auto entry=lower?16u:36u;
+        const auto from=source.height(entry,lastPoint(entry));
+        const auto to=source.height(lower?31:16,0);
         ElevationStretch stretch(layout.next(entry),layout);
         stretch.extend(layout.previous(lower?31:16));
         stretch.applyGradient(draft,40+from,40+to,Gradient::Constant);
     }
     return draft;
+}
+namespace {
+// Build a directed grid once using the same native turn rules as the
+// piece palette. A state is the next cell and the heading into it.
+constexpr unsigned states=256*8;
+unsigned state(GridCell cell,unsigned heading){return index(cell)*8+heading;}
+struct Link {
+    unsigned from,to;
+    char code;
+    Occupied used;
+};
+const std::vector<Link>& links(){
+    static const auto all=[]{
+        std::vector<Link> result;
+        RoadPath path;
+        for(int y=0;y<16;++y)for(int x=0;x<16;++x)for(unsigned h=0;h<8;++h){
+            for(char code:std::string_view(h%2?"Drl":"SrlRL")){
+                path.cursor={x,y};path.heading=h;path.tiles.clear();
+                Occupied used;
+                if(append(path,RoadRun::ToJump,code,0,used))
+                    result.push_back({state({x,y},h),state(path.cursor,path.heading),code,used});
+            }
+        }
+        return result;
+    }();
+    return all;
+}
+struct Route {
+    int cost=100000;
+    std::string codes;
+};
+using Routes=std::vector<Route>;
+struct Step {unsigned to;int cost;char code;};
+using Graph=std::vector<std::vector<Step>>;
+Routes connections(const Graph& graph,unsigned start,bool backwards){
+    Routes routes(states);
+    using Visit=std::pair<int,unsigned>;
+    std::priority_queue<Visit,std::vector<Visit>,std::greater<Visit>> queue;
+    routes[start].cost=0;
+    queue.push({0,start});
+    while(!queue.empty()){
+        const auto [cost,from]=queue.top();
+        queue.pop();
+        if(cost!=routes[from].cost)continue;
+        for(auto step:graph[from]){
+            auto& next=routes[step.to];
+            if(next.cost<=cost+step.cost)continue;
+            next.cost=cost+step.cost;
+            next.codes=backwards?step.code+routes[from].codes:routes[from].codes+step.code;
+            queue.push({next.cost,step.to});
+        }
+    }
+    return routes;
+}
+GridCell position(const MapPiece& p){return {p.column,p.row};}
+GridCell shift(GridCell p,GridCell delta){return {p.column+delta.column,p.row+delta.row};}
+
+// Prefer sliding the whole side when possible. Those six alignments
+// preserve the stock banking, feature pieces and existing draft keys.
+void sideMoves(const LittleRampMap& map,const ElevationStretch& stretch,std::vector<RoadMove>& moves){
+    const auto& layout=map.layout;
+    // A custom return road can have arbitrary corners on either side of
+    // the grid. Leave its anchors to the general connector search below.
+    if(layout.road&&!layout.road->codes[1].empty())return;
+    const auto first=stretch.first(),last=stretch.last();
+    const auto original=position(map.pieces[first]);
+    bool bottom=true;
+    for(unsigned i=0;i<stretch.size();++i)
+        if(map.pieces[stretch.pieceAt(i)].row!=15-int(layout.bottomUp))bottom=false;
+    for(unsigned up=0;up<=2;++up)for(unsigned left=0;left+up<=2;++left){
+        LittleRampLayout target{up,left};
+        const int dx=int(left)-int(layout.rightIn),dy=int(up)-int(layout.bottomUp);
+        GridCell delta{};
+        if(bottom&&left==std::min(layout.rightIn,2-up))delta={0,-dy};
+        else if(first<=10&&last<=10&&first<=last&&dy==0)delta={-dx,0};
+        else if(first>=17&&last>=25&&last<=30&&first<=last&&dx==0)delta={dy,-dy};
+        else if(first>=37&&first<44&&((last>=39&&last<44)||last<=10)&&dy==0)delta={-dx,dx};
+        else if(first>=10&&first<=13&&last>=first&&last<=13)delta={-dx,-dy};
+        else continue;
+        if(delta==GridCell{})continue;
+        if(layout.road){
+            auto lower=layout.road->codes[0];
+            // A lateral grid shift just changes the leading straights.
+            // For a higher row retain the approach until its first turn
+            // and ask the same builder for a way back to the fixed jump.
+            if(dx<0)lower.insert(0,unsigned(-dx),'S');
+            if(dx>0){
+                if(lower.substr(0,dx)!=std::string(dx,'S'))continue;
+                lower.erase(0,dx);
+            }
+            try{
+                if(dy){
+                    const auto bend=lower.find_first_not_of('S');
+                    const auto joined=joinRoad(target,RoadRun::ToJump,lower.substr(0,bend));
+                    if(!joined)continue;
+                    lower=*joined;
+                }
+                target=roadLayout(target,lower,roadCodes(target,RoadRun::ToGrid));
+            }catch(const std::invalid_argument&){continue;}
+        }
+        // Match by position. Moving a bend can replace the last straight
+        // in a selection with its new neighbour.
+        const auto lower=traceRoad(target,RoadRun::ToJump,roadCodes(target,RoadRun::ToJump));
+        const auto upper=traceRoad(target,RoadRun::ToGrid,roadCodes(target,RoadRun::ToGrid));
+        const auto locate=[&](GridCell cell)->std::optional<unsigned>{
+            const int row=15-int(up),col=10-int(left);
+            if(cell==GridCell{col,row})return 16;
+            if(cell==GridCell{col+1,row})return 15;
+            for(auto side:{&lower,&upper}){
+                unsigned s=target.next(side==&lower?16:36);
+                for(const auto& part:side->tiles){
+                    if(part.cell==cell)return s;
+                    s=target.next(s);
+                }
+            }
+            return {};
+        };
+        const auto a=locate(shift(original,delta));
+        if(!a)continue;
+        unsigned s=*a,i=1;
+        for(;i<stretch.size();++i){
+            s=target.next(s);
+            if(locate(shift(position(map.pieces[stretch.pieceAt(i)]),delta))!=s)break;
+        }
+        if(i==stretch.size())moves.push_back({delta,target,RoadRun::ToJump,*a,s});
+    }
+}
+}
+
+std::vector<RoadMove> roadMoves(const LittleRampMap& map,const ElevationStretch& stretch){
+    std::vector<RoadMove> result;
+    if(!map.layout.active(stretch.first())||!elevationSegment(stretch.first()))return result;
+    sideMoves(map,stretch,result);
+    const auto& layout=map.layout;
+    if(stretch.contains(16)||stretch.contains(layout.previous(16))||
+       stretch.contains(31)||stretch.contains(32)||stretch.contains(36))return result;
+    const auto run=layout.nativeIndex(stretch.first())>layout.nativeIndex(16)&&
+        layout.nativeIndex(stretch.first())<layout.nativeIndex(31)?RoadRun::ToJump:RoadRun::ToGrid;
+    const auto codes=roadCodes(layout,run);
+    const auto old=traceRoad(layout,run,codes);
+    const auto first=position(map.pieces[stretch.first()]);
+    const auto tile=std::find_if(old.tiles.begin(),old.tiles.end(),[&](auto t){return t.cell==first;});
+    if(tile==old.tiles.end()||unsigned(old.tiles.end()-tile)<stretch.size())return result;
+    const auto a=tile->step,b=(tile+stretch.size()-1)->step+1;
+    const auto core=codes.substr(a,b-a);
+    const auto blocked=otherRun(layout,run);
+    auto path=start(layout,run);
+    const auto entry=state(path.cursor,path.heading),exit=state(path.target,path.exit);
+    std::array<char,states> original{};
+    RoadPath before,after;
+    Occupied used;
+    for(unsigned i=0;i<codes.size();++i){
+        if(i==a)before=path;
+        if(i<a||i>=b)original[state(path.cursor,path.heading)]=codes[i];
+        append(path,run,codes[i],i,used);
+        if(i+1==b)after=path;
+    }
+    Graph forward(states),reverse(states);
+    for(const auto& link:links()){
+        if((link.used.cells&blocked.cells).any()||(link.used.vertices&blocked.vertices).any())continue;
+        const int cost=original[link.from]==link.code?1:link.code=='S'||link.code=='D'?6:18;
+        forward[link.from].push_back({link.to,cost,link.code});
+        reverse[link.to].push_back({link.from,cost,link.code});
+    }
+    const auto prefix=connections(forward,entry,false),suffix=connections(reverse,exit,true);
+    // A rigid translation is preferred. A different entry/exit curve
+    // is also possible if it goes through every selected cell in order.
+    std::array<Route,256> best;
+    for(const auto& move:result)best[index(shift(first,move.offset))].cost=0;
+    const auto offer=[&](GridCell cell,const Route& left,const std::string& middle,const Route& right,int penalty){
+        if(cell==first||!inside(cell))return;
+        auto& choice=best[index(cell)];
+        const auto cost=left.cost+right.cost+penalty;
+        if(cost>=choice.cost)return;
+        const auto candidate=left.codes+middle+right.codes;
+        if(candidate==codes)return;
+        auto check=start(layout,run);
+        auto mask=blocked;
+        for(unsigned i=0;i<candidate.size();++i)
+            if(check.joined()||!append(check,run,candidate[i],i,mask))return;
+        if(!check.joined()||mask.cells.count()>maxPieces)return;
+        const auto begin=std::find_if(check.tiles.begin(),check.tiles.end(),[&](auto t){return t.cell==cell;});
+        if(unsigned(check.tiles.end()-begin)<stretch.size())return;
+        const GridCell delta{cell.column-first.column,cell.row-first.row};
+        for(unsigned i=0;i<stretch.size();++i)
+            if(!(shift(tile[i].cell,delta)==begin[i].cell))return;
+        choice={cost,candidate};
+    };
+    for(int y=0;y<16;++y)for(int x=0;x<16;++x){
+        const GridCell delta{x-first.column,y-first.row};
+        const auto in=shift(before.cursor,delta),out=shift(after.cursor,delta);
+        if(inside(in)&&inside(out))
+            offer({x,y},prefix[state(in,before.heading)],core,suffix[state(out,after.heading)],0);
+    }
+    for(unsigned from=0;from<states;++from){
+        const auto angle=(from%8+8-before.heading)%8;
+        if(angle>1&&angle<7)continue;
+        for(const auto& step:forward[from])
+            offer({int(from/8%16),int(from/128)},prefix[from],std::string(1,step.code),suffix[step.to],40+step.cost);
+    }
+    for(unsigned i=0;i<best.size();++i){
+        const auto& candidate=best[i].codes;
+        if(candidate.empty())continue;
+        const GridCell cell{int(i%16),int(i/16)};
+        const auto target=roadLayout(layout,run==RoadRun::ToJump?candidate:roadCodes(layout,RoadRun::ToJump),
+                                     run==RoadRun::ToGrid?candidate:roadCodes(layout,RoadRun::ToGrid));
+        const auto candidatePath=traceRoad(target,run,candidate);
+        unsigned s=target.next(run==RoadRun::ToJump?16:36);
+        for(auto t:candidatePath.tiles){
+            if(t.cell==cell)break;
+            s=target.next(s);
+        }
+        const auto end=(target.nativeIndex(s)+stretch.size()-1)%target.count();
+        result.push_back({{cell.column-first.column,cell.row-first.row},target,run,s,target.pieceAt(end)});
+    }
+    return result;
 }
 } // namespace scr::replay

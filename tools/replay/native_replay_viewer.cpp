@@ -31,6 +31,7 @@ using scr::replay::LittleRampDraft;
 using scr::replay::LittleRampLayout;
 using scr::replay::Corner;
 using scr::replay::RoadRun;
+using scr::replay::GridCell;
 using scr::replay::ElevationStretch;
 using scr::replay::Gradient;
 using scr::replay::takeoffSegment;
@@ -176,6 +177,14 @@ struct DraftView {
     DraftView(const std::filesystem::path& pack,LittleRampDraft draft):values(draft),
         race(scr::replay::buildLittleRampDraft(pack,draft,&preview)),map(*race.memory,draft.layout){}
 };
+struct ReshapeEdit {
+    ElevationStretch shown{takeoffSegment};
+    std::vector<scr::replay::RoadMove> moves;
+    GridCell grip{},delta{},start{};
+    bool dragging{},invalid{};
+    std::unique_ptr<DraftView> preview;
+    std::wstring error;
+};
 struct RoadEdit {
     RoadRun run{};
     std::string prefix,codes;
@@ -183,7 +192,7 @@ struct RoadEdit {
     std::unique_ptr<DraftView> preview;
     std::wstring error;
 };
-enum class EditAction {BuildRoad,ToJump,ToGrid,Left90,Left45,Straight,Right45,Right90,ClearRoad,RemovePiece,JoinRoad,
+enum class EditAction {Reshape,BuildRoad,ToJump,ToGrid,Left90,Left45,Straight,Right45,Right90,ClearRoad,RemovePiece,JoinRoad,
                        Takeoff,Landing,Previous,Next,PreviousPoint,NextPoint,Lower,Raise,Release,UnpinAll,
                        Smooth,Flatten,MoveStraight,Reset,Undo,Redo,TestDrive,TestJump,Back,
                        GradientTool,Constant,Eased,StartDown,StartUp,EndDown,EndUp,Apply,Cancel,Count};
@@ -361,6 +370,8 @@ private:
     std::unique_ptr<DraftView> editor_,cornerPreview_;
     std::unique_ptr<GradientEdit> gradient_;
     std::unique_ptr<RoadEdit> roadEdit_;
+    std::optional<ReshapeEdit> reshape_;
+    std::optional<unsigned> pendingMove_;
     std::array<RECT,unsigned(EditAction::Count)> editButtons_{};
     std::vector<DraftEdit> undo_,redo_;
     RECT hillGraph_{};
@@ -466,7 +477,7 @@ private:
             TrackMouseEvent(&track);
             InvalidateRect(window,nullptr,FALSE);
         }
-        if(corner)SetCursor(LoadCursorW(nullptr,IDC_SIZEALL));
+        if(corner||(hit&&elevationSegment(*hit)&&stretch_.contains(*hit)))SetCursor(LoadCursorW(nullptr,IDC_SIZEALL));
         else if(point&&elevationSegment(selectedSegment_))SetCursor(LoadCursorW(nullptr,IDC_SIZENS));
         else if(hit||std::any_of(editButtons_.begin(),editButtons_.end(),[&](const RECT& rect){return PtInRect(&rect,mouse);}))
             SetCursor(LoadCursorW(nullptr,IDC_HAND));
@@ -572,6 +583,108 @@ private:
         }else return false;
         return true;
     }
+    void reshapeRoad(HWND window,unsigned grab){
+        auto& edit=reshape_.emplace();
+        edit.shown=stretch_;
+        edit.moves=scr::replay::roadMoves(editor_->map,stretch_);
+        const auto& piece=editor_->map.pieces[grab];
+        edit.grip={piece.column,piece.row};
+        hoveredSegment_.reset();hoveredPoint_.reset();hoveredCorner_.reset();hoveredTool_.reset();
+        editButtons_.fill({});
+        InvalidateRect(window,nullptr,FALSE);
+    }
+    void finishReshape(HWND window,bool apply){
+        auto& edit=*reshape_;
+        if(apply&&(!edit.preview||edit.invalid))return;
+        if(apply){
+            const auto before=editor_->values;
+            editor_=std::move(edit.preview);
+            recordEdit(before);
+            unsigned i=0;
+            while(i+1<stretch_.size()&&stretch_.pieceAt(i)!=selectedSegment_)++i;
+            stretch_=edit.shown;
+            selectedSegment_=stretch_.pieceAt(i);
+            selectedPoint_=std::min(selectedPoint_,scr::replay::lastPoint(selectedSegment_));
+        }
+        reshape_.reset();
+        selecting_=false;
+        if(GetCapture()==window)ReleaseCapture();
+        editButtons_.fill({});
+        InvalidateRect(window,nullptr,FALSE);
+    }
+    void previewMove(HWND window,GridCell delta){
+        auto& edit=*reshape_;
+        if(delta==edit.delta)return;
+        edit.delta=delta;
+        edit.error.clear();
+        edit.preview.reset();
+        edit.shown=stretch_;
+        edit.invalid=!(delta==GridCell{});
+        for(const auto& move:edit.moves)if(move.offset==delta){
+            try{
+                const auto values=scr::replay::moveRoad(editor_->values,editor_->map,move);
+                edit.preview=std::make_unique<DraftView>(options_.assetPack,values);
+                const bool forward=stretch_.anchor()==stretch_.first();
+                edit.shown=ElevationStretch(forward?move.first:move.last,values.layout);
+                edit.shown.extend(forward?move.last:move.first);
+                edit.invalid=false;
+            }catch(const std::exception& e){
+                const std::string reason=e.what();
+                edit.error.assign(reason.begin(),reason.end());
+            }
+            break;
+        }
+        InvalidateRect(window,nullptr,FALSE);
+    }
+    void dragRoad(HWND window,POINT p,bool release){
+        auto& edit=*reshape_;
+        const auto cell=mapView_.cellAt(p);
+        if(cell)previewMove(window,{cell->column-edit.grip.column,cell->row-edit.grip.row});
+        else previewMove(window,edit.start);
+        SetCursor(LoadCursorW(nullptr,!cell||edit.invalid?IDC_NO:IDC_SIZEALL));
+        if(release){
+            if(edit.invalid)previewMove(window,edit.start);
+            edit.dragging=false;
+            ReleaseCapture();
+            InvalidateRect(window,nullptr,FALSE);
+        }
+    }
+    bool startDirectMove(HWND window,POINT mouse){
+        if(!pendingMove_||!mapView_.cellAt(mouse)||mapView_.hit(editor_->map,mouse))return false;
+        const auto grab=*pendingMove_;
+        pendingMove_.reset();
+        selecting_=false;
+        reshapeRoad(window,grab);
+        reshape_->dragging=true;
+        return true;
+    }
+    void reshapeClick(HWND window,POINT mouse,bool shift){
+        auto& edit=*reshape_;
+        const auto cell=mapView_.cellAt(mouse);
+        if(!cell)return;
+        const auto& shown=edit.preview?*edit.preview:*editor_;
+        const auto hit=mapView_.hit(shown.map,mouse);
+        if(!shift&&hit&&edit.shown.contains(*hit)&&!edit.moves.empty()){
+            edit.grip={cell->column-edit.delta.column,cell->row-edit.delta.row};
+            edit.start=edit.delta;
+            edit.dragging=true;
+            SetCapture(window);
+            InvalidateRect(window,nullptr,FALSE);
+            return;
+        }
+        const GridCell delta{cell->column-edit.grip.column,cell->row-edit.grip.row};
+        if(!shift&&(delta==GridCell{}||std::any_of(edit.moves.begin(),edit.moves.end(),
+            [&](auto& m){return m.offset==delta;}))){
+            previewMove(window,delta);
+        }else if(!edit.preview&&hit&&elevationSegment(*hit)){
+            selectPiece(*hit,shift);
+            selecting_=true;
+            edit.moves.clear();
+            edit.shown=stretch_;
+            SetCapture(window);
+            InvalidateRect(window,nullptr,FALSE);
+        }
+    }
     void buildRoad(HWND window,RoadRun run,const std::string& prefix){
         try{
             const auto& source=editor_->values;
@@ -658,8 +771,14 @@ private:
         if(dragStart_||selecting_||draggingCorner_)return;
         blockedExtension_=false;
         try{
+            if(reshape_){
+                if(action==EditAction::Apply||action==EditAction::Cancel){finishReshape(window,action==EditAction::Apply);return;}
+                else if(action==EditAction::BuildRoad&&!reshape_->preview)finishReshape(window,false);
+                else return;
+            }
             if(roadEdit_){roadAction(window,action);return;}
             switch(action){
+            case EditAction::Reshape:reshapeRoad(window,stretch_.pieceAt(stretch_.size()/2));break;
             case EditAction::BuildRoad:{
                 const auto& layout=editor_->values.layout;
                 const auto run=selectedSegment_<=15||(selectedSegment_>=35&&selectedSegment_<44)||
@@ -745,13 +864,17 @@ private:
                 auto& from=undo?undo_:redo_;
                 if(from.empty())break;
                 const auto& edit=from.back();
-                const auto previous=editor_->values;
+                // A move can replace the selected piece IDs. Keep a valid
+                // selection for each layout when travelling through history.
+                const bool sameLayout=editor_->values.layout==edit.values.layout;
+                DraftEdit reverse{sameLayout?edit.stretch:stretch_,sameLayout?edit.segment:selectedSegment_,
+                                  sameLayout?edit.point:selectedPoint_,editor_->values};
                 preview(edit.values);
                 stretch_=edit.stretch;
                 hoveredPoint_.reset();
                 selectedSegment_=edit.segment;
                 selectedPoint_=edit.point;
-                (undo?redo_:undo_).push_back({stretch_,selectedSegment_,selectedPoint_,previous});
+                (undo?redo_:undo_).push_back(std::move(reverse));
                 from.pop_back();
                 followLayout();
                 break;}
@@ -782,6 +905,11 @@ private:
         if(releasePad_&&!scr::runtime::mapDriveControls({},drivePad_.pad))releasePad_=false;
         if(drivePad_.disconnected){paused_=true;driveLatch_.clear();keys_.fill(false);}
         if(editor_){
+            if(reshape_){
+                if(focused&&(pressed&XINPUT_GAMEPAD_B))finishReshape(window,false);
+                else if(focused&&!reshape_->dragging&&(pressed&XINPUT_GAMEPAD_A))finishReshape(window,true);
+                return;
+            }
             if(roadEdit_){
                 if(focused&&(pressed&XINPUT_GAMEPAD_B))roadAction(window,EditAction::Cancel);
                 return;
@@ -947,6 +1075,56 @@ private:
         const bool narrowRamp=(action==EditAction::Takeoff||action==EditAction::Landing)&&rect.right-rect.left<96;
         text(dc,rect,label,narrowRamp?smallFont_:buttonFont_,enabled?rgb(237,234,226):rgb(128,143,155),DT_CENTER|DT_SINGLELINE|DT_VCENTER);
     }
+    void paintReshape(HDC dc,RECT client,int top,int side,int split){
+        const auto& edit=*reshape_;
+        const auto& shown=edit.preview?*edit.preview:*editor_;
+        const bool ready=bool(edit.preview)&&!edit.invalid;
+        const auto ink=rgb(237,234,226),muted=rgb(167,184,196),gold=rgb(255,186,96),blue=rgb(164,223,255);
+        const int right=client.right-32,panel=client.bottom-224;
+        text(dc,{30,7,client.right-275,40},L"Reshape road",titleFont_,ink);
+        text(dc,{32,35,client.right-275,60},L"Little Ramp   ·   Edit Draft",smallFont_,muted);
+        editButton(dc,EditAction::Apply,{right-238,14,right-104,51},L"Apply move",ready,ready);
+        editButton(dc,EditAction::Cancel,{right-96,14,right,51},L"Cancel");
+        const auto location=[](const DraftView& view,const ElevationStretch& range){
+            auto name=scr::replay::cellName(view.map.pieces[range.first()]);
+            if(range.size()>1)name+=L" – "+scr::replay::cellName(view.map.pieces[range.last()]);
+            return name;
+        };
+        const auto from=location(*editor_,stretch_);
+        const auto caption=ready?from+L"   →   "+location(shown,edit.shown):from;
+        text(dc,{32,top-38,32+side,top-6},caption,buttonFont_,gold);
+        mapView_.draw(dc,{32,top,32+side,top+side},shown.map,edit.shown,edit.shown.tip(),{}, {},
+                      edit.preview?&editor_->map:nullptr);
+        mapView_.drawMoves(dc,editor_->map,stretch_,edit.moves,edit.grip,edit.delta,edit.invalid);
+        text(dc,{split,top-38,right,top-6},L"Track preview",buttonFont_,ink);
+        text(dc,{split+115,top-38,right,top-6},std::to_wstring(shown.values.layout.count())+L" pieces",
+             bodyFont_,muted,DT_RIGHT|DT_VCENTER|DT_SINGLELINE);
+        const auto fit=scr::runtime::fitPresentationImage(320,185,right-split,side-72,false);
+        const LONG x=split+fit.x;
+        drawPixels(dc,{x,top,x+fit.width,top+fit.height},shown.preview.pixels(),154);
+        text(dc,{split,top+side-62,right,top+side-33},L"Gold road   ·   Your selection",bodyFont_,gold);
+        text(dc,{split,top+side-32,right,top+side-4},L"Blue dots   ·   Available moves",bodyFont_,blue);
+        fill(dc,{0,panel,client.right,client.bottom},rgb(23,29,36));
+        const bool fixed=edit.moves.empty();
+        const auto title=selecting_?L"Select a stretch":edit.invalid?L"The road cannot join here":
+            fixed?L"Choose a different stretch":ready?L"Previewing your move":L"Drag the gold road";
+        text(dc,{32,panel+12,right,panel+54},title,titleFont_,edit.invalid?rgb(255,120,111):ink);
+        const std::wstring hint=selecting_?L"Release to see where it can move.":edit.invalid?
+            L"Move to a blue dot. Releasing here cancels this drag.":fixed?
+            L"Drag along a shorter section of teal road. The jump stays in place.":ready?
+            L"The grey line shows the previous road. Drag again to adjust, or apply this move.":
+            L"Drag any gold piece to a blue dot, or click a dot to move the white marker there.";
+        text(dc,{32,panel+57,right,panel+109},edit.error.empty()?hint:edit.error,bodyFont_,muted,DT_LEFT|DT_WORDBREAK);
+        if(!fixed){
+            const auto note=shown.values.layout.road?
+                L"New bends are unbanked. Test Drive follows the new road.":
+                L"The jump stays in place. Both ends reconnect automatically.";
+            text(dc,{32,panel+108,right,panel+143},note,smallFont_,muted);
+        }
+        editButton(dc,EditAction::BuildRoad,{32,panel+157,212,panel+196},L"Lay pieces…  (B)",false,!ready);
+        text(dc,{226,panel+157,right,panel+196},L"Enter   Apply move       Esc   Cancel",bodyFont_,muted,
+             DT_RIGHT|DT_SINGLELINE|DT_VCENTER);
+    }
     void paintRoad(HDC dc,RECT client,int top,int side,int split){
         const auto& edit=*roadEdit_;
         const auto& shown=edit.preview?*edit.preview:*editor_;
@@ -1054,6 +1232,7 @@ private:
         const int side=16*cell;
         const int top=104+std::max(0,(panelTop-122-side)/2);
         const int split=32+side+24;
+        if(reshape_){paintReshape(dc,client,top,side,split);return;}
         if(roadEdit_){paintRoad(dc,client,top,side,split);return;}
         const int right=client.right-32;
         const auto& map=editor_->map;
@@ -1125,9 +1304,11 @@ private:
         if(cornerPreview_)tip=L"Release to place the bend  ·  Esc to cancel";
         else if(corner)tip=L"Drag to a gold outline to move the bend";
         else if(blockedExtension_)tip=L"Choose adjoining teal road pieces";
+        else if(hoveredTool_==EditAction::Reshape)tip=L"V  ·  See where the selected road can move";
         else if(hoveredTool_==EditAction::MoveStraight)tip=draft.layout.moved()?
             L"Restore the original road and its omitted pieces":L"Move the bottom straight to row 15";
         else if(hoveredPoint_)tip=L"White dot on map  ·  "+scr::replay::cellName(map.pieces[hovered])+L"  ·  Piece "+std::to_wstring(map.layout.number(hovered));
+        else if(hoveredSegment_&&hill&&stretch_.contains(*hoveredSegment_))tip=L"Drag gold road to an empty square";
         else if(!hill)tip=L"Drag across teal road to select a stretch";
         else if(hoveredTool_==EditAction::Smooth)tip=stretch_.hasPins(draft)?
             L"S  ·  Curve through pins and both ends":L"S  ·  Round the road through its joins";
@@ -1208,7 +1389,7 @@ private:
         button(EditAction::TestJump,{166,actions,290,actions+36},L"Test Jump",true);
         button(EditAction::Back,{300,actions,382,actions+36},L"Back");
         const bool narrow=multiple&&right<690;
-        button(EditAction::BuildRoad,{392,actions,narrow?480:516,actions+36},narrow?L"Build (B)":L"Build road (B)");
+        button(EditAction::Reshape,{392,actions,narrow?480:516,actions+36},narrow?L"Reshape":L"Reshape road");
         const bool originalRunUp=draft.layout.road||!(draft.forJumpTest()==draft);
         const auto save=options_.trackDraft.empty()?L"Edits apply to this session.":L"Both tests save your draft.";
         const bool compact=client.right<900;
@@ -1267,6 +1448,14 @@ private:
         case WM_KEYUP:if(live_&&w<keys_.size()){keys_[w]=false;if(!paused_)driveLatch_.sample(driveMask());}return 0;
         case WM_KEYDOWN:
             if(draggingCorner_){if(w==VK_ESCAPE)finishCornerDrag(window);return 0;}
+            if(reshape_){
+                if(w==VK_ESCAPE)finishReshape(window,false);
+                else if(!reshape_->dragging&&!selecting_&&!(l&0x40000000)){
+                    if(w==VK_RETURN)finishReshape(window,true);
+                    else if(w=='B')editAction(window,EditAction::BuildRoad);
+                }
+                return 0;
+            }
             if(roadEdit_){if(!(l&0x40000000))roadKey(window,w);return 0;}
             if(gradient_){gradientKey(window,w,l);return 0;}
             if(editor_){
@@ -1281,6 +1470,7 @@ private:
                 case 'U':editAction(window,EditAction::UnpinAll);break;
                 case 'S':editAction(window,EditAction::Smooth);break;
                 case 'F':editAction(window,EditAction::Flatten);break;
+                case 'V':editAction(window,EditAction::Reshape);break;
                 case 'B':editAction(window,EditAction::BuildRoad);break;
                 case 'G':editAction(window,EditAction::GradientTool);break;
                 case 'M':editAction(window,EditAction::MoveStraight);break;
@@ -1318,6 +1508,7 @@ private:
             if(paused_)InvalidateRect(window,nullptr,FALSE);
             return 0;
         case WM_RBUTTONDOWN:{
+            if(reshape_){finishReshape(window,false);return 0;}
             if(roadEdit_){roadAction(window,EditAction::RemovePiece);return 0;}
             if(draggingCorner_){finishCornerDrag(window);return 0;}
             const POINT p{int(short(LOWORD(l))),int(short(HIWORD(l)))};
@@ -1334,6 +1525,7 @@ private:
                 for(unsigned n=0;n<editButtons_.size();++n)if(PtInRect(&editButtons_[n],p)){
                     editAction(window,static_cast<EditAction>(n));return 0;
                 }
+                if(reshape_){reshapeClick(window,p,(w&MK_SHIFT)!=0);return 0;}
                 if(roadEdit_){roadClick(window,p);return 0;}
                 if(gradient_)return 0;
                 if(const auto corner=mapView_.cornerAt(editor_->values.layout,p)){
@@ -1361,7 +1553,9 @@ private:
                     return 0;
                 }
                 if(const auto segment=mapView_.hit(editor_->map,p)){
-                    selectPiece(*segment,(w&MK_SHIFT)!=0);
+                    if(!(w&MK_SHIFT)&&elevationSegment(*segment)&&stretch_.contains(*segment))
+                        pendingMove_=*segment;
+                    else selectPiece(*segment,(w&MK_SHIFT)!=0);
                     if(elevationSegment(selectedSegment_)&&!blockedExtension_){
                         selecting_=true;
                         SetCapture(window);
@@ -1384,6 +1578,12 @@ private:
         case WM_MOUSEMOVE:
             if(editor_){
                 const POINT mouse{int(short(LOWORD(l))),int(short(HIWORD(l)))};
+                if(reshape_&&!selecting_){
+                    if(reshape_->dragging)dragRoad(window,mouse,false);
+                    else if(mapView_.cellAt(mouse))SetCursor(LoadCursorW(nullptr,IDC_SIZEALL));
+                    else for(const auto& rect:editButtons_)if(PtInRect(&rect,mouse))SetCursor(LoadCursorW(nullptr,IDC_HAND));
+                    return 0;
+                }
                 if(gradient_||roadEdit_){
                     if(roadEdit_&&mapView_.cellAt(mouse))SetCursor(LoadCursorW(nullptr,IDC_HAND));
                     for(const auto& rect:editButtons_)if(PtInRect(&rect,mouse))SetCursor(LoadCursorW(nullptr,IDC_HAND));
@@ -1391,8 +1591,15 @@ private:
                 }
                 if(draggingCorner_){dragCorner(window,mouse);return 0;}
                 if(selecting_){
+                    if(startDirectMove(window,mouse)){dragRoad(window,mouse,false);return 0;}
                     if(const auto part=mapView_.hit(editor_->map,mouse)){
+                        if(pendingMove_){
+                            if(*part==*pendingMove_)return 0;
+                            selectPiece(*pendingMove_);
+                            pendingMove_.reset();
+                        }
                         selectPiece(*part,true);
+                        if(reshape_)reshape_->shown=stretch_;
                         hoveredSegment_=part;
                         InvalidateRect(window,nullptr,FALSE);
                     }
@@ -1410,11 +1617,25 @@ private:
             hoveredCorner_.reset();
             hoveredSegment_.reset();hoveredPoint_.reset();hoveredTool_.reset();InvalidateRect(window,nullptr,FALSE);return 0;
         case WM_CAPTURECHANGED:
+            pendingMove_.reset();
+            if(reshape_&&reshape_->dragging){
+                reshape_->dragging=false;
+                previewMove(window,reshape_->start);
+            }
             if(draggingCorner_)finishCornerDrag(window);
             selecting_=false;
             if(dragStart_){finishHillDrag();InvalidateRect(window,nullptr,FALSE);}
             dragging_=false;return 0;
-        case WM_LBUTTONUP:
+        case WM_LBUTTONUP:{
+            const POINT release{int(short(LOWORD(l))),int(short(HIWORD(l)))};
+            if((reshape_&&reshape_->dragging)||(selecting_&&startDirectMove(window,release))){
+                dragRoad(window,release,true);
+                return 0;
+            }
+            if(pendingMove_){
+                selectPiece(*pendingMove_);
+                pendingMove_.reset();
+            }
             if(draggingCorner_){
                 const POINT mouse{int(short(LOWORD(l))),int(short(HIWORD(l)))};
                 dragCorner(window,mouse);
@@ -1425,6 +1646,7 @@ private:
             if(selecting_){
                 const POINT mouse{int(short(LOWORD(l))),int(short(HIWORD(l)))};
                 if(const auto part=mapView_.hit(editor_->map,mouse))selectPiece(*part,true);
+                if(reshape_)reshapeRoad(window,stretch_.pieceAt(stretch_.size()/2));
                 selecting_=false;
                 ReleaseCapture();
                 InvalidateRect(window,nullptr,FALSE);
@@ -1435,6 +1657,7 @@ private:
                 InvalidateRect(window,nullptr,FALSE);
             }
             if(dragging_){dragging_=false;ReleaseCapture();}return 0;
+        }
         case WM_PAINT:paint(window);return 0;
         case WM_DESTROY:gradient_.reset();PostQuitMessage(0);return 0;
         default:return DefWindowProcW(window,message,w,l);

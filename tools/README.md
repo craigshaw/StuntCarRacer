@@ -76,6 +76,27 @@ Copy-Item tools/replay/tracks/little-ramp-raised.txt analysis/little-ramp-protot
    stretch and point. **Back** leaves the editor and discards edits since
    the last test.
 
+#### Reshape a stretch
+
+1. Drag **along** the road to select a stretch, just as for an elevation
+   edit. On the original layout, try **J16** to **D16**. Release the mouse.
+2. Grab a gold piece and drag it **off** the road into an empty square.
+   Try **H16** to **H15**. Both ends reconnect automatically. The grey line
+   shows the previous route. Red means the road cannot join there.
+3. Release to preview, then drag again to adjust. **Apply move** (**Enter**)
+   accepts the change. **Esc** or right-click cancels the preview. **Z** and
+   **Y** undo and redo a whole move. Use **Test Drive** to save and drive it.
+
+To see possible moves first, choose **Reshape road** (**V**). Click a blue
+dot to move the white marker there, or drag any gold piece. The dots follow
+the piece you grab. Try a shorter stretch if no dots appear.
+
+The jump stays fixed. Sliding a whole side can move the starting grid with
+it. Those moves retain the original banking. A custom route uses unbanked
+bends. The editor carries over centre heights on moved and matching pieces,
+keeps interior pins where the samples line up and grades the new connections.
+**Test Jump** uses the underlying corner layout for its recorded drive.
+
 #### Move a corner
 
 Drag a **gold handle** outside a bend to a gold outline. The map and 3D
@@ -101,7 +122,8 @@ original circuit with your edits.
 
 #### Build road
 
-Click **Build road** (**B**). Choose **To jump** to rebuild the road from
+Press **B** or choose **Lay pieces** in **Reshape road** before previewing
+a move. Choose **To jump** to rebuild the road from
 the start line to E10, or **To grid** to rebuild from the landing ramp's
 exit back to the grid. **Tab** switches runs and discards the preview.
 The grid and the jump stay fixed.
@@ -288,8 +310,9 @@ The native test covers J5–F9 gradients, wheel contact, long climb visibility,
 the 44 / 1 join, the jump, timed laps and crane recovery across all six layouts, with previews,
 cockpit images and traces under `build/windows/test-output/Release/little_ramp_draft_tests/`.
 The Python UI test uses a disposable draft in a hidden viewer. It checks
-single pieces and stretches, shared joins, terrain tools, corner drags, road building, undo/redo, reset, saved
-edits, the recorded approach, retry and returning to the same selection.
+single pieces and stretches, shared joins, terrain tools, corner drags, reshaping,
+road building, undo/redo, reset, saved edits, the recorded approach, retry and
+returning to the same selection.
 
 ## Crossing estimation proof
 

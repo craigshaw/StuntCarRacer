@@ -758,6 +758,64 @@ void cornerLayouts(const fs::path& pack,const std::vector<ReplayInput>& inputs,c
         check(rejected,"Accepted an invalid layout or a duplicate join");
     }
 }
+void reshapeRoad(const fs::path& pack,const fs::path& out){
+    using namespace scr::replay;
+    const auto move=[&](const LittleRampDraft& source,GridCell first,GridCell last,GridCell offset){
+        const auto before=buildLittleRampDraft(pack,source);
+        const LittleRampMap map(*before.memory,source.layout);
+        ElevationStretch selection(map.at(first.column,first.row).value(),source.layout);
+        check(selection.extend(map.at(last.column,last.row).value()),"Cannot select road to reshape");
+        const auto moves=roadMoves(map,selection);
+        const auto found=std::find_if(moves.begin(),moves.end(),[&](auto& m){return m.offset==offset;});
+        check(found!=moves.end(),"Missing connected drag destination");
+        auto result=moveRoad(source,map,*found);
+        check(result.layout==found->layout,"Drag preview and committed road disagree");
+        const auto after=buildLittleRampDraft(pack,result);
+        const LittleRampMap moved(*after.memory,result.layout);
+        ElevationStretch range(found->first,result.layout);
+        check(range.extend(found->last)&&range.size()==selection.size(),"Drag changed the selection length");
+        for(unsigned i=0;i<selection.size();++i){
+            const auto& a=map.pieces[selection.pieceAt(i)];
+            const auto& b=moved.pieces[range.pieceAt(i)];
+            check(b.column==a.column+offset.column&&b.row==a.row+offset.row,"Only part of the selection moved");
+        }
+        for(unsigned i=0;i<result.layout.count();++i){
+            const auto s=result.layout.pieceAt(i);
+            const auto& a=moved.pieces[s].samples.back();
+            const auto& b=moved.pieces[result.layout.next(s)].samples.front();
+            check(std::abs(a.x-b.x)<0.01&&std::abs(a.y-b.y)<0.01&&a.elevation==b.elevation,
+                  "Reshape left a broken seam");
+        }
+        wheelContact(after,range,result.layout);
+        return result;
+    };
+    LittleRampDraft draft{2,0};
+    draft.setHeight(19,4,8.25);
+    draft.setHeight(25,4,3.125);
+    const auto raised=move(draft,{9,15},{3,15},{0,-1});
+    check(raised.layout==LittleRampLayout{1,0}&&raised.points==draft.points,"Straight lost the original heights");
+    check(move(raised,{3,14},{9,14},{0,1})==draft,"Reversed drag did not return to the original layout");
+
+    const auto bend=move(draft,{1,15},{0,14},{1,0});
+    check(bend==move(draft,{0,14},{1,15},{1,0}),"Drag depended on selection direction");
+    const auto race=buildLittleRampDraft(pack,bend);
+    const LittleRampMap map(*race.memory,bend.layout);
+    const auto relocated=map.at(2,15).value();
+    check(bend.pinned(relocated,4)&&bend.height(relocated,4)==3.125&&
+          bend.height(map.at(7,15).value(),4)==8.25,"Reshape lost a moved or retained height");
+    check(roadMoves(map,ElevationStretch(jumpApproachSegment,bend.layout)).empty(),
+          "Offered to move the fixed jump approach");
+    const auto path=out/"reshape.txt";
+    writeDraft(path,2,0);
+    saveLittleRampDraft(path,{2,0},bend);
+    check(readLittleRampDraft(path)==bend,"Reshaped road did not round-trip");
+    LittleRampDraft shortRoad;
+    shortRoad.layout={0,2};
+    shortRoad=replaceRoad(shortRoad,RoadRun::ToJump,"SSrrr");
+    const auto shifted=move(shortRoad,{7,15},{6,15},{0,-1});
+    check(shifted.layout.bottomUp==1,"Grid did not follow a custom straight");
+    (void)move(draft,{15,9},{15,10},{-3,0});
+}
 void buildRoads(const fs::path& pack,const std::vector<ReplayInput>& inputs,const fs::path& out){
     using namespace scr::replay;
     constexpr auto lower=RoadRun::ToJump,upper=RoadRun::ToGrid;
@@ -1277,6 +1335,7 @@ int main(int argc,char** argv)try{
     fullRoad(argv[1],inputs,out);
     cornerLayouts(argv[1],inputs,out);
     buildRoads(argv[1],inputs,out);
+    reshapeRoad(argv[1],out);
     writeDraft(local,2,1);
     NativeTrackPreview landing;
     const auto revised=buildLittleRampDraft(argv[1],readLittleRampDraft(local),&landing);

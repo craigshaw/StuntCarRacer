@@ -168,7 +168,8 @@ void LittleRampMapView::drawCorners(HDC dc,LittleRampLayout layout,std::optional
     }
 }
 void LittleRampMapView::draw(HDC dc,RECT bounds,const LittleRampMap& map,const ElevationStretch& stretch,
-                             unsigned selected,std::optional<unsigned> hover,std::optional<LittleRampDraft::Point> marker){
+                             unsigned selected,std::optional<unsigned> hover,std::optional<LittleRampDraft::Point> marker,
+                             const LittleRampMap* original){
     bounds_=bounds;
     cell_=(bounds.right-bounds.left)/16;
     if(cell_<=0)return;
@@ -194,6 +195,11 @@ void LittleRampMapView::draw(HDC dc,RECT bounds,const LittleRampMap& map,const E
         return POINT{bounds.left+std::lround(sample.x*cell_),bounds.top+std::lround(sample.y*cell_)};
     };
     const int width=std::max(5,cell_*2/5);
+    if(original)for(unsigned n=0;n<original->layout.count();++n){
+        std::vector<POINT> path;
+        for(auto sample:original->pieces[original->layout.pieceAt(n)].samples)path.push_back(screenPoint(sample));
+        line(dc,path,std::max(2,width/2),RGB(96,112,124));
+    }
     for(unsigned n=0;n<map.layout.count();++n){
         const auto i=map.layout.pieceAt(n);
         const auto& piece=map.pieces[i];
@@ -253,6 +259,42 @@ void LittleRampMapView::draw(HDC dc,RECT bounds,const LittleRampMap& map,const E
         dot(radius,RGB(255,255,255));
         SelectObject(dc,oldBrush);SelectObject(dc,oldPen);
     }
+}
+
+void LittleRampMapView::drawMoves(HDC dc,const LittleRampMap& original,const ElevationStretch& stretch,
+                                  const std::vector<RoadMove>& moves,GridCell grip,GridCell delta,bool invalid)const{
+    const auto centre=[&](GridCell offset){
+        return POINT{bounds_.left+(grip.column+offset.column)*cell_+cell_/2,
+                     bounds_.top+(grip.row+offset.row)*cell_+cell_/2};
+    };
+    if(invalid){
+        const int saved=SaveDC(dc);
+        IntersectClipRect(dc,bounds_.left,bounds_.top,bounds_.right,bounds_.bottom);
+        for(unsigned i=0;i<stretch.size();++i){
+            std::vector<POINT> path;
+            for(auto p:original.pieces[stretch.pieceAt(i)].samples)
+                path.push_back({bounds_.left+std::lround((p.x+delta.column)*cell_),
+                                bounds_.top+std::lround((p.y+delta.row)*cell_)});
+            line(dc,path,std::max(4,cell_/3),RGB(255,100,92));
+        }
+        RestoreDC(dc,saved);
+    }
+    const auto brush=SelectObject(dc,GetStockObject(DC_BRUSH));
+    const auto pen=SelectObject(dc,GetStockObject(NULL_PEN));
+    const auto dot=[&](GridCell offset,int radius,COLORREF colour){
+        const auto [x,y]=centre(offset);
+        SetDCBrushColor(dc,asphalt);
+        Ellipse(dc,x-radius-1,y-radius-1,x+radius+2,y+radius+2);
+        SetDCBrushColor(dc,colour);
+        Ellipse(dc,x-radius,y-radius,x+radius+1,y+radius+1);
+    };
+    for(const auto& move:moves)
+        dot(move.offset,std::clamp(cell_/7,2,4),RGB(164,223,255));
+    if(!moves.empty()){
+        if(!(delta==GridCell{}))dot({},3,RGB(164,223,255));
+        dot(invalid?GridCell{}:delta,std::clamp(cell_/4,4,7),RGB(255,255,255));
+    }
+    SelectObject(dc,pen);SelectObject(dc,brush);
 }
 
 LittleRampDraft::Point elevationPointAt(RECT rect,const LittleRampMap& map,const ElevationStretch& stretch,int x){

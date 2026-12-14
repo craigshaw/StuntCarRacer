@@ -816,6 +816,62 @@ bool applyHeights(const ElevationStretch& stretch,LittleRampDraft& draft,std::ve
     return limited;
 }
 }
+LittleRampDraft moveRoad(const LittleRampDraft& source,const LittleRampMap& map,const RoadMove& move){
+    if(!source.layout.road&&!move.layout.road){
+        auto draft=source;
+        draft.layout=move.layout;
+        return draft;
+    }
+    const auto run=move.run;
+    auto draft=prepareRoad(source,run,move.layout);
+    const auto& layout=draft.layout;
+    if(!layout.road||layout.road->codes[unsigned(run)].empty())return draft;
+
+    // Keep the centre heights of the moved pieces and the unchanged road
+    // on either side. Only the new connectors need a fresh gradient.
+    const bool lower=run==RoadRun::ToJump;
+    const auto& path=layout.road->paths[unsigned(run)];
+    const auto old=traceRoad(source.layout,run,roadCodes(source.layout,run));
+    ElevationStretch span(layout.next(lower?16:36),layout),moved(move.first,layout);
+    span.extend(layout.previous(lower?31:16));
+    moved.extend(move.last);
+    std::vector<double> heights(span.lastIndex()+1,-1);
+    unsigned base=0;
+    for(unsigned i=0;i<span.size();++i){
+        const auto s=span.pieceAt(i),last=lastPoint(s);
+        std::optional<unsigned> previous;
+        if(s==gridLead)previous=source.layout.previous(16);
+        else{
+            const auto& t=path.tiles[i];
+            if(moved.contains(s))previous=map.at(t.cell.column-move.offset.column,t.cell.row-move.offset.row);
+            else if(std::any_of(old.tiles.begin(),old.tiles.end(),[&](auto p){
+                return p.cell==t.cell&&p.properties==t.properties;
+            }))previous=map.at(t.cell.column,t.cell.row);
+        }
+        if(previous){
+            const auto& profile=map.pieces[*previous].profile;
+            const auto end=unsigned(profile.size()-1);
+            for(unsigned p=0;p<=last;++p){
+                const auto k=p*end/last,remainder=p*end%last;
+                const auto value=remainder?interpolate(profile[k],profile[k+1],remainder,last):profile[k];
+                if(heights[base+p]<0||moved.contains(s))heights[base+p]=value;
+                if(p&&p<last&&!remainder&&source.pinned(*previous,k))
+                    draft.points[{s,p}]=value-stockHeight(s,p);
+            }
+        }
+        base+=last;
+    }
+    heights.front()=map.pieces[lower?16:36].profile.back();
+    heights.back()=map.pieces[lower?31:16].profile.front();
+    unsigned prev=0;
+    for(unsigned i=1;i<heights.size();++i)if(heights[i]>=0){
+        for(unsigned p=prev+1;p<i;++p)heights[p]=interpolate(heights[prev],heights[i],p-prev,i-prev);
+        prev=i;
+    }
+    applyHeights(span,draft,std::move(heights));
+    return draft;
+}
+
 void ElevationStretch::smooth(LittleRampDraft& draft)const{
     if(!elevationSegment(first()))return;
     const auto length=lastIndex();

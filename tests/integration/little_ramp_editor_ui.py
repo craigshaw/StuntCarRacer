@@ -787,12 +787,92 @@ def run(viewer, pack, folder):
             drag_cells(end, start)
             press(0x0d)
             assert draft.read_text() == whole
+        # A second drag off the selected road previews a move without
+        # collapsing the selection. Esc also works while holding the mouse.
+        press(0x1b)
+        send(0x000f)
+        drag_cells((9, 15), (3, 15))
+        send(0x201, 1, cell_at(7, 15))
+        send(0x200, 1, cell_at(7, 14))
+        send(0x000f)
+        press(0x1b)
+        send(0x202, 0, cell_at(7, 14))
+        send(0x000f)
+        drag_cells((7, 15), (7, 14))
+        assert draft.read_text() == whole
+        press(0x0d)  # Apply move
+        send(0x000f)
+        press(ord('G'))
+        send(0x000f)
+        assert height_field(0) == '82.5' and height_field(1) == '90.5'
+        press(0x1b)
+        press(0x0d)  # Test drive
+        assert draft.read_text() == moved
+        press(0x1b)
+        press(ord('Z'))
+        press(0x0d)
+        assert draft.read_text() == whole
+
+        # Click the blue dot above the middle piece, then try dragging
+        # onto the jump. A rejected drop keeps the previous preview.
+        press(0x1b)
+        press(ord('V'))
+        send(0x000f)
+        select_cell(6, 14)
+        drag_cells((6, 14), (6, 7))
+        press(0x0d)
+        assert draft.read_text() == whole
+        press(0x0d)
+        assert draft.read_text() == moved
+        press(0x1b)
+        press(ord('Z'))
+        press(0x0d)
+        assert draft.read_text() == whole
+
+        # Reshape also works on a bend. The two pieces of the lower
+        # left turn move one column right. The builder inserts a straight.
+        press(0x1b)
+        send(0x000f)
+        drag_cells((1, 15), (0, 14))
+        click(440, bounds.bottom - 50)
+        send(0x000f)
+        drag_cells((0, 14), (1, 14))
+        assert draft.read_text() == whole
+        click(bounds.right - 170, 30)
+        send(0x000f)
+        press(ord('G'))
+        send(0x000f)
+        bend_heights = height_field(0), height_field(1)
+        press(0x1b)
+        press(0x0d)
+        reshaped = draft.read_text()
+        assert 'to-jump SSSSSSSRSrD\n' in reshaped
+        press(ord('R'))
+        press(0x1b)
+        press(ord('Z'))
+        press(0x0d)
+        assert draft.read_text() == whole
+        press(0x1b)
+        press(ord('Y'))
+        press(ord('G'))
+        send(0x000f)
+        assert (height_field(0), height_field(1)) == bend_heights
+        press(0x1b)
+        press(0x0d)
+        assert draft.read_text() == reshaped
+        press(0x1b)
+        press(ord('Z'))
+        press(0x0d)
+        assert draft.read_text() == whole
+
         # Cut at F16, then let the builder reconnect the four remaining
         # straights to E10. Preview and Cancel must not write the draft.
         press(0x1b)
         send(0x000f)
         select_cell(5, 15)
         click(440, bounds.bottom - 65)
+        send(0x000f)
+        click(100, bounds.bottom - 50)  # Lay pieces
         send(0x000f)
         select_cell(5, 15)
         press(0x1b)

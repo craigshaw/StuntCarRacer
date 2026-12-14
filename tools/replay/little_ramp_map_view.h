@@ -7,7 +7,10 @@ namespace scr::replay {
 class LittleRampMapView {
 public:
     void draw(HDC,RECT bounds,const LittleRampMap&,const ElevationStretch&,unsigned selected,
-              std::optional<unsigned> hover,std::optional<LittleRampDraft::Point> marker);
+              std::optional<unsigned> hover,std::optional<LittleRampDraft::Point> marker,
+              const LittleRampMap* original=nullptr);
+    void drawMoves(HDC,const LittleRampMap&,const ElevationStretch&,const std::vector<RoadMove>&,
+                   GridCell grip,GridCell delta,bool invalid)const;
     void drawRoad(HDC,RECT,const LittleRampMap&,RoadRun,const RoadPath&,const RoadPath&);
     void drawCorners(HDC,LittleRampLayout,std::optional<Corner> hover)const;
     std::optional<Corner> cornerAt(LittleRampLayout,POINT)const;

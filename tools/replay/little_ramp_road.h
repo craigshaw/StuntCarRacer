@@ -32,6 +32,19 @@ std::string roadCodes(const LittleRampLayout&,RoadRun);
 RoadPath traceRoad(const LittleRampLayout&,RoadRun,const std::string& codes);
 std::optional<std::string> joinRoad(const LittleRampLayout&,RoadRun,const std::string& prefix);
 LittleRampLayout roadLayout(LittleRampLayout base,const std::string& toJump,const std::string& toGrid);
+// Retain the surrounding heights and seed the join before grading the new run.
+LittleRampDraft prepareRoad(const LittleRampDraft&,RoadRun,const LittleRampLayout&);
 LittleRampDraft replaceRoad(const LittleRampDraft&,RoadRun,const std::string& codes);
 void restoreRoad(LittleRampDraft&);
+
+// Each target is a translation of the selected cells, independent of
+// which piece the user grabs or which way they selected the stretch.
+struct RoadMove {
+    GridCell offset;
+    LittleRampLayout layout;
+    RoadRun run;
+    unsigned first,last;
+};
+std::vector<RoadMove> roadMoves(const LittleRampMap&,const ElevationStretch&);
+LittleRampDraft moveRoad(const LittleRampDraft&,const LittleRampMap&,const RoadMove&);
 } // namespace scr::replay

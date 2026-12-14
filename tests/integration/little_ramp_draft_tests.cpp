@@ -112,20 +112,21 @@ void drive(const NativeStartupData& stock,const NativeStartupData& copy,const Na
              <<" ms, Original lap "<<std::hex<<unsigned(lap->original.minutes)<<':'<<std::setfill('0')<<std::setw(2)
              <<unsigned(lap->original.seconds)<<'.'<<std::setw(2)<<unsigned(lap->original.subseconds)<<std::dec<<'\n';
 }
-void recovery(const NativeStartupData& draft,const std::vector<ReplayInput>& inputs,const fs::path& out){
-    RaceScene scene;scene.loadNativeState(*draft.memory,draft.payload,{});
+void recovery(const NativeStartupData& draft,const std::vector<ReplayInput>& inputs,const fs::path& out,
+              unsigned driveOffAt=32,scr::TrackProfileMode mode=scr::TrackProfileMode::Original){
+    RaceScene scene;scene.loadNativeState(*draft.memory,draft.payload,{},mode);
     for(const auto& input:inputs){
         scene.stepLive(input.controls);
-        if(segment(scene.frames().back())==32)break;
+        if(segment(scene.frames().back())==driveOffAt)break;
     }
-    check(segment(scene.frames().back())==32,"Recovery fixture missed the ramp approach");
+    check(segment(scene.frames().back())==driveOffAt,"Recovery fixture missed the selected piece");
     unsigned fallTick=0,liftTick=0,releaseTick=0;
-    std::ofstream trace(out/"recovery.csv");
+    std::ofstream trace(out/(driveOffAt==32?"recovery.csv":"moved-recovery.csv"));
     trace<<"tick,segment,speed,contact,side,flags,restarts,timer,recoveries\n";
     for(unsigned n=0;n<600;++n){
         const auto& message=scene.frames().back().message;
         const bool pressFire=liftTick&&message.index==0x3c&&message.visible();
-        // Accelerate, steer left and boost off the approach. Straighten at pickup
+        // Accelerate, steer left and boost off the road. Straighten at pickup
         // and press Fire when prompted, as in the interactive Practice runner.
         const unsigned controls=liftTick?(pressFire?17u:1u):21u;
         check(scene.stepLive(controls),"Recovery drive ended early");
@@ -378,12 +379,13 @@ void bottomLeftBend(const fs::path& pack,const NativeStartupData& stock,
         check(rejected,"Accepted an invalid bend sample or duplicated join");
     }
 }
-void wheelContact(const NativeStartupData& race,const scr::replay::ElevationStretch& stretch){
+void wheelContact(const NativeStartupData& race,const scr::replay::ElevationStretch& stretch,
+                  scr::replay::LittleRampLayout layout={}){
     auto data=scr::state::trackProgress::readData(*race.memory);
     data.track.profileMode=scr::TrackProfileMode::Edited;
     scr::TrackProgressState camera{};camera.viewX=8;camera.viewZ=8;
     for(unsigned i=0;i<stretch.size();++i){
-        const auto s=stretch.pieceAt(i);
+        const auto s=layout.nativeIndex(stretch.pieceAt(i));
         const auto strips=scr::buildDetailedTrackDepth(data,camera,std::uint8_t(s));
         // Compare wheel contact halfway along every rendered strip, including
         // the banked, reversed A15. Local axes reverse together on that piece.
@@ -633,6 +635,90 @@ void fullRoad(const fs::path& pack,const std::vector<ReplayInput>& inputs,const 
         try{(void)readLittleRampDraft(path);}catch(const std::exception&){rejected=true;}
         check(rejected,"Accepted an invalid v8 road edit");
     }
+}
+void movedStraight(const fs::path& pack,const std::vector<ReplayInput>& inputs,const fs::path& out){
+    using namespace scr::replay;
+    LittleRampDraft draft{2,0};
+    const auto original=buildLittleRampDraft(pack,draft);
+    const LittleRampMap old(*original.memory);
+    draft.layout.moved=true;
+    const auto layout=draft.layout;
+    NativeTrackPreview preview;
+    const auto race=buildLittleRampDraft(pack,draft,&preview);
+    savePreview(out/"row15.ppm",preview);
+    const LittleRampMap map(*race.memory);
+    const auto data=scr::state::trackProgress::readData(*race.memory);
+    check(data.track.segmentCount==41&&map.at(10,14)==map.startLine&&map.at(15,13)==11&&
+          map.at(1,13)==26&&map.at(2,11)==28&&map.at(4,9)==31,"Bottom bends or start line misplaced");
+    check(std::count_if(data.grid.begin(),data.grid.end(),[](auto i){return i!=0xff;})==41,"Grid overlaps or stale cells");
+    check(scr::state::memory::readWord(*race.memory,0x1ca1e)+27*32==
+          scr::state::memory::readWord(*original.memory,0x1ca1e),"Lap length still includes removed road");
+    check((*race.memory)[0x1ca1b]==14&&(*race.memory)[0x1ca1d]==34&&(*race.memory)[0x1c8e9]==31,
+          "Grid, finish or recovery still references the old layout");
+    for(int x=0;x<16;++x)check(!map.at(x,15)&&data.grid[x]==0xff,"Old bottom straight still active");
+    for(unsigned n=0;n<layout.count();++n){
+        const auto s=layout.pieceAt(n);
+        const auto& piece=map.pieces[s];
+        const auto& a=piece.samples.back();
+        const auto& b=map.pieces[layout.next(s)].samples.front();
+        check(layout.nativeIndex(s)==n&&data.grid[(15-piece.row)*16+piece.column]==n&&
+              piece.profile==old.pieces[s].profile,"Track lookup or elevation changed on a retained piece");
+        check(std::abs(a.x-b.x)<0.01&&std::abs(a.y-b.y)<0.01&&a.elevation==b.elevation,
+              "Disconnected road after moving the straight");
+    }
+    const auto path=out/"row15.txt";
+    writeDraft(path,2,0);
+    LittleRampDraft edited{2,0};
+    for(auto skip:LittleRampLayout::omitted)edited.setHeight(skip,4,12);
+    const auto hills=edited;
+    edited.layout=layout;
+    ElevationStretch run(36,layout);
+    check(run.extend(32)&&run.size()==38&&run.lastIndex()==338&&!run.contains(23)&&!run.extend(29),
+          "Omitted pieces appeared in the graph");
+    check(!run.applyGradient(edited,50,92.25,Gradient::Constant),"Unexpected bank limit on moved layout");
+    saveLittleRampDraft(path,{2,0},edited);
+    check(readLittleRampDraft(path)==edited,"Row 15 edits did not round-trip");
+    const auto graded=loadLittleRampDraft(pack,path);
+    const LittleRampMap grade(*graded.memory);
+    wheelContact(graded,run,layout);
+    for(unsigned d=0;d<=run.lastIndex();++d){
+        const auto [s,p]=run.pointAt(grade,d);
+        check(run.indexOf(grade,s,p)==d&&grade.pieces[s].profile[p]==50+d/8.0,"Discontinuous moved gradient");
+    }
+    for(auto skip:LittleRampLayout::omitted){
+        check(grade.pieces[skip-1].profile.back()==grade.pieces[skip+1].profile.front(),
+              "New neighbours disagree on the join height");
+    }
+    run.reset(edited);
+    edited.layout.moved=false;
+    check(edited==hills,"Restoring the straight lost a stored hill");
+    for(const char* rows:{"bottom-row 14","bottom-row 15\npoint 23 9 1\npoint 25 1 2","point 8 1 2"}){
+        std::ofstream(out/"invalid-row.txt")<<"little-ramp-v9\ncrest-steps 0\nlanding-steps 0\n"<<rows<<'\n';
+        bool rejected=false;
+        try{(void)readLittleRampDraft(out/"invalid-row.txt");}catch(const std::exception&){rejected=true;}
+        check(rejected,"Accepted an invalid bottom row or a duplicate join");
+    }
+
+    // Shorten each approach in the recorded input. No simulation updates
+    // or timing boundaries are skipped, and both bends are driven live.
+    RaceScene scene;
+    scene.loadNativeState(*race.memory,race.payload,{},draft.profileMode());
+    std::array<bool,pieceCount> visited{};
+    for(unsigned i=0;i<inputs.size();++i){
+        if((i>=194&&i<202)||(i>=275&&i<285)||(i>=490&&i<503))continue;
+        check(scene.stepLive(inputs[i].controls),"Moved drive ended early");
+        const auto& frame=scene.frames().back();
+        const auto piece=layout.pieceAt(segment(frame));
+        if(piece==17&&!visited[piece]){
+            scene.renderLive(1,false,false);
+            scene.saveBitmap(out/"row15-drive.bmp");
+        }
+        visited[piece]=true;
+    }
+    for(unsigned s=0;s<pieceCount;++s)check(visited[s]==layout.active(s),"Moved lap missed a piece");
+    const auto* timing=scene.timingStatistics();
+    check(timing->crossings==2&&timing->completions==1&&timing->recoveries==0,"Moved lap timing or recovery failed");
+    recovery(race,inputs,out,layout.nativeIndex(17),draft.profileMode());
 }
 void longClimbVisibility(const fs::path& pack,const fs::path& out){
     using namespace scr::replay;
@@ -1038,6 +1124,7 @@ int main(int argc,char** argv)try{
     bottomLeftBend(argv[1],stock,inputs,out);
     bottomRightBend(argv[1],stock,inputs,out);
     fullRoad(argv[1],inputs,out);
+    movedStraight(argv[1],inputs,out);
     writeDraft(local,2,1);
     NativeTrackPreview landing;
     const auto revised=buildLittleRampDraft(argv[1],readLittleRampDraft(local),&landing);

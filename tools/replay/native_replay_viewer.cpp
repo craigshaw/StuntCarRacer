@@ -174,7 +174,7 @@ struct DraftView {
         race(scr::replay::buildLittleRampDraft(pack,draft,&preview)),map(*race.memory){}
 };
 enum class EditAction {Takeoff,Landing,Previous,Next,PreviousPoint,NextPoint,Lower,Raise,Release,UnpinAll,
-                       Smooth,Flatten,Reset,Undo,Redo,TestDrive,TestJump,Back,
+                       Smooth,Flatten,MoveStraight,Reset,Undo,Redo,TestDrive,TestJump,Back,
                        GradientTool,Constant,Eased,StartDown,StartUp,EndDown,EndUp,Apply,Cancel,Count};
 struct HeightEdit {ElevationStretch stretch;unsigned segment,point;LittleRampDraft values;};
 enum class DriveMode {Practice,TestDrive,TestJump};
@@ -253,13 +253,19 @@ void loadJumpTest(Scene& scene,const Options& options,const LittleRampDraft& val
     // of live control before takeoff. Step the real race, including its clock,
     // suspension and input recording, without presenting the preceding frames.
     std::istringstream recording(scr::replay::littleRampControls);
-    for(const auto& input:scr::state::replay::loadInputs(recording)){
+    const auto inputs=scr::state::replay::loadInputs(recording);
+    const auto handoff=approach.layout.nativeIndex(scr::replay::jumpApproachSegment);
+    for(unsigned tick=0;tick<inputs.size();++tick){
+        // Row 15 reaches the first bend eight updates earlier. Trim only
+        // straight-ahead throttle inputs, leaving the race clock untouched.
+        if(approach.layout.moved&&tick>=194&&tick<202)continue;
+        const auto& input=inputs[tick];
         if(input.quit||!scene.stepLive(input.controls)||scene.liveTerminal())break;
         const auto& frame=scene.frames().back();
         const auto& progress=frame.nearInputs.progress;
         if(frame.restarts)break;
         // The initial crane drop sets the off-track flag until release.
-        if(progress.playerSegment==scr::replay::jumpApproachSegment&&!(progress.offTrackFlags&0x80)&&!progress.offRoadSide&&
+        if(progress.playerSegment==handoff&&!(progress.offTrackFlags&0x80)&&!progress.offRoadSide&&
            frame.pose.averageWheelVelocity&&frame.forwardSpeed>0&&frame.forwardSpeed<0x8000)return;
     }
     throw std::runtime_error("The recorded drive could not reach the jump on this draft. Use Test Drive to start from the grid.");
@@ -393,15 +399,28 @@ private:
         if(!canEditDraft(options_))return;
         hoveredSegment_.reset();hoveredPoint_.reset();hoveredTool_.reset();hillGraph_={};blockedExtension_=false;
         paused_=true;driveLatch_.clear();keys_.fill(false);audio_->setPlaying(false);
-        try{editor_=std::make_unique<DraftView>(options_.assetPack,applied_);}
+        try{editor_=std::make_unique<DraftView>(options_.assetPack,applied_);followLayout();}
         catch(const std::exception& e){MessageBoxA(window,e.what(),"Cannot open draft editor",MB_OK|MB_ICONWARNING);}
         InvalidateRect(window,nullptr,FALSE);
+    }
+    void followLayout(){
+        const auto layout=editor_->values.layout;
+        const auto active=[&](unsigned s){return layout.active(s)?s:layout.next(s);};
+        ElevationStretch selection(active(stretch_.anchor()),layout);
+        selection.extend(active(stretch_.tip()));
+        stretch_=selection;
+        if(!layout.active(selectedSegment_)){
+            selectedSegment_=active(selectedSegment_);
+            selectedPoint_=0;
+        }
+        hoveredSegment_.reset();
+        hoveredPoint_.reset();
     }
     void selectPiece(unsigned segment,bool extend=false){
         blockedExtension_=extend&&!stretch_.extend(segment);
         if(blockedExtension_)return;
         hoveredPoint_.reset();
-        if(!extend)stretch_=ElevationStretch(segment);
+        if(!extend)stretch_=ElevationStretch(segment,editor_->values.layout);
         selectedSegment_=segment;
         selectedPoint_=elevationSegment(segment)?scr::replay::centrePoint(segment):0;
     }
@@ -419,7 +438,7 @@ private:
         const auto point=graphPoint(mouse);
         const auto hit=mapView_.hit(editor_->map,mouse);
         std::optional<EditAction> tool;
-        for(auto action:{EditAction::Smooth,EditAction::Flatten,EditAction::GradientTool})
+        for(auto action:{EditAction::Smooth,EditAction::Flatten,EditAction::GradientTool,EditAction::MoveStraight})
             if(PtInRect(&editButtons_[unsigned(action)],mouse))tool=action;
         if(point!=hoveredPoint_||hit!=hoveredSegment_||tool!=hoveredTool_){
             hoveredPoint_=point;
@@ -534,11 +553,18 @@ private:
                 break;
             case EditAction::Takeoff:selectPiece(takeoffSegment);break;
             case EditAction::Landing:selectPiece(landingSegment);break;
+            case EditAction::MoveStraight:{
+                const auto before=editor_->values;
+                auto next=before;
+                next.layout.moved=!next.layout.moved;
+                preview(next);
+                recordHeight(before);
+                followLayout();
+                break;}
             case EditAction::Previous:case EditAction::Next:{
-                const auto count=unsigned(editor_->map.pieces.size());
-                const auto step=action==EditAction::Previous?count-1:1;
+                const auto layout=editor_->values.layout;
                 const auto from=extend?stretch_.tip():selectedSegment_;
-                selectPiece((from+step)%count,extend);
+                selectPiece(action==EditAction::Previous?layout.previous(from):layout.next(from),extend);
                 break;}
             case EditAction::PreviousPoint:case EditAction::NextPoint:{
                 if(!elevationSegment(selectedSegment_))break;
@@ -583,6 +609,7 @@ private:
                 selectedPoint_=edit.point;
                 (undo?redo_:undo_).push_back({stretch_,selectedSegment_,selectedPoint_,previous});
                 from.pop_back();
+                followLayout();
                 break;}
             case EditAction::TestDrive:case EditAction::TestJump:{
                 const auto& draft=*editor_;
@@ -623,7 +650,8 @@ private:
                 return;
             }
             if(focused){
-                if(pressed&XINPUT_GAMEPAD_RIGHT_THUMB)editAction(window,EditAction::GradientTool);
+                if(pressed&XINPUT_GAMEPAD_LEFT_THUMB)editAction(window,EditAction::MoveStraight);
+                else if(pressed&XINPUT_GAMEPAD_RIGHT_THUMB)editAction(window,EditAction::GradientTool);
                 else if(pressed&XINPUT_GAMEPAD_DPAD_UP)editAction(window,elevationSegment(selectedSegment_)?EditAction::PreviousPoint:EditAction::Takeoff);
                 else if(pressed&XINPUT_GAMEPAD_DPAD_DOWN)editAction(window,elevationSegment(selectedSegment_)?EditAction::NextPoint:EditAction::Landing);
                 else if(pressed&XINPUT_GAMEPAD_DPAD_LEFT)editAction(window,EditAction::Lower);
@@ -837,9 +865,15 @@ private:
         if(!marker&&selectedSegment_==takeoffSegment)marker=LittleRampDraft::Point{takeoffSegment,unsigned(piece.profile.size()-1)};
         if(!marker&&selectedSegment_==landingSegment)marker=LittleRampDraft::Point{landingSegment,1};
         const auto hovered=hoveredSegment_.value_or(marker?marker->first:selectedSegment_);
-        text(dc,{32,top-34,180,top-6},L"Track map",buttonFont_,ink);
+        const int captionLeft=gradient_?114:212;
+        if(gradient_)text(dc,{32,top-34,180,top-6},L"Track map",buttonFont_,ink);
+        else{
+            std::wstring move=draft.layout.moved?L"Restore straight ↓":L"Move straight ↑";
+            move+=drivePad_.pad.connected?L"  (LS)":L"  (M)";
+            editButton(dc,EditAction::MoveStraight,{32,top-40,204,top-5},move,draft.layout.moved);
+        }
         const auto caption=scr::replay::cellName(map.pieces[hovered])+L"  ·  "+scr::replay::pieceName(map,hovered);
-        text(dc,{114,top-34,32+side,top-6},caption,smallFont_,muted,DT_RIGHT|DT_VCENTER|DT_SINGLELINE);
+        text(dc,{captionLeft,top-34,32+side,top-6},caption,smallFont_,muted,DT_RIGHT|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS);
         const bool multiple=stretch_.size()>1;
         mapView_.draw(dc,{32,top,32+side,top+side},map,stretch_,gradient_?marker->first:selectedSegment_,hoveredSegment_,marker);
 
@@ -872,6 +906,8 @@ private:
         };
         std::wstring tip;
         if(blockedExtension_)tip=L"Choose adjoining teal road pieces";
+        else if(hoveredTool_==EditAction::MoveStraight)tip=draft.layout.moved?
+            L"Restore row 16 and the three omitted pieces":L"Move the bottom straight to row 15";
         else if(hoveredPoint_)tip=L"White dot on map  ·  "+scr::replay::cellName(map.pieces[hovered])+L"  ·  Piece "+std::to_wstring(hovered+1);
         else if(!hill)tip=L"Drag across teal road to select a stretch";
         else if(hoveredTool_==EditAction::Smooth)tip=stretch_.hasPins(draft)?
@@ -907,7 +943,7 @@ private:
         const int row=panelTop+48;
         const int actions=panelTop+(multiple?156:139);
         if(!multiple){
-            const auto position=L"Piece "+std::to_wstring(selectedSegment_+1)+L" of "+std::to_wstring(map.pieces.size())+
+            const auto position=L"Piece "+std::to_wstring(selectedSegment_+1)+(map.layout.moved?L"":L" of 44")+
                                 L"   ·   "+scr::replay::cellName(piece);
             text(dc,{32,panelTop+10,230,row-2},position,bodyFont_,muted);
             button(EditAction::Previous,{32,row,64,row+38},L"‹");
@@ -935,14 +971,14 @@ private:
             const bool join=selectedPoint_==0||selectedPoint_==last;
             const auto state=join?L"Shared":draft.pinned(selectedSegment_,selectedPoint_)?L"Pinned":L"Automatic";
             if(multiple){
-                const auto before=selectedPoint_==0?scr::replay::previousPiece(selectedSegment_):selectedSegment_;
-                auto label=join?L"Join "+std::to_wstring(before+1)+L" / "+std::to_wstring(scr::replay::nextPiece(before)+1):
+                const auto before=selectedPoint_==0?map.layout.previous(selectedSegment_):selectedSegment_;
+                auto label=join?L"Join "+std::to_wstring(before+1)+L" / "+std::to_wstring(map.layout.next(before)+1):
                     L"#"+std::to_wstring(selectedSegment_+1)+L"  ·  Point "+std::to_wstring(selectedPoint_+1);
                 if(right>=820)label+=L"   ·   "+std::wstring(state)+L"   ·   Height";
                 text(dc,{390,actions,right-160,actions+38},label,buttonFont_,ink,DT_RIGHT|DT_SINGLELINE|DT_VCENTER);
             }else{
-                const auto pointLabel=selectedPoint_==0?L"Entry from "+scr::replay::cellName(map.pieces[scr::replay::previousPiece(selectedSegment_)]):
-                    selectedPoint_==last?L"Exit to "+scr::replay::cellName(map.pieces[scr::replay::nextPiece(selectedSegment_)]):
+                const auto pointLabel=selectedPoint_==0?L"Entry from "+scr::replay::cellName(map.pieces[map.layout.previous(selectedSegment_)]):
+                    selectedPoint_==last?L"Exit to "+scr::replay::cellName(map.pieces[map.layout.next(selectedSegment_)]):
                     L"Point "+std::to_wstring(selectedPoint_+1)+L" of "+std::to_wstring(last+1);
                 text(dc,{32,row+43,230,row+81},pointLabel,bodyFont_,rgb(99,207,192));
                 text(dc,{260,row+43,379,row+81},state,bodyFont_,muted,DT_CENTER|DT_SINGLELINE|DT_VCENTER);
@@ -1023,6 +1059,7 @@ private:
                 case 'S':editAction(window,EditAction::Smooth);break;
                 case 'F':editAction(window,EditAction::Flatten);break;
                 case 'G':editAction(window,EditAction::GradientTool);break;
+                case 'M':editAction(window,EditAction::MoveStraight);break;
                 case VK_UP:editAction(window,EditAction::Takeoff);break;
                 case VK_DOWN:editAction(window,EditAction::Landing);break;
                 case VK_LEFT:editAction(window,EditAction::Lower);break;

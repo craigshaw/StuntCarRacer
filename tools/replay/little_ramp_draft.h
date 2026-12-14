@@ -14,6 +14,34 @@ inline constexpr unsigned jumpApproachSegment=31,takeoffSegment=33,gapSegment=34
 inline constexpr unsigned pieceCount=44;
 constexpr unsigned nextPiece(unsigned s){return (s+1)%pieceCount;}
 constexpr unsigned previousPiece(unsigned s){return (s+pieceCount-1)%pieceCount;}
+// Draft keys stay with the original pieces. The native race uses consecutive
+// indices, omitting P11, D16 and C12 when the bottom straight moves up.
+struct LittleRampLayout {
+    bool moved{};
+    static constexpr std::array<unsigned,3> omitted{7,23,29};
+    unsigned count()const{return moved?pieceCount-unsigned(omitted.size()):pieceCount;}
+    bool active(unsigned piece)const{
+        if(moved)for(auto skip:omitted)if(piece==skip)return false;
+        return piece<pieceCount;
+    }
+    unsigned nativeIndex(unsigned piece)const{
+        auto index=piece;
+        if(moved)for(auto skip:omitted)if(piece>skip)--index;
+        return index;
+    }
+    unsigned pieceAt(unsigned index)const{
+        if(moved)for(auto skip:omitted)if(index>=skip)++index;
+        return index;
+    }
+    unsigned next(unsigned s)const{
+        do{s=nextPiece(s);}while(!active(s));
+        return s;
+    }
+    unsigned previous(unsigned s)const{
+        do{s=previousPiece(s);}while(!active(s));
+        return s;
+    }
+};
 inline constexpr int maximumRampSteps=4,maximumHillSteps=4,hillStepHeight=5;
 // Ground contact is 0x1000 in wheel units. updateWorldPosition caps car Y at 1000.
 inline constexpr int groundHeight=16,maximumHeight=1000;
@@ -36,8 +64,9 @@ struct LittleRampDraft {
     // Only the automatic samples that differ from ordinary interpolation.
     // They shape the road without creating extra orange pins.
     std::map<Point,double> samples;
+    LittleRampLayout layout;
     TrackProfileMode profileMode()const{
-        return points.empty()&&samples.empty()?TrackProfileMode::Original:TrackProfileMode::Edited;
+        return !layout.moved&&points.empty()&&samples.empty()?TrackProfileMode::Original:TrackProfileMode::Edited;
     }
     bool pinned(unsigned segment,unsigned sample)const;
     bool modified(unsigned segment)const;
@@ -48,7 +77,8 @@ struct LittleRampDraft {
     void reset(unsigned segment);
     LittleRampDraft forJumpTest()const;
     bool operator==(const LittleRampDraft& other)const{
-        return takeoff==other.takeoff&&landing==other.landing&&points==other.points&&samples==other.samples;
+        return layout.moved==other.layout.moved&&takeoff==other.takeoff&&landing==other.landing&&
+               points==other.points&&samples==other.samples;
     }
 };
 LittleRampDraft readLittleRampDraft(const std::filesystem::path&);
@@ -74,6 +104,7 @@ struct MapPiece {
 struct ProfileEnd {unsigned neighbour;double height;};
 struct LittleRampMap {
     explicit LittleRampMap(const runtime::NativeMemory&);
+    LittleRampLayout layout;
     std::vector<MapPiece> pieces;
     unsigned startLine{};
     std::optional<unsigned> at(int column,int row)const;
@@ -86,14 +117,15 @@ enum class Gradient { Constant, Smooth };
 // uninterrupted run of editable road, in either selection direction.
 class ElevationStretch {
 public:
-    explicit ElevationStretch(unsigned segment):anchor_(segment),tip_(segment){}
+    explicit ElevationStretch(unsigned segment,LittleRampLayout layout={}):layout_(layout),anchor_(segment),tip_(segment){}
     bool extend(unsigned segment);
+    unsigned anchor()const{return anchor_;}
     unsigned tip()const{return tip_;}
     unsigned first()const{return order(anchor_)<order(tip_)?anchor_:tip_;}
     unsigned last()const{return order(anchor_)>order(tip_)?anchor_:tip_;}
     unsigned size()const{return order(last())-order(first())+1;}
-    bool contains(unsigned s)const{return order(s)>=order(first())&&order(s)<=order(last());}
-    unsigned pieceAt(unsigned i)const{return (first()+i)%pieceCount;}
+    bool contains(unsigned s)const{return layout_.active(s)&&order(s)>=order(first())&&order(s)<=order(last());}
+    unsigned pieceAt(unsigned i)const{return layout_.pieceAt((layout_.nativeIndex(first())+i)%layout_.count());}
     bool modified(const LittleRampDraft&)const;
     bool hasPins(const LittleRampDraft&)const;
     void unpinAll(LittleRampDraft&)const;
@@ -115,9 +147,12 @@ public:
 private:
     // The uninterrupted road begins after the landing and ends before
     // takeoff. The file's piece 44 / 1 boundary is an ordinary join.
-    static unsigned order(unsigned s){return (s+pieceCount-landingSegment-1)%pieceCount;}
+    unsigned order(unsigned s)const{
+        return (layout_.nativeIndex(s)+layout_.count()-layout_.nativeIndex(landingSegment)-1)%layout_.count();
+    }
     unsigned distanceTo(unsigned segment)const;
     LittleRampDraft::Point atDistance(unsigned distance)const;
+    LittleRampLayout layout_;
     unsigned anchor_,tip_;
 };
 // The draft contains only elevation adjustments. All geometry comes from the

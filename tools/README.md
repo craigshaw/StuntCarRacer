@@ -53,7 +53,7 @@ Copy-Item tools/replay/tracks/little-ramp-raised.txt analysis/little-ramp-protot
 .\scripts\start-native-race.ps1 -TrackDraft .\analysis\little-ramp-prototype\my-little-ramp.txt
 ```
 
-1. Click **Edit Draft** or press **E**. Click any of the 44 pieces on the
+1. Click **Edit Draft** or press **E**. Click a piece on the
    16×16 map or use **PgUp / PgDn** to follow the course. The lower panel
    shows the selected piece’s grid cell, type and elevation profile.
 2. Select a teal road piece. The graph follows the map from left
@@ -76,8 +76,27 @@ Copy-Item tools/replay/tracks/little-ramp-raised.txt analysis/little-ramp-protot
    stretch and point. **Back** leaves the editor and discards edits since
    the last test.
 
-For the whole road, click **J5** after the landing and **Shift-click F9**
+#### Move the bottom straight
+
+Click **Move straight ↑** above the map, press **M** in the editor or click
+the left stick. The start line moves from **K16** to **K15**. The right
+bend moves up one square. The left bend also moves one square right to
+meet the diagonal. The jump and upper circuit stay in place.
+
+The shorter layout omits the original P11, D16 and C12 pieces. It keeps
+their edits in the draft and keeps the original piece numbers for the
+remaining road. Each new join takes the entry height of the next piece.
+Try selecting **K15** through **D15** and applying a gradient. **Test Drive**
+starts on the new grid. **Test Jump** steers earlier on the shorter run-up.
+
+Use **Restore straight ↓** or **M** to return to row 16, keeping your edits.
+The move is a single undo step. Both tests save the layout with the draft.
+
+#### Select a stretch
+
+On the original layout, click **J5** after the landing and **Shift-click F9**
 before takeoff. All 41 road pieces share one graph with 366 points.
+The same selection on row 15 spans 38 road pieces and 339 points.
 Selections follow the road around the jump. Try **L3** to **P6** to include
 the top bend and the join between **P3** (piece 44) and **P4** (piece 1).
 Moving either end of that join moves the other. **Apply Gradient** keeps
@@ -190,13 +209,21 @@ decimal offsets, for example `point 27 1 18.1875`. Edits stored on pieces
 height at that point on the descent. Edits on pieces 1–6, 33, 37 and 40–44
 use `little-ramp-v8`. The 44 / 1 join saves as the entry to piece 1. Existing
 exit records at E10 and L3 keep their old numbering for compatibility.
-The runner reads v1–v8 and restores the rounded samples behind old `auto`
-rows. Earlier runners cannot open v8 drafts.
+The shorter layout uses `little-ramp-v9` with `bottom-row 15` after the two
+ramp settings. Restoring row 16 lets the editor save the earliest format
+that supports the remaining edits. The runner reads v1–v9 and restores the
+rounded samples behind old `auto` rows. Earlier runners cannot open v9 drafts.
 With `-TrackDraft`, drive recordings go under `analysis/little-ramp-prototype/drives/`.
 Practice runner drives cannot submit player records.
 
+For row 15, the runner shortens the two repeated straights and removes one
+diagonal from the private Little Ramp record before native initialization.
+The native parser then rebuilds the grid, distances and geometry for 41
+pieces, including the two ramps and gap. Draft keys use the original 44
+piece identities across both layouts.
+
 The draft adjusts the compact height profiles used by both road edges of
-segments 33 and 35 (profiles `0x29` and `0x2a`, runtime addresses `0x1f557`
+the ramps (profiles `0x29` and `0x2a`, runtime addresses `0x1f557`
 and `0x1f563` for the supported pack). The native track builder constructs
 the road from that private copy, including the geometry for the preview.
 For elevation edits, the runner packs the active lap's profiles into the

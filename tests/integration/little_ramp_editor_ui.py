@@ -64,18 +64,21 @@ def run(viewer, pack, folder):
             'little-ramp-v1', f'crest-steps {crest}', f'landing-steps {landing}']
         assert len(list(drives.glob('*-controls.csv'))) == attempts, 'Expected a fresh Practice run'
 
-    def check_jump(previous):
+    def check_jump(previous, moved=False):
         created = set(drives.glob('*-native.csv')) - previous
         assert len(created) == 1, 'Expected one new approach recording'
         with created.pop().open(newline='') as stream:
             rows = list(csv.DictReader(stream))
         # A hidden viewer never has foreground input. The trace ends at handoff.
-        assert len(rows) == 273 and rows[-1]['segment'] == '31'
+        assert (len(rows), rows[-1]['segment']) == ((253, '28') if moved else (273, '31'))
         assert int(rows[-1]['speed']) > 15000 and rows[-1]['off_track'] == '0'
         assert rows[-1]['restarts'] == '0' and rows[-1]['lap_counter'] == '1'
         recording = Path(__file__).parents[1] / 'replays/laps/little-ramp-raised.csv'
         with recording.open(newline='') as stream:
-            expected = list(csv.DictReader(stream))[:len(rows)]
+            expected = list(csv.DictReader(stream))
+        if moved:
+            del expected[194:202]
+        expected = expected[:len(rows)]
         assert [row['controls'] for row in rows] == [row['controls'] for row in expected]
         return rows
 
@@ -695,6 +698,44 @@ def run(viewer, pack, folder):
         assert 'auto 1 ' in draft.read_text()
         press(0x1b)
         press(ord('Z'))
+        press(0x0d)
+        assert draft.read_text() == whole
+
+        # Move the bottom straight while sitting on D16, one of the
+        # omitted cells. Its successor is now D15, still piece 25.
+        press(0x1b)
+        send(0x000f)
+        select_cell(3, 15)
+        click(100, top - 20)
+        send(0x000f)
+        press(ord('G'))
+        send(0x000f)
+        assert height_field(0) == '89.5' and height_field(1) == '90.5'
+        press(0x1b)
+        press(0x0d)
+        moved = draft.read_text()
+        assert moved.splitlines() == ['little-ramp-v9'] + whole.splitlines()[1:3] + ['bottom-row 15'] + whole.splitlines()[3:]
+        press(ord('R'))
+        press(0x1b)
+        press(ord('Z'))
+        press(0x0d)
+        assert draft.read_text() == whole
+        press(0x1b)
+        press(ord('Y'))
+        send(0x000f)
+        drag_cells((10, 14), (3, 14))  # K15 to D15, eight pieces
+        press(ord('G'))
+        send(0x000f)
+        assert height_field(0) == '81.5' and height_field(1) == '90.5'
+        height_field(1, '89.5')
+        press(0x0d)
+        previous = set(drives.glob('*-native.csv'))
+        press(ord('J'))
+        check_jump(previous, moved=True)
+        assert 'point 25 1 48.5\n' in draft.read_text()
+        press(0x1b)
+        press(ord('Z'))
+        press(ord('M'))
         press(0x0d)
         assert draft.read_text() == whole
         # Hidden windows receive no timed driving frames. Repeated key

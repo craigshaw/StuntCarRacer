@@ -72,6 +72,7 @@ void LittleRampMapView::draw(HDC dc,RECT bounds,const LittleRampMap& map,const E
     };
     rectangle(dc,bounds,asphalt);
     for(unsigned i=0;i<map.pieces.size();++i){
+        if(!map.layout.active(i))continue;
         const auto background=i==selected?RGB(141,76,38):stretch.contains(i)?RGB(93,63,40):i==hover?RGB(71,93,109):
             editableSegment(i)?RGB(35,91,89):RGB(38,53,66);
         rectangle(dc,tile(map.pieces[i]),background);
@@ -88,6 +89,7 @@ void LittleRampMapView::draw(HDC dc,RECT bounds,const LittleRampMap& map,const E
     };
     const int width=std::max(5,cell_*2/5);
     for(unsigned i=0;i<map.pieces.size();++i){
+        if(!map.layout.active(i))continue;
         const auto& piece=map.pieces[i];
         const auto colour=stretch.contains(i)?honey:editableSegment(i)?teal:RGB(197,213,221);
         std::vector<POINT> path;
@@ -99,6 +101,7 @@ void LittleRampMapView::draw(HDC dc,RECT bounds,const LittleRampMap& map,const E
         line(dc,path,width,colour);
     }
     for(unsigned i=0;i<map.pieces.size();++i){
+        if(!map.layout.active(i))continue;
         const auto rect=tile(map.pieces[i]);
         const LONG x=rect.left+cell_/2,y=rect.top+cell_/2;
         const auto& piece=map.pieces[i];

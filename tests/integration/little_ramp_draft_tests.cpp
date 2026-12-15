@@ -896,6 +896,40 @@ void localRoadEdits(const fs::path& pack,const fs::path& out){
     check(diagonal.size()==8&&paint({{13,5},{10,8},{9,7},{10,8},{10,9},{13,12}})==diagonal,
           "Fast diagonal or backtracking lost a square");
     const auto direct=draw(diagonal,0);
+    // Hold M7 and M12 on the fitted road while pulling K9. The grid
+    // coordinates survive renumbering when an intermediate turn changes.
+    const auto previewRace=buildLittleRampDraft(pack,direct);
+    const LittleRampMap preview(*previewRace.memory,direct.layout);
+    const auto grip=preview.at(10,8).value();
+    for(bool reverse:{false,true}){
+        ElevationStretch span(preview.at(13,reverse?12:5).value(),direct.layout);
+        span.extend(preview.at(13,reverse?5:12).value());
+        const auto fixed=std::vector<GridCell>{diagonal[6],diagonal[3],diagonal[1]};
+        const auto choices=pointMoves(preview,span,grip,fixed);
+        bool tested=false;
+        for(const auto& move:choices){
+            const GridCell target{10+move.offset.column,8+move.offset.row};
+            const auto& tiles=move.layout.road->paths[unsigned(move.run)].tiles;
+            auto pos=tiles.begin();
+            for(const auto cell:{diagonal.front(),diagonal[1],target,diagonal[6],diagonal.back()}){
+                pos=std::find_if(pos,tiles.end(),[&](const auto& t){return t.cell==cell;});
+                check(pos!=tiles.end(),"A move missed a fixed join or reordered preview points");
+                ++pos;
+            }
+            if(!(target==GridCell{9,8}))continue;
+            const auto anchor=reverse?12:5,tip=reverse?5:12;
+            ElevationStretch original(map.at(13,anchor).value(),map.layout);
+            original.extend(map.at(13,tip).value());
+            const auto refined=reshapeStretch(shortRoad,map,original,move);
+            ElevationStretch shown(reverse?move.last:move.first,move.layout);
+            shown.extend(reverse?move.first:move.last);
+            const auto changed=verify(race,map,original,refined,shown);
+            check(changed.at(13,anchor)==shown.anchor()&&changed.at(13,tip)==shown.tip()&&changed.at(9,8),
+                  "Refinement moved an endpoint or lost the direction of the stroke");
+            tested=true;
+        }
+        check(tested,"Missing J9 destination between two fixed controls");
+    }
     check(roadJoins(shortRoad,map,{}).empty()&&roadJoins(shortRoad,map,{diagonal.front()}).empty(),
           "Offered a join before drawing a line");
     for(bool reverse:{false,true}){

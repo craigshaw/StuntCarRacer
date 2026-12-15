@@ -369,6 +369,7 @@ struct Link {
     unsigned from,to;
     char code;
     Occupied used;
+    unsigned lastCell;
 };
 const std::vector<Link>& links(){
     static const auto all=[]{
@@ -379,7 +380,7 @@ const std::vector<Link>& links(){
                 path.cursor={x,y};path.heading=h;path.tiles.clear();
                 Occupied used;
                 if(append(path,RoadRun::ToJump,code,0,used))
-                    result.push_back({state({x,y},h),state(path.cursor,path.heading),code,used});
+                    result.push_back({state({x,y},h),state(path.cursor,path.heading),code,used,index(path.tiles.back().cell)});
             }
         }
         return result;
@@ -392,10 +393,12 @@ struct Route {
     std::string codes;
 };
 using Routes=std::vector<Route>;
-struct Step {unsigned to;int cost;char code;};
+struct Step {unsigned to;int cost;char code;unsigned lastCell{};};
 using Graph=std::vector<std::vector<Step>>;
-Routes connections(const Graph& graph,unsigned start,bool backwards){
-    Routes routes(states);
+Routes connections(const Graph& graph,unsigned start,bool backwards,const std::vector<unsigned>& via={}){
+    // Track how many controls each path has visited, so a shortcut can't
+    // displace a valid path through a required square at the same heading.
+    Routes routes(states*(via.size()+1));
     using Visit=std::pair<int,unsigned>;
     std::priority_queue<Visit,std::vector<Visit>,std::greater<Visit>> queue;
     routes[start].cost=0;
@@ -404,12 +407,21 @@ Routes connections(const Graph& graph,unsigned start,bool backwards){
         const auto [cost,from]=queue.top();
         queue.pop();
         if(cost!=routes[from].cost)continue;
-        for(auto step:graph[from]){
-            auto& next=routes[step.to];
+        const auto at=from%states;
+        for(auto step:graph[at]){
+            unsigned count=from/states;
+            if(count<via.size()){
+                const auto first=(backwards?step.to:at)/8;
+                const auto visit=[&](unsigned cell){if(count<via.size()&&cell==via[count])++count;};
+                visit(backwards?step.lastCell:first);
+                if(first!=step.lastCell)visit(backwards?first:step.lastCell);
+            }
+            const auto to=count*states+step.to;
+            auto& next=routes[to];
             if(next.cost<=cost+step.cost)continue;
             next.cost=cost+step.cost;
             next.codes=backwards?step.code+routes[from].codes:routes[from].codes+step.code;
-            queue.push({next.cost,step.to});
+            queue.push({next.cost,to});
         }
     }
     return routes;
@@ -521,8 +533,8 @@ std::vector<RoadMove> roadMoves(const LittleRampMap& map,const ElevationStretch&
     for(const auto& link:links()){
         if((link.used.cells&blocked.cells).any()||(link.used.vertices&blocked.vertices).any())continue;
         const int cost=original[link.from]==link.code?1:link.code=='S'||link.code=='D'?6:18;
-        forward[link.from].push_back({link.to,cost,link.code});
-        reverse[link.to].push_back({link.from,cost,link.code});
+        forward[link.from].push_back({link.to,cost,link.code,link.lastCell});
+        reverse[link.to].push_back({link.from,cost,link.code,link.lastCell});
     }
     const auto prefix=connections(forward,entry,false),suffix=connections(reverse,exit,true);
     // A rigid translation is preferred. A different entry/exit curve
@@ -652,7 +664,8 @@ std::optional<RoadMove> reconnect(const LittleRampMap& map,const ElevationStretc
 }
 }
 
-std::vector<RoadMove> pointMoves(const LittleRampMap& map,const ElevationStretch& stretch,unsigned grip){
+std::vector<RoadMove> pointMoves(const LittleRampMap& map,const ElevationStretch& stretch,unsigned grip,
+                                 const std::vector<GridCell>& controls){
     std::vector<RoadMove> result;
     const auto& layout=map.layout;
     if(!stretch.contains(grip)||grip==stretch.first()||grip==stretch.last())return result;
@@ -667,22 +680,32 @@ std::vector<RoadMove> pointMoves(const LittleRampMap& map,const ElevationStretch
     unsigned g=a+1;
     while(g+1<b&&!(tiles[g].cell==origin))++g;
     if(g+1>=b)return result;
+    std::vector<unsigned> before,after;
+    for(unsigned i=a;i<b;++i){
+        if(i==g||std::find(controls.begin(),controls.end(),tiles[i].cell)==controls.end())continue;
+        (i<g?before:after).push_back(index(tiles[i].cell));
+    }
+    std::reverse(after.begin(),after.end());
     const auto& blocked=section->blocked;
     const auto entry=section->entry,exit=section->exit;
     Graph forward(states),reverse(states);
     for(const auto& link:links()){
         if((link.used.cells&blocked.cells).any()||(link.used.vertices&blocked.vertices).any())continue;
         const int cost=section->original[link.from]==link.code?5:(link.code=='S'||link.code=='D'?10:26);
-        forward[link.from].push_back({link.to,cost,link.code});
-        reverse[link.to].push_back({link.from,cost,link.code});
+        forward[link.from].push_back({link.to,cost,link.code,link.lastCell});
+        reverse[link.to].push_back({link.from,cost,link.code,link.lastCell});
     }
-    const auto prefix=connections(forward,entry,false),suffix=connections(reverse,exit,true);
+    const auto prefix=connections(forward,entry,false,before),suffix=connections(reverse,exit,true,after);
     std::array<Route,256> best;
     // Any link on the new road can pass through the handle, including
     // the second half of a turn. Reject joins that cross or double back.
     for(unsigned from=0;from<states;++from)for(const auto& step:forward[from]){
-        const auto& p=prefix[from];
-        const auto& q=suffix[step.to];
+        // A two-cell bend may carry both the grip and a neighbouring pin.
+        const bool entryPin=!before.empty()&&before.back()==from/8;
+        const bool exitPin=!after.empty()&&after.back()==step.lastCell;
+        if((entryPin&&exitPin)||((entryPin||exitPin)&&from/8==step.lastCell))continue;
+        const auto& p=prefix[(before.size()-entryPin)*states+from];
+        const auto& q=suffix[(after.size()-exitPin)*states+step.to];
         const int cost=p.cost+step.cost+q.cost;
         if(cost>=Route::unreachable)continue;
         auto check=start(layout,run);

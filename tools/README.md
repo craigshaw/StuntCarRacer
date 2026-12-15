@@ -94,11 +94,19 @@ in either direction.
 - To compare endings, release on an empty square. Hover over green dots
   to preview each route, then click one to finish. You can also drag from
   the white square to continue. Drag back over your line to erase it.
-  **Backspace** or right-click removes one square. **C** clears the line.
+  While drawing, **Backspace** or right-click removes one square. **C** clears the line.
 - **Exact match** follows every painted square. **Rounded corners** stays
   within one square of your line. **Wider turns** allows up to two squares,
-  including where you join a fixed bend. Blue dots show your original line
+  including where you join a fixed bend. Small blue squares show your line
   when the fit changes it.
+- Once the road reconnects, click the gold road between the two fixed
+  squares to add a white control point. You can also drag directly from
+  the gold road. Blue dots show available destinations while you hold the
+  mouse down. The other points stay fixed as the map and 3D preview update.
+- Release on a blue dot to keep the new shape. An invalid drop leaves the
+  previous shape intact. Right-click a point to remove it without moving
+  the road. **Step back** (**Backspace** or **Z**) undoes each refinement
+  before removing squares from the original stroke.
 - Press **Enter** to apply or **Esc** to cancel. The new section stays
   selected for elevation edits. **Z** undoes the edit and **Y** redoes it.
   **Test Drive** drives the new route and saves it to your open draft.

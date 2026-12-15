@@ -958,6 +958,47 @@ def run(viewer, pack, folder):
         press(ord('Z'))
         press(ord('D'))
         send(0x000f)
+        # Add two fixed points on the preview and one movable point.
+        # With O12 held, M8 can move to L8 but cannot move to N8.
+        paint_line((15, 3), (12, 6), (12, 9), (15, 12))
+        for point in ((14, 4), (14, 11), (12, 7)):
+            paint_line(point, point)
+        paint_line((15, 3), (10, 5))  # The end square stays fixed.
+        paint_line((12, 7), (13, 7))  # Invalid drop leaves M8 in place.
+        send(0x201, 1, square(12, 7))
+        send(0x200, 1, square(11, 7))
+        send(0x000f)
+        press(0x0d)  # Cannot apply mid-drag.
+        send(0x202, 0, square(11, 7))
+        send(0x000f)
+        press(0x08)  # Restore M8, including all three control points.
+        send(0x204, 0, square(14, 11))  # Release O12 with a right-click.
+        send(0x000f)
+        paint_line((12, 7), (13, 7))
+        assert draft.read_text() == drawn
+        press(0x0d)  # Apply the whole refined drawing as one edit.
+        assert draft.read_text() == drawn
+        press(0x0d)
+        refined = draft.read_text()
+        assert 'to-grid DDrRSRLlrSSSSRSS\n' in refined and '\nbank ' in refined
+        press(0x1b)
+        press(ord('Z'))
+        press(0x0d)
+        assert draft.read_text() == whole
+        press(0x1b)
+        press(ord('D'))
+        send(0x000f)
+        paint_line((15, 12), (12, 9), (12, 6), (15, 3))
+        send(0x201, 1, square(12, 7))  # Pull the road directly, then cancel.
+        send(0x200, 1, square(11, 7))
+        send(0x000f)
+        press(0x1b)
+        send(0x202, 0, square(11, 7))
+        press(0x0d)
+        assert draft.read_text() == whole
+        press(0x1b)
+        press(ord('D'))
+        send(0x000f)
         paint_line((15, 12), (12, 9), (12, 6), (15, 3))
         press(0x08)  # Step back, clear, then cancel during a new stroke.
         press(ord('C'))

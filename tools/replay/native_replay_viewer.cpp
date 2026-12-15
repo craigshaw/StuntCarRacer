@@ -187,15 +187,39 @@ struct ReshapeEdit {
     std::wstring error;
 };
 struct DrawEdit {
+    struct Change {
+        scr::replay::DrawnRoad road;
+        std::vector<GridCell> points;
+    };
+    struct PointDrag {
+        GridCell start;
+        std::vector<scr::replay::RoadMove> moves;
+        std::unique_ptr<DraftView> preview;
+        std::optional<ElevationStretch> selection;
+        bool invalid{};
+    };
     std::vector<GridCell> stroke;
     std::vector<scr::replay::RoadJoin> joins;
+    std::vector<GridCell> points;
+    std::vector<Change> history;
+    std::optional<PointDrag> drag;
     std::size_t active{};
     std::optional<GridCell> hover;
     bool dragging{};
     std::unique_ptr<DraftView> preview;
     std::wstring error;
     bool connected()const{return preview&&joins[active].cell==stroke.back();}
-    bool ready()const{return !dragging&&error.empty()&&connected();}
+    bool ready()const{return !dragging&&!drag&&error.empty()&&connected();}
+    auto& road(){return joins[active].road;}
+    bool hasPoint(GridCell cell)const{return std::find(points.begin(),points.end(),cell)!=points.end();}
+    std::optional<unsigned> interior(std::optional<GridCell> cell)const{
+        if(!ready()||!cell)return {};
+        const auto piece=preview->map.at(cell->column,cell->row);
+        const auto& span=joins[active].road.selection;
+        if(!piece||!span.contains(*piece)||*piece==span.first()||*piece==span.last())return {};
+        return piece;
+    }
+    void remember(){history.push_back({road(),points});}
     void reject(const std::wstring& reason){
         preview.reset();
         joins.clear();
@@ -757,9 +781,89 @@ private:
             edit.reject(std::wstring(reason.begin(),reason.end()));
         }
     }
+    void beginDrawPoint(HWND window,GridCell cell,unsigned piece){
+        auto& edit=*drawing_;
+        auto& drag=edit.drag.emplace();
+        drag.start=cell;
+        edit.hover=cell;
+        drag.moves=scr::replay::pointMoves(edit.preview->map,edit.road().selection,piece,edit.points);
+        // Returning exactly to the grey road would leave no edit to apply.
+        if(!drag.moves.empty()){
+            const auto run=drag.moves.front().run;
+            const auto original=scr::replay::roadCodes(editor_->values.layout,run);
+            drag.moves.erase(std::remove_if(drag.moves.begin(),drag.moves.end(),[&](const auto& move){
+                return scr::replay::roadCodes(move.layout,run)==original;
+            }),drag.moves.end());
+        }
+        SetCapture(window);
+        InvalidateRect(window,nullptr,FALSE);
+    }
+    void dragDrawPoint(HWND window,std::optional<GridCell> cell,bool release){
+        auto& edit=*drawing_;
+        auto& drag=*edit.drag;
+        if(!(cell==edit.hover)){
+            edit.hover=cell;
+            edit.error.clear();
+            drag.preview.reset();
+            drag.selection.reset();
+            drag.invalid=!(cell==drag.start);
+            if(cell&&drag.invalid)for(const auto& move:drag.moves){
+                if(!(move.offset==GridCell{cell->column-drag.start.column,cell->row-drag.start.row}))continue;
+                try{
+                    // Always resample the original grade. Moving a point back
+                    // and forth must not repeatedly round the intermediate road.
+                    const auto& map=editor_->map;
+                    const auto endpoint=[&](GridCell c){return map.at(c.column,c.row).value();};
+                    ElevationStretch source(endpoint(edit.stroke.front()),map.layout);
+                    source.extend(endpoint(edit.stroke.back()));
+                    const bool forward=source.anchor()==source.first();
+                    auto draft=scr::replay::reshapeStretch(editor_->values,map,source,move);
+                    drag.preview=std::make_unique<DraftView>(options_.assetPack,std::move(draft));
+                    drag.selection.emplace(forward?move.first:move.last,move.layout);
+                    drag.selection->extend(forward?move.last:move.first);
+                    drag.invalid=false;
+                }catch(const std::exception& e){
+                    const std::string reason=e.what();
+                    edit.error.assign(reason.begin(),reason.end());
+                }
+                break;
+            }
+            InvalidateRect(window,nullptr,FALSE);
+        }
+        SetCursor(LoadCursorW(nullptr,drag.invalid?IDC_NO:IDC_SIZEALL));
+        if(!release)return;
+        if(cell&&!drag.invalid){
+            const auto point=std::find(edit.points.begin(),edit.points.end(),drag.start);
+            if(drag.preview||point==edit.points.end()){
+                edit.remember();
+                if(point==edit.points.end())edit.points.push_back(*cell);
+                else *point=*cell;
+                if(drag.preview){
+                    edit.preview=std::move(drag.preview);
+                    edit.road()={edit.preview->values,*drag.selection,0};
+                }
+            }
+        }
+        edit.drag.reset();
+        edit.error.clear();
+        ReleaseCapture();
+        InvalidateRect(window,nullptr,FALSE);
+    }
+    void removeDrawPoint(HWND window,POINT mouse){
+        auto& edit=*drawing_;
+        if(!edit.ready()){drawAction(window,EditAction::RemovePiece);return;}
+        const auto cell=mapView_.cellAt(mouse);
+        if(!cell)return;
+        const auto point=std::find(edit.points.begin(),edit.points.end(),*cell);
+        if(point!=edit.points.end()){
+            edit.remember();
+            edit.points.erase(point);
+            InvalidateRect(window,nullptr,FALSE);
+        }else if(edit.history.empty())drawAction(window,EditAction::RemovePiece);
+    }
     void drawAction(HWND window,EditAction action){
         auto& edit=*drawing_;
-        if(edit.dragging&&action!=EditAction::Cancel)return;
+        if((edit.dragging||edit.drag)&&action!=EditAction::Cancel)return;
         switch(action){
         case EditAction::Apply:
             if(!edit.ready())return;
@@ -767,7 +871,7 @@ private:
                 const auto before=editor_->values;
                 editor_=std::move(edit.preview);
                 recordEdit(before);
-                stretch_=edit.joins[edit.active].road.selection;
+                stretch_=edit.road().selection;
                 selectedSegment_=stretch_.tip();
                 selectedPoint_=scr::replay::centrePoint(selectedSegment_);
             }
@@ -778,6 +882,15 @@ private:
             break;
         case EditAction::ClearRoad:drawing_.emplace();break;
         case EditAction::RemovePiece:
+            if(!edit.history.empty()){
+                auto& change=edit.history.back();
+                if(!(edit.preview->values==change.road.draft))
+                    edit.preview=std::make_unique<DraftView>(options_.assetPack,change.road.draft);
+                edit.road()=std::move(change.road);
+                edit.points=std::move(change.points);
+                edit.history.pop_back();
+                break;
+            }
             if(!edit.stroke.empty())edit.stroke.pop_back();
             previewStroke();
             break;
@@ -789,7 +902,9 @@ private:
     void beginStroke(HWND window,POINT mouse){
         auto& edit=*drawing_;
         const auto cell=mapView_.cellAt(mouse);
-        if(!cell)return;
+        if(!cell||edit.drag||edit.dragging)return;
+        if(const auto piece=edit.interior(cell)){beginDrawPoint(window,*cell,*piece);return;}
+        if(edit.ready()&&(*cell==edit.stroke.front()||*cell==edit.stroke.back()))return;
         const auto part=mapView_.hit(editor_->map,mouse);
         const bool resume=!edit.stroke.empty()&&edit.stroke.back()==*cell;
         if(const auto join=edit.joinAt(cell);join&&!resume&&!edit.connected()){
@@ -808,6 +923,8 @@ private:
                 return;
             }
             edit.stroke.clear();
+            edit.points.clear();
+            edit.history.clear();
         }
         edit.dragging=true;
         edit.hover=cell;
@@ -819,8 +936,9 @@ private:
     void traceStroke(HWND window,POINT mouse,bool release){
         auto& edit=*drawing_;
         const auto cell=mapView_.cellAt(mouse);
+        if(edit.drag){dragDrawPoint(window,cell,release);return;}
         const auto join=edit.dragging||edit.connected()?std::nullopt:edit.joinAt(cell);
-        if(cell)SetCursor(LoadCursorW(nullptr,join?IDC_HAND:IDC_CROSS));
+        if(cell)SetCursor(LoadCursorW(nullptr,edit.interior(cell)?IDC_SIZEALL:join?IDC_HAND:IDC_CROSS));
         else for(auto rect:editButtons_)if(PtInRect(&rect,mouse))SetCursor(LoadCursorW(nullptr,IDC_HAND));
         if(!release&&cell==edit.hover)return;
         if(cell&&!edit.hover){
@@ -1249,10 +1367,12 @@ private:
     }
     void paintDrawing(HDC dc,RECT client){
         const auto& edit=*drawing_;
-        const bool ready=edit.ready(),empty=edit.stroke.empty(),invalid=!edit.error.empty();
+        const auto& drag=edit.drag;
+        const bool ready=edit.ready(),empty=edit.stroke.empty(),invalid=drag?drag->invalid:!edit.error.empty();
         const auto* join=edit.preview?&edit.joins[edit.active]:nullptr;
         const bool suggesting=join&&!edit.connected();
-        const auto& shown=join?*edit.preview:*editor_;
+        const auto& shown=drag&&drag->preview?*drag->preview:join?*edit.preview:*editor_;
+        const auto* selection=drag&&drag->selection?&*drag->selection:join?&join->road.selection:nullptr;
         const auto ink=rgb(237,234,226),muted=rgb(167,184,196),gold=rgb(255,186,96),teal=rgb(99,207,192);
         const int right=client.right-32,top=102,left=44;
         const int cell=std::max(1L,std::min(client.right-416,client.bottom-176)/16);
@@ -1262,8 +1382,12 @@ private:
         text(dc,{30,7,right-260,40},L"Draw road",titleFont_,ink);
         std::wstring status=L"Little Ramp   ·   ";
         if(empty)status+=L"Drag from road to road";
-        else status+=name(edit.stroke.front())+L"  →  "+name(edit.stroke.back())+L"    ·    "+
-            std::to_wstring(edit.stroke.size())+L" squares";
+        else{
+            status+=name(edit.stroke.front())+L"  →  "+name(edit.stroke.back())+L"    ·    ";
+            const auto count=edit.points.size()+(drag&&!drag->invalid&&!edit.hasPoint(drag->start));
+            if(count)status+=std::to_wstring(count)+(count==1?L" control point":L" control points");
+            else status+=std::to_wstring(edit.stroke.size())+L" squares";
+        }
         text(dc,{32,35,right-252,60},status,smallFont_,muted);
         editButton(dc,EditAction::Apply,{right-238,14,right-104,51},L"Apply road",ready,ready);
         editButton(dc,EditAction::Cancel,{right-96,14,right,51},L"Cancel");
@@ -1275,14 +1399,25 @@ private:
             text(dc,{6,y,left-6,y+cell},std::to_wstring(i+1),smallFont_,
                  edit.hover&&edit.hover->row==i?gold:muted,centre);
         }
-        mapView_.draw(dc,{left,top,left+side,top+side},shown.map,join?&join->road.selection:nullptr,
+        mapView_.draw(dc,{left,top,left+side,top+side},shown.map,selection,
                       scr::replay::roadKeyLimit,{},{},join?&editor_->map:nullptr,
                       suggesting?std::optional{edit.stroke.back()}:std::nullopt);
-        mapView_.drawStroke(dc,edit.stroke,edit.hover,join!=nullptr,join&&!join->road.tolerance,invalid);
-        if(join&&!ready)mapView_.drawJoins(dc,edit.joins,edit.active);
+        if(!drag&&edit.history.empty())
+            mapView_.drawStroke(dc,edit.stroke,edit.hover,join!=nullptr,join&&!join->road.tolerance,invalid,ready);
+        if(drag){
+            const auto grip=drag->start,target=edit.hover.value_or(grip);
+            mapView_.drawMoves(dc,edit.preview->map,join->road.selection,drag->moves,grip,
+                               {target.column-grip.column,target.row-grip.row},invalid,false);
+            if(drag->moves.empty())mapView_.drawControls(dc,edit.points,grip,{});
+            else mapView_.drawControls(dc,edit.points,{},grip);
+        }else if(ready){
+            mapView_.drawEnds(dc,shown.map,*selection);
+            mapView_.drawControls(dc,edit.points,edit.interior(edit.hover)?edit.hover:std::nullopt,{});
+        }else if(join)mapView_.drawJoins(dc,edit.joins,edit.active);
         const int row=top+side+14;
-        editButton(dc,EditAction::RemovePiece,{left,row,left+side/2-4,row+38},L"Step back",false,!empty&&!edit.dragging);
-        editButton(dc,EditAction::ClearRoad,{left+side/2+4,row,left+side,row+38},L"Clear line",false,!empty&&!edit.dragging);
+        const bool canChange=!empty&&!edit.dragging&&!drag;
+        editButton(dc,EditAction::RemovePiece,{left,row,left+side/2-4,row+38},L"Step back",false,canChange);
+        editButton(dc,EditAction::ClearRoad,{left+side/2+4,row,left+side,row+38},L"Clear line",false,canChange);
 
         text(dc,{split,top-32,right,top-6},ready?L"New route":join?L"Live preview":L"Current route",buttonFont_,ink);
         text(dc,{split+118,top-32,right,top-6},std::to_wstring(shown.values.layout.count())+L" pieces",
@@ -1291,18 +1426,26 @@ private:
         const int x=split+fit.x,y=top+fit.height+22;
         drawPixels(dc,{x,top,x+fit.width,top+fit.height},shown.preview.pixels(),154);
         std::wstring title,hint,note=L"Draw in either direction. The start line and jump stay fixed.";
-        if(invalid){
+        if(drag){
+            title=invalid?L"No fit here":drag->preview?L"Move to "+name(*edit.hover):L"Point at "+name(drag->start);
+            hint=!edit.error.empty()?edit.error:drag->moves.empty()?
+                L"No room to move this point. Try another square on the road or remove a nearby point.":
+                invalid?L"Drag to a blue dot. Releasing here keeps the previous shape.":
+                L"Drag to a blue dot and release. Both ends and the other white points stay fixed.";
+            note=std::to_wstring(drag->moves.size())+(drag->moves.size()==1?L" available square":L" available squares");
+        }else if(invalid){
             title=L"No join here";
             hint=edit.error;
         }else if(join){
             const auto tolerance=join->road.tolerance;
             const auto fitName=!tolerance?L"Exact match":tolerance==1?L"Rounded corners":L"Wider turns";
             if(ready){
-                title=fitName;
-                hint=!tolerance?L"The gold road follows every painted square. The grey line shows the previous road.":
-                    tolerance==2?L"The gold road needs up to two squares to fit the turns. Blue dots show your line.":
-                    L"Blue dots show your line. The gold road fits the turns within one square of it.";
-                note=options_.trackDraft.empty()?L"New bends bank automatically. Apply this road for this session or draw again.":
+                title=edit.history.empty()?fitName:L"Refine road";
+                hint=edit.points.empty()?L"Click the gold road to add a control point, or drag it straight away. Both square ends stay fixed.":
+                     L"Drag a white point to reshape the road. Click the gold road to add another. Right-click a point to remove it.";
+                note=!edit.history.empty()?L"Step back undoes one change. New bends bank automatically.":
+                     tolerance?L"Blue squares show your original line. Grey shows the old road.":
+                     options_.trackDraft.empty()?L"New bends bank automatically. Apply the road to try it this session.":
                      L"New bends bank automatically. Apply the road, then Test Drive to save.";
             }else{
                 title=(suggesting?L"Join at ":L"Release at ")+name(join->cell);
@@ -1318,7 +1461,7 @@ private:
                 edit.dragging?L"Drag back over the line to erase. Release on a green dot to finish.":
                 L"Drag from the white square to continue. Finish on a green dot.";
         }
-        text(dc,{split,y,right,y+35},title,titleFont_,invalid?rgb(255,130,117):ready?gold:join?rgb(145,245,149):ink);
+        text(dc,{split,y,right,y+35},title,titleFont_,invalid?rgb(255,130,117):ready||drag?gold:join?rgb(145,245,149):ink);
         text(dc,{split,y+42,right,y+121},hint,bodyFont_,muted,DT_LEFT|DT_WORDBREAK);
         text(dc,{split,y+125,right,y+192},note,smallFont_,teal,DT_LEFT|DT_WORDBREAK);
         text(dc,{split,client.bottom-85,right,client.bottom-57},L"Backspace   Step back       C   Clear line",smallFont_,muted);
@@ -1784,7 +1927,7 @@ private:
             if(paused_)InvalidateRect(window,nullptr,FALSE);
             return 0;
         case WM_RBUTTONDOWN:{
-            if(drawing_){drawAction(window,EditAction::RemovePiece);return 0;}
+            if(drawing_){removeDrawPoint(window,{short(LOWORD(l)),short(HIWORD(l))});return 0;}
             if(reshape_){finishReshape(window,false);return 0;}
             if(roadEdit_){roadAction(window,EditAction::RemovePiece);return 0;}
             if(draggingCorner_){finishCornerDrag(window);return 0;}
@@ -1893,11 +2036,16 @@ private:
             }else if(dragging_){seek(int(short(LOWORD(l))));InvalidateRect(window,nullptr,FALSE);}
             return 0;
         case WM_MOUSELEAVE:
-            if(drawing_)drawing_->hover.reset();
+            if(drawing_&&!drawing_->drag)drawing_->hover.reset();
             hoveredCorner_.reset();
             hoveredSegment_.reset();hoveredPoint_.reset();hoveredTool_.reset();InvalidateRect(window,nullptr,FALSE);return 0;
         case WM_CAPTURECHANGED:
             pendingMove_.reset();
+            if(drawing_&&drawing_->drag){
+                drawing_->drag.reset();
+                drawing_->error.clear();
+                InvalidateRect(window,nullptr,FALSE);
+            }
             if(drawing_&&drawing_->dragging){
                 drawing_->dragging=false;
                 drawing_->reject(L"Drawing interrupted. Drag from the last square to continue.");
@@ -1913,7 +2061,7 @@ private:
             dragging_=false;return 0;
         case WM_LBUTTONUP:{
             const POINT release{int(short(LOWORD(l))),int(short(HIWORD(l)))};
-            if(drawing_){if(drawing_->dragging)traceStroke(window,release,true);return 0;}
+            if(drawing_){if(drawing_->dragging||drawing_->drag)traceStroke(window,release,true);return 0;}
             if((reshape_&&reshape_->dragging)||(selecting_&&startDirectMove(window,release))){
                 dragRoad(window,release,true);
                 return 0;

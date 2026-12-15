@@ -283,7 +283,7 @@ void LittleRampMapView::draw(HDC dc,RECT bounds,const LittleRampMap& map,const E
 }
 
 void LittleRampMapView::drawStroke(HDC dc,const std::vector<GridCell>& stroke,std::optional<GridCell> hover,
-                                   bool preview,bool exact,bool invalid)const{
+                                   bool preview,bool exact,bool invalid,bool finished)const{
     const auto frame=[&](GridCell c,COLORREF colour,int width){
         const auto x=bounds_.left+c.column*cell_,y=bounds_.top+c.row*cell_;
         RECT r{x+1,y+1,x+cell_,y+cell_};
@@ -309,11 +309,33 @@ void LittleRampMapView::drawStroke(HDC dc,const std::vector<GridCell>& stroke,st
         line(dc,path,std::max(6,cell_/3+4),asphalt);
         line(dc,path,std::max(3,cell_/3),colour);
     }
-    if(!stroke.empty()){
+    if(!finished&&!stroke.empty()){
         frame(stroke.front(),honey,3);
         frame(stroke.back(),invalid?colour:RGB(255,255,255),3);
     }
     if(hover&&!preview)frame(*hover,RGB(255,255,255),2);
+}
+void LittleRampMapView::drawControls(HDC dc,const std::vector<GridCell>& points,std::optional<GridCell> hover,
+                                     std::optional<GridCell> moving)const{
+    const auto brush=SelectObject(dc,GetStockObject(DC_BRUSH));
+    const auto pen=SelectObject(dc,GetStockObject(NULL_PEN));
+    const auto mark=[&](GridCell c,bool add){
+        const int x=bounds_.left+c.column*cell_+cell_/2,y=bounds_.top+c.row*cell_+cell_/2;
+        const int r=std::clamp(cell_/4,4,8);
+        const auto circle=[&](int radius,COLORREF colour){
+            SetDCBrushColor(dc,colour);
+            Ellipse(dc,x-radius,y-radius,x+radius+1,y+radius+1);
+        };
+        circle(r+2,asphalt);
+        circle(r,c==hover?RGB(164,223,255):RGB(255,255,255));
+        if(add){
+            rectangle(dc,{x-r+2,y-1,x+r-1,y+2},asphalt);
+            rectangle(dc,{x-1,y-r+2,x+2,y+r-1},asphalt);
+        }
+    };
+    for(auto c:points)if(!(c==moving))mark(c,false);
+    if(hover&&std::find(points.begin(),points.end(),*hover)==points.end())mark(*hover,true);
+    SelectObject(dc,pen);SelectObject(dc,brush);
 }
 void LittleRampMapView::drawJoins(HDC dc,const std::vector<RoadJoin>& joins,std::size_t active)const{
     const auto brush=SelectObject(dc,GetStockObject(DC_BRUSH));

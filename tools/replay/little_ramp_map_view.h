@@ -10,7 +10,9 @@ public:
               std::optional<unsigned> hover,std::optional<LittleRampDraft::Point> marker,
               const LittleRampMap* original=nullptr,std::optional<GridCell> pen={});
     void drawStroke(HDC,const std::vector<GridCell>&,std::optional<GridCell> hover,
-                    bool preview,bool exact,bool invalid)const;
+                    bool preview,bool exact,bool invalid,bool finished=false)const;
+    void drawControls(HDC,const std::vector<GridCell>&,std::optional<GridCell> hover,
+                      std::optional<GridCell> moving)const;
     void drawJoins(HDC,const std::vector<RoadJoin>&,std::size_t active)const;
     void drawMoves(HDC,const LittleRampMap&,const ElevationStretch&,const std::vector<RoadMove>&,
                    GridCell grip,GridCell delta,bool invalid,bool whole)const;

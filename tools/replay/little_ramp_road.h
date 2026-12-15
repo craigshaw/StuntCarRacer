@@ -58,7 +58,9 @@ struct RoadMove {
 };
 std::vector<RoadMove> roadMoves(const LittleRampMap&,const ElevationStretch&);
 LittleRampDraft moveRoad(const LittleRampDraft&,const LittleRampMap&,const RoadMove&);
-std::vector<RoadMove> pointMoves(const LittleRampMap&,const ElevationStretch&,unsigned grip);
+// Other control points must remain on the route in the same lap order.
+std::vector<RoadMove> pointMoves(const LittleRampMap&,const ElevationStretch&,unsigned grip,
+                                 const std::vector<GridCell>& controls={});
 LittleRampDraft reshapeStretch(const LittleRampDraft&,const LittleRampMap&,const ElevationStretch&,
                                const RoadMove&,std::optional<unsigned> grip={});
 

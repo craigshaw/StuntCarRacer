@@ -813,7 +813,7 @@ def run(viewer, pack, folder):
         press(0x1b)
         press(0x0d)  # Test drive
         pulled = draft.read_text()
-        assert pulled.startswith('little-ramp-v12\n')
+        assert pulled.startswith('little-ramp-v13\n') and '\nbank ' in pulled
         assert 'bottom-row 16\nright-column P\n' in pulled
         assert 'to-jump RLlrSRrDD\n' in pulled
         press(ord('R'))
@@ -919,6 +919,7 @@ def run(viewer, pack, folder):
         press(0x0d)
         drawn = draft.read_text()
         assert 'to-grid DDrRSrlSSlrSRSS\n' in drawn
+        assert drawn.startswith('little-ramp-v13\n') and '\nbank ' in drawn
         press(ord('R'))
         press(0x1b)
         press(ord('Z'))
@@ -991,7 +992,7 @@ def run(viewer, pack, folder):
         assert draft.read_text() == whole
         press(0x0d)
         custom = draft.read_text()
-        assert custom.startswith('little-ramp-v11\n') and 'to-jump SSSSrrr\n' in custom
+        assert custom.startswith('little-ramp-v13\n') and 'to-jump SSSSrrr\n' in custom and '\nbank ' in custom
         press(ord('R'))
         press(0x1b)
         press(ord('Z'))

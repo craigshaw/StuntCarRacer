@@ -57,10 +57,9 @@ struct LittleRampLayout {
 inline constexpr int maximumRampSteps=4,maximumHillSteps=4,hillStepHeight=5;
 // Ground contact is 0x1000 in wheel units. updateWorldPosition caps car Y at 1000.
 inline constexpr int groundHeight=16,maximumHeight=1000;
+inline constexpr int peakBank=19,bankStep=2;
 inline constexpr int legacyHillOffset=maximumHillSteps*hillStepHeight;
 int stockHeight(unsigned segment,unsigned sample);
-std::pair<int,int> centreLimits(unsigned segment,unsigned sample);
-double clampOffset(unsigned segment,unsigned sample,double offset);
 bool elevationSegment(unsigned segment);
 unsigned lastPoint(unsigned segment);
 unsigned centrePoint(unsigned segment);
@@ -77,6 +76,12 @@ struct LittleRampDraft {
     // They shape the road without creating extra orange pins.
     std::map<Point,double> samples;
     LittleRampLayout layout;
+    // Generated cross slopes in lap order. Positive lifts the left edge.
+    // Original banked pieces keep their own native profiles.
+    using Bank=std::array<int,14>;
+    std::map<unsigned,Bank> banks;
+    std::pair<int,int> centreLimits(unsigned segment,unsigned sample)const;
+    double clampOffset(unsigned segment,unsigned sample,double offset)const;
     TrackProfileMode profileMode()const{
         return !layout.moved()&&points.empty()&&samples.empty()?TrackProfileMode::Original:TrackProfileMode::Edited;
     }
@@ -90,7 +95,7 @@ struct LittleRampDraft {
     LittleRampDraft forJumpTest()const;
     bool operator==(const LittleRampDraft& other)const{
         return layout==other.layout&&takeoff==other.takeoff&&landing==other.landing&&
-               points==other.points&&samples==other.samples;
+               points==other.points&&samples==other.samples&&banks==other.banks;
     }
 };
 LittleRampDraft readLittleRampDraft(const std::filesystem::path&);

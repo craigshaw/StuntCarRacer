@@ -292,8 +292,8 @@ void bottomLeftBend(const fs::path& pack,const NativeStartupData& stock,
     const auto legacy=readLittleRampDraft(file);
     check(legacy.height(24,0)==16&&legacy.height(24,4)==8&&legacy.height(28,12)==12,
           "Old draft changed at a banked approach");
-    check(centreLimits(24,0)==std::make_pair(16,1000)&&centreLimits(24,8)==std::make_pair(32,984)&&
-          centreLimits(26,4)==std::make_pair(35,981),"Incorrect centre limits on a banked piece");
+    check(legacy.centreLimits(24,0)==std::make_pair(16,1000)&&legacy.centreLimits(24,8)==std::make_pair(32,984)&&
+          legacy.centreLimits(26,4)==std::make_pair(35,981),"Incorrect centre limits on a banked piece");
     LittleRampDraft hill;
     hill.setHeight(23,0,2);
     hill.setHeight(29,11,4);
@@ -354,7 +354,7 @@ void bottomLeftBend(const fs::path& pack,const NativeStartupData& stock,
     LittleRampDraft extremes;
     for(unsigned s=0;s<44;++s)if(elevationSegment(s)){
         for(unsigned p=0;p<=lastPoint(s);++p)
-            extremes.setHeight(s,p,clampOffset(s,p,p%2?1000:-1000));
+            extremes.setHeight(s,p,extremes.clampOffset(s,p,p%2?1000:-1000));
     }
     const auto seed=buildLittleRampDraft(pack,extremes);
     const auto before=scr::state::trackProgress::readData(*stock.memory);
@@ -794,6 +794,7 @@ void localRoadEdits(const fs::path& pack,const fs::path& out){
         }
         for(unsigned i=0;i<layout.count();++i){
             const auto s=layout.pieceAt(i);
+            check(!changed.pieces[s].bend||changed.pieces[s].banked,"Drawing or reshaping left a flat bend");
             const auto& a=changed.pieces[s].samples.back();
             const auto& b=changed.pieces[layout.next(s)].samples.front();
             check(std::abs(a.x-b.x)<0.01&&std::abs(a.y-b.y)<0.01&&a.elevation==b.elevation,
@@ -1073,6 +1074,58 @@ void reshapeRoad(const fs::path& pack,const fs::path& out){
     check(shifted.layout.bottomUp==1,"Grid did not follow a custom straight");
     (void)move(draft,{15,9},{15,10},{-3,0});
 }
+void automaticBanks(const fs::path& pack){
+    using namespace scr::replay;
+    scr::TrackProgressState camera{};camera.viewX=8;camera.viewZ=8;
+    const auto geometry=[&](const LittleRampDraft& draft){
+        const auto race=buildLittleRampDraft(pack,draft);
+        return scr::state::trackProgress::readData(*race.memory);
+    };
+    // Compare both halves and both approaches of a new 90 degree turn
+    // against the original P14–N16 bank, independent of the centre grade.
+    const auto stock=geometry({});
+    const auto rebuilt=roadLayout({},roadCodes({},RoadRun::ToJump),roadCodes({},RoadRun::ToGrid),ShapedUpper);
+    const auto right=prepareRoad({},RoadRun::ToGrid,rebuilt);
+    const auto level=geometry(right);
+    const auto& tiles=rebuilt.road->paths[1].tiles;
+    for(unsigned i=0;i<4;++i){
+        const auto a=scr::buildDetailedTrackDepth(stock,camera,std::uint8_t(10+i));
+        const auto index=rebuilt.nativeIndex(tiles[tiles.size()-5+i].id);
+        const auto b=scr::buildDetailedTrackDepth(level,camera,std::uint8_t(index));
+        check(a.size()==b.size(),"Incorrect bank approach length");
+        for(unsigned p=0;p<a.size();++p)for(unsigned k:{0u,2u})
+            check(a[p][k].down-a[p][k+1].down==b[p][k].down-b[p][k+1].down,
+                  "Generated bank differs from the original Little Ramp turn");
+    }
+    // Include immediate reversals, a 180-degree left and a 45-degree exit.
+    auto chicane=replaceRoad({},RoadRun::ToJump,"SSRLLRRrDD");
+    const auto& layout=chicane.layout;
+    const auto& path=layout.road->paths[0];
+    const auto banked=geometry(chicane);
+    for(const auto& tile:path.tiles){
+        const auto s=layout.nativeIndex(tile.id);
+        const auto a=scr::buildDetailedTrackDepth(banked,camera,std::uint8_t(s));
+        const auto b=scr::buildDetailedTrackDepth(banked,camera,std::uint8_t(s+1));
+        for(unsigned k:{0u,1u})check(a.back()[3-k].down==b.front()[k].down,"Split seam in generated bank");
+        if(!(scr::loadTrackSegmentConfiguration(banked.track,std::uint8_t(s)).steeringFlags&0x80))continue;
+        const auto& mid=a[a.size()/2];
+        const auto slope=mid[1].down-mid[0].down;
+        check(layout.road->codes[0][tile.step]=='L'?slope<0:slope>0,"Wrong outside edge on a bend");
+        check(-(mid[0].down+mid[1].down)==40,"Banking moved the centre line");
+    }
+    const auto left=path.tiles[5].id;
+    check(chicane.centreLimits(left,4)==std::make_pair(35,981),"Left bend missed the full bank");
+    ElevationStretch stretch(layout.next(16),layout);
+    stretch.extend(layout.previous(31));
+    for(double limit:{16.,1000.}){
+        check(stretch.applyGradient(chicane,limit,limit,Gradient::Constant),"New bank ignored the road height limits");
+        const auto data=geometry(chicane);
+        for(const auto& tile:path.tiles)
+            for(const auto& strip:scr::buildDetailedTrackDepth(data,camera,std::uint8_t(layout.nativeIndex(tile.id))))
+                for(const auto& v:strip)check(-2*v.down>=groundHeight&&-2*v.down<=maximumHeight,
+                                             "Generated bank exceeded the driving range");
+    }
+}
 void buildRoads(const fs::path& pack,const std::vector<ReplayInput>& inputs,const fs::path& out){
     using namespace scr::replay;
     constexpr auto lower=RoadRun::ToJump,upper=RoadRun::ToGrid;
@@ -1150,41 +1203,48 @@ void buildRoads(const fs::path& pack,const std::vector<ReplayInput>& inputs,cons
     const auto layout=drive.layout;
     recovery(race,inputs,out/"custom-recovery.csv",layout.nativeIndex(layout.next(16)),drive.profileMode());
 
-    // The stock recording runs wide on this unbanked bend. Steer toward
-    // the sixth sample ahead and accelerate for the jump. All motion,
-    // timing and wheel contact come from ordinary Practice updates.
-    RaceScene scene;
-    scene.loadNativeState(*race.memory,race.payload,{},drive.profileMode());
-    const LittleRampMap map(*race.memory,layout);
-    std::vector<MapSample> line;
-    for(unsigned i=0;i<layout.count();++i){
-        const auto& points=map.pieces[layout.pieceAt(i)].samples;
-        line.insert(line.end(),points.begin(),points.end());
-    }
-    const auto approach=layout.nativeIndex(layout.previous(layout.previous(jumpApproachSegment)));
-    std::vector<bool> visited(layout.count());
-    for(unsigned tick=0;tick<1000&&!scene.timingStatistics()->completions;++tick){
-        const auto& frame=scene.frames().back();
-        const auto s=segment(frame);
-        visited.at(s)=true;
-        const auto x=frame.pose.worldPosition[0]/8388608.0,y=16-frame.pose.worldPosition[2]/8388608.0;
-        unsigned nearest=0;
-        double distance=100;
-        for(unsigned i=0;i<line.size();++i){
-            const auto d=std::hypot(x-line[i].x,y-line[i].y);
-            if(d<distance){nearest=i;distance=d;}
+    // Keep the old flat-road lap as a compatibility check, then use a
+    // higher cruising speed on the new banked route.
+    std::ofstream(file)<<"little-ramp-v11\ncrest-steps 2\nlanding-steps 0\nbottom-row 16\nright-column P\n"
+                       <<"to-jump SSSSSSSRSrD\nto-grid "<<roadCodes({},upper)<<"\n";
+    const auto flat=readLittleRampDraft(file);
+    check(flat.banks.empty()&&flat.layout==layout&&!drive.banks.empty(),"Legacy custom bends changed on load");
+    const auto lap=[&](const NativeStartupData& start,int cruise){
+        RaceScene scene;
+        scene.loadNativeState(*start.memory,start.payload,{},drive.profileMode());
+        const LittleRampMap map(*start.memory,layout);
+        std::vector<MapSample> line;
+        for(unsigned i=0;i<layout.count();++i){
+            const auto& points=map.pieces[layout.pieceAt(i)].samples;
+            line.insert(line.end(),points.begin(),points.end());
         }
-        const auto& ahead=line[(nearest+6)%line.size()];
-        const auto heading=std::lround(std::atan2(ahead.x-x,y-ahead.y)*65536/(2*std::acos(-1.0)));
-        const auto delta=std::int16_t(heading-frame.pose.yaw);
-        const bool jump=s>=approach&&s<=layout.nativeIndex(36);
-        unsigned controls=frame.forwardSpeed>(jump?16300:10100)?2:1;
-        if(tick>=62)controls|=delta>420?8:delta<-420?4:0;
-        check(scene.stepLive(controls)&&!scene.frames().back().restarts,"Custom Practice lap left the track");
-    }
-    const auto& time=*scene.timingStatistics();
-    check(time.crossings==2&&time.completions==1&&!time.recoveries&&
-          std::all_of(visited.begin(),visited.end(),[](bool b){return b;}),"Incomplete custom Practice lap");
+        const auto approach=layout.nativeIndex(layout.previous(layout.previous(jumpApproachSegment)));
+        std::vector<bool> visited(layout.count());
+        for(unsigned tick=0;tick<1000&&!scene.timingStatistics()->completions;++tick){
+            const auto& frame=scene.frames().back();
+            const auto s=segment(frame);
+            visited.at(s)=true;
+            const auto x=frame.pose.worldPosition[0]/8388608.0,y=16-frame.pose.worldPosition[2]/8388608.0;
+            unsigned nearest=0;
+            double distance=100;
+            for(unsigned i=0;i<line.size();++i){
+                const auto d=std::hypot(x-line[i].x,y-line[i].y);
+                if(d<distance){nearest=i;distance=d;}
+            }
+            const auto& ahead=line[(nearest+6)%line.size()];
+            const auto heading=std::lround(std::atan2(ahead.x-x,y-ahead.y)*65536/(2*std::acos(-1.0)));
+            const auto delta=std::int16_t(heading-frame.pose.yaw);
+            const bool jump=s>=approach&&s<=layout.nativeIndex(36);
+            unsigned controls=frame.forwardSpeed>(jump?16300:cruise)?2:1;
+            if(tick>=62)controls|=delta>420?8:delta<-420?4:0;
+            check(scene.stepLive(controls)&&!scene.frames().back().restarts,"Custom Practice lap left the track");
+        }
+        const auto& time=*scene.timingStatistics();
+        check(time.crossings==2&&time.completions==1&&!time.recoveries&&
+              std::all_of(visited.begin(),visited.end(),[](bool b){return b;}),"Incomplete custom Practice lap");
+    };
+    lap(buildLittleRampDraft(pack,flat),10100);
+    lap(race,12000);
 }
 void longClimbVisibility(const fs::path& pack,const fs::path& out){
     using namespace scr::replay;
@@ -1591,6 +1651,7 @@ int main(int argc,char** argv)try{
     bottomRightBend(argv[1],stock,inputs,out);
     fullRoad(argv[1],inputs,out);
     cornerLayouts(argv[1],inputs,out);
+    automaticBanks(argv[1]);
     buildRoads(argv[1],inputs,out);
     reshapeRoad(argv[1],out);
     localRoadEdits(argv[1],out);

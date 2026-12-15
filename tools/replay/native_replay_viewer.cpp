@@ -280,7 +280,7 @@ struct GradientEdit {
         const auto [s,p]=ends[i];
         const auto base=scr::replay::stockHeight(s,p);
         const auto offset=read(i).value_or(base+before.height(s,p))-base;
-        const auto label=scr::replay::heightLabel(base+scr::replay::clampOffset(s,p,offset+delta));
+        const auto label=scr::replay::heightLabel(base+before.clampOffset(s,p,offset+delta));
         SetWindowTextW(fields[i],label.c_str());
         focus(i);
     }
@@ -564,7 +564,7 @@ private:
             auto next=*dragStart_;
             const auto height=dragScale_.heightAt(hillGraph_,y)+dragCorrection_;
             const auto offset=height-scr::replay::stockHeight(selectedSegment_,selectedPoint_);
-            const auto value=scr::replay::clampOffset(selectedSegment_,selectedPoint_,offset);
+            const auto value=next.clampOffset(selectedSegment_,selectedPoint_,offset);
             if(shapeStretch_)stretch_.shape(next,selectedSegment_,selectedPoint_,value);
             else if(value!=next.height(selectedSegment_,selectedPoint_))next.setHeight(selectedSegment_,selectedPoint_,value);
             preview(next);
@@ -581,7 +581,7 @@ private:
         double heights[2]{};
         for(unsigned i=0;i<2;++i){
             const auto [s,p]=edit.ends[i];
-            const auto [low,high]=scr::replay::centreLimits(s,p);
+            const auto [low,high]=edit.before.centreLimits(s,p);
             const auto value=edit.read(i);
             if(!value||*value<low||*value>high){
                 edit.error=std::wstring(i?L"End":L"Start")+L" height must be between "+
@@ -1020,7 +1020,7 @@ private:
                     if(profile&&GetKeyState(VK_CONTROL)>=0)step=scr::replay::hillStepHeight;
                     else if(profile&&GetKeyState(VK_SHIFT)<0)step=1.0/32;
                     const auto value=before.height(selectedSegment_,selectedPoint_)+(action==EditAction::Raise?step:-step);
-                    next.setHeight(selectedSegment_,selectedPoint_,profile?scr::replay::clampOffset(selectedSegment_,selectedPoint_,value):
+                    next.setHeight(selectedSegment_,selectedPoint_,profile?next.clampOffset(selectedSegment_,selectedPoint_,value):
                                    std::clamp(value,0.0,double(scr::replay::maximumRampSteps)));
                 }
                 preview(next);
@@ -1302,8 +1302,8 @@ private:
                 hint=!tolerance?L"The gold road follows every painted square. The grey line shows the previous road.":
                     tolerance==2?L"The gold road needs up to two squares to fit the turns. Blue dots show your line.":
                     L"Blue dots show your line. The gold road fits the turns within one square of it.";
-                note=options_.trackDraft.empty()?L"Apply this road for this session or draw again. New bends are unbanked.":
-                     L"Apply this road or draw again. Test Drive saves the route. New bends are unbanked.";
+                note=options_.trackDraft.empty()?L"New bends bank automatically. Apply this road for this session or draw again.":
+                     L"New bends bank automatically. Apply the road, then Test Drive to save.";
             }else{
                 title=(suggesting?L"Join at ":L"Release at ")+name(join->cell);
                 hint=edit.connected()?L"Release to finish here, or keep drawing towards another green dot.":
@@ -1375,7 +1375,7 @@ private:
         text(dc,{32,panel+57,right,panel+109},edit.error.empty()?hint:edit.error,bodyFont_,muted,DT_LEFT|DT_WORDBREAK);
         if(!fixed){
             const auto note=edit.whole?L"The jump stays in place. Both ends reconnect automatically.":
-                L"Only the road between the squares can change. New bends are unbanked.";
+                L"Only the road between the squares can change. New bends bank automatically.";
             text(dc,{32,panel+108,right,panel+143},note,smallFont_,muted);
         }
         editButton(dc,EditAction::BuildRoad,{32,panel+157,212,panel+196},L"Lay pieces…  (B)",false,!ready);
@@ -1500,7 +1500,7 @@ private:
         const bool editable=editableSegment(selectedSegment_);
         const auto& draft=editor_->values;
         const auto height=editable?draft.height(selectedSegment_,selectedPoint_):0;
-        const auto [low,high]=hill?scr::replay::centreLimits(selectedSegment_,selectedPoint_):
+        const auto [low,high]=hill?draft.centreLimits(selectedSegment_,selectedPoint_):
                                    std::pair<int,int>{0,scr::replay::maximumRampSteps};
         // Keep a location visible between gestures, including keyboard and pad edits.
         auto marker=hoveredPoint_;

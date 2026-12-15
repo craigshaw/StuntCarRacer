@@ -1,6 +1,7 @@
 #include "little_ramp_road.h"
 #include <algorithm>
 #include <bitset>
+#include <cstdlib>
 #include <deque>
 #include <queue>
 #include <stdexcept>
@@ -240,11 +241,87 @@ LittleRampLayout roadLayout(LittleRampLayout base,const std::string& toJump,cons
 namespace {
 void clearRun(LittleRampDraft& draft,RoadRun run){
     const auto first=run==RoadRun::ToJump?pieceCount:gridLead;
+    draft.banks.erase(draft.banks.lower_bound(first),draft.banks.lower_bound(first+maxPieces*4));
     for(auto* values:{&draft.points,&draft.samples})
         values->erase(values->lower_bound({first,0}),values->lower_bound({first+maxPieces*4,0}));
     for(auto [flag,a,b]:details)if(flag!=Drop&&(flag==LowerBank)==(run==RoadRun::ToJump))
         for(auto* values:{&draft.points,&draft.samples})
             values->erase(values->lower_bound({bankKey+a,0}),values->lower_bound({bankKey+b+1,0}));
+}
+
+// A 45-degree command includes a diagonal extension (descriptor 4).
+// Only the curved part holds the bank. The extension gives it room to roll.
+int turnDirection(const RoadTile& tile,const std::string& codes){
+    switch(tile.properties&15){
+    case 1:case 3:case 6:case 7:
+        return codes[tile.step]=='L'||codes[tile.step]=='l'?-1:1;
+    default:return 0;
+    }
+}
+
+void bankSection(LittleRampDraft& draft,const std::vector<RoadTile>& tiles,const std::string& codes,
+                 unsigned first,unsigned end){
+    // Form one continuous profile including the shared sample at each seam.
+    std::vector<unsigned> starts{0};
+    for(unsigned i=first;i<end;++i)starts.push_back(starts.back()+lastPoint(tiles[i].id));
+    const int length=int(starts.back());
+    std::vector<int> bank(length+1);
+    for(unsigned i=first;i<end;){
+        const int turn=turnDirection(tiles[i],codes);
+        const int a=starts[i-first];
+        ++i;
+        if(!turn)continue;
+        while(i<end&&turnDirection(tiles[i],codes)==turn)++i;
+        const int b=starts[i-first];
+        // Little Ramp's P14–N16 turn rolls from 0 to 16 over the eight
+        // samples before entry, then 18 and 19. Mirror that at the exit.
+        for(int p=std::max(0,a-8);p<=std::min(length,b+8);++p){
+            const int amount=std::min(peakBank,16+bankStep*std::min(p-a,b-p));
+            if(turn*bank[p]>=0)bank[p]=turn*std::max(amount,std::abs(bank[p]));
+            else bank[p]+=turn*amount;
+        }
+    }
+    // Match both edges of the untouched road. At a change of direction,
+    // pass through level and limit roll from both sides of the crossover.
+    const auto before=draft.layout.previous(tiles[first].id),after=draft.layout.next(tiles[end-1].id);
+    bank.front()=draft.banks.count(before)?draft.banks.at(before)[lastPoint(before)]:0;
+    bank.back()=draft.banks.count(after)?draft.banks.at(after)[0]:0;
+    for(int p=1;p<length;++p)if(bank[p-1]*bank[p]<0)bank[p]=0;
+    const auto ease=[&](int p,int neighbour,int distance,int anchor){
+        const int limit=std::abs(bank[neighbour])+bankStep;
+        bank[p]=std::clamp(bank[p],-limit,limit);
+        bank[p]=std::clamp(bank[p],anchor-bankStep*distance,anchor+bankStep*distance);
+    };
+    for(int p=1;p<length;++p)ease(p,p-1,p,bank.front());
+    for(int p=length-1;p>0;--p)ease(p,p+1,length-p,bank.back());
+    for(unsigned i=first;i<end;++i){
+        const auto begin=bank.begin()+starts[i-first],finish=bank.begin()+starts[i-first+1]+1;
+        if(std::any_of(begin,finish,[](int v){return v!=0;}))
+            std::copy(begin,finish,draft.banks[tiles[i].id].begin());
+    }
+}
+
+void bankRoad(LittleRampDraft& draft,const LittleRampDraft& source,RoadRun run,const ElevationStretch* changed){
+    const auto& road=*draft.layout.road;
+    const auto& tiles=road.paths[unsigned(run)].tiles;
+    const auto editable=[&](unsigned s){return s<bankKey&&(!changed||changed->contains(s));};
+    // A local redraw can renumber the entire tail. Transfer the old profiles
+    // by cell before generating any cross slope inside the selected stretch.
+    if(changed&&source.layout.road&&!source.banks.empty()){
+        const auto& old=source.layout.road->paths[unsigned(run)].tiles;
+        for(const auto& t:tiles)if(t.id<bankKey&&!editable(t.id)){
+            const auto it=std::find_if(old.begin(),old.end(),[&](const auto& a){
+                return a.cell==t.cell&&a.properties==t.properties;
+            });
+            if(it!=old.end()&&source.banks.count(it->id))draft.banks[t.id]=source.banks.at(it->id);
+        }
+    }
+    for(unsigned i=0;i<tiles.size();){
+        if(!editable(tiles[i].id)){++i;continue;}
+        const auto start=i;
+        while(i<tiles.size()&&editable(tiles[i].id))++i;
+        bankSection(draft,tiles,road.codes[unsigned(run)],start,i);
+    }
 }
 }
 void restoreRoad(LittleRampDraft& draft){
@@ -252,11 +329,13 @@ void restoreRoad(LittleRampDraft& draft){
     clearRun(draft,RoadRun::ToGrid);
     draft.layout={};
 }
-LittleRampDraft prepareRoad(const LittleRampDraft& source,RoadRun run,const LittleRampLayout& layout){
+LittleRampDraft prepareRoad(const LittleRampDraft& source,RoadRun run,const LittleRampLayout& layout,
+                            const ElevationStretch* changed){
     auto draft=source;
     clearRun(draft,run);
     draft.layout=layout;
     if(layout.road&&!layout.road->codes[unsigned(run)].empty()){
+        bankRoad(draft,source,run,changed);
         // Seed the new join before grading so setting it doesn't clear
         // high-precision samples on the retained piece just before it.
         const auto entry=run==RoadRun::ToJump?16u:36u;

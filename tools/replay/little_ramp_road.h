@@ -43,7 +43,8 @@ std::optional<std::string> joinRoad(const LittleRampLayout&,RoadRun,const std::s
 LittleRampLayout roadLayout(LittleRampLayout base,const std::string& toJump,const std::string& toGrid,
                             std::optional<unsigned> details={});
 // Retain the surrounding heights and seed the join before grading the new run.
-LittleRampDraft prepareRoad(const LittleRampDraft&,RoadRun,const LittleRampLayout&);
+LittleRampDraft prepareRoad(const LittleRampDraft&,RoadRun,const LittleRampLayout&,
+                            const ElevationStretch* changed=nullptr);
 LittleRampDraft replaceRoad(const LittleRampDraft&,RoadRun,const std::string& codes);
 void restoreRoad(LittleRampDraft&);
 

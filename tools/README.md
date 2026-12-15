@@ -106,7 +106,13 @@ in either direction.
 Keep both ends on the same side of the start line and jump. Leave room for
 turns and avoid crossing other road. The rest of the circuit stays fixed.
 The new road follows the old elevation profile stretched to fit. New bends
-are unbanked. **Test Jump** uses the underlying corner layout.
+bank automatically. **Test Jump** uses the underlying corner layout.
+
+Draw road, Reshape and Lay pieces raise the outside edge and lower the
+inside edge by up to 19 height units each, matching Little Ramp. The road
+rolls into and out of a bend by at most two units per sample. Short approaches
+and quick changes of direction can give a gentler bank. **Flatten** changes
+the centre height profile and keeps the bank.
 
 #### Reshape a stretch
 
@@ -126,7 +132,7 @@ route there. Try including the entire bend if you need more room.
 The grid, jump and all road outside the selection stay fixed. Each edit
 reshapes one point. Apply it before pulling another. The new road follows
 the old elevation profile stretched to fit.
-New bends are unbanked. **Test Jump** still uses the underlying corner layout.
+New bends bank automatically. **Test Jump** still uses the underlying corner layout.
 
 To slide an entire section instead, choose **Move stretch** inside **Reshape
 road** before previewing a shape. This allows the surrounding road to move to
@@ -177,7 +183,7 @@ The grid and the jump stay fixed.
    grid and 100-piece limit, avoid overlaps and meet the exit heading.
 4. **Apply road** (**Enter**) accepts the complete preview, including any
    teal suggestion. **Esc** cancels. The new stretch starts with a constant
-   gradient between the ends and unbanked bends. Use the elevation tools to
+   gradient between the ends and automatically banked bends. Use the elevation tools to
    shape it. **Undo** (**Z**) restores the previous run and its heights.
 
 Use **Test Drive** for the new circuit. **Test Jump** saves the whole draft
@@ -307,14 +313,16 @@ The one-square bottom move uses `little-ramp-v9` with `bottom-row 15` after
 the two ramp settings. Other moved layouts use `little-ramp-v10` with
 `bottom-row` (14–16) and `right-column` (N–P). Restoring the original layout
 saves the earliest format that supports the remaining edits. The runner reads
-v1–v12 and restores the rounded samples behind old `auto` rows.
-Custom roads use `little-ramp-v11` with `to-jump` and `to-grid` directions.
+v1–v13 and restores the rounded samples behind old `auto` rows.
+Custom roads from `little-ramp-v11` onwards use `to-jump` and `to-grid` directions.
 `S` and `D` advance a straight or diagonal, `l` and `r` turn 45° and `L`
 and `R` turn 90°. Internal height keys keep the original 44 pieces separate
 from new road. These keys can differ from the displayed lap numbers.
-Point edits use `little-ramp-v12`. The `road-details` flags identify the
-reshaped runs and retained banked turns and drop, so old custom routes
-keep their original unbanked geometry.
+From `little-ramp-v12`, the `road-details` flags identify the reshaped runs
+and retained banked turns and drop. Drafts with generated banks use
+`little-ramp-v13`. Each `bank` row stores a piece key and the signed offset
+of the left edge from the centre at each sample in lap order. Old drafts
+keep their original geometry, including flat bends outside a local edit.
 With `-TrackDraft`, drive recordings go under `analysis/little-ramp-prototype/drives/`.
 Practice runner drives cannot submit player records.
 
@@ -329,8 +337,9 @@ the ramps (profiles `0x29` and `0x2a`, runtime addresses `0x1f557`
 and `0x1f563` for the supported pack). The native track builder constructs
 the road from that private copy, including the geometry for the preview.
 For elevation edits, the runner packs the active lap's profiles into the
-private native height table before race initialization. This leaves space for
-both edges of every bank even on a full-length gradient. If either edge
+private native height table before race initialization. Once the track has
+been decoded, extra edge profiles can use the packed track records in that
+private copy, stopping before the difficulty tables. If either edge
 spans more than 127 units or has fractional differences between samples,
 both use the native 16-bit height format. The editor keeps the original
 sample count. On fractional strips, wheel contact interpolates the same

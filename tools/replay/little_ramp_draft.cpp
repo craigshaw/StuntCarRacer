@@ -89,6 +89,14 @@ constexpr auto bySegment=[]{
     return slots;
 }();
 const ElevationSlot& slotFor(unsigned segment){
+    if(segment>=bankKey&&segment<roadKeyLimit){
+        static constexpr auto banks=[]{
+            std::array<ElevationSlot,pieceCount> slots{};
+            for(const auto& s:road)slots[s.segment]={bankKey+s.segment,s.last,level(40),s.bank};
+            return slots;
+        }();
+        return banks[segment-bankKey];
+    }
     if(segment>=pieceCount&&segment<roadKeyLimit){
         static constexpr ElevationSlot flat[]={{0,8,level(40)},{0,9,level(40)},{0,11,level(40)},{0,13,level(40)}};
         return flat[(segment-pieceCount)%4];
@@ -110,7 +118,7 @@ LittleRampDraft::Point filePoint(LittleRampDraft::Point point){
     return point;
 }
 int draftVersion(const LittleRampDraft& draft){
-    if(draft.layout.road)return 11;
+    if(draft.layout.road)return draft.layout.road->details?12:11;
     if(draft.layout.moved())return draft.layout==LittleRampLayout{1,0}?9:10;
     int version=draft.samples.empty()?1:6;
     for(const auto& entry:draft.samples)version=std::max(version,firstDraftVersion(entry.first.first));
@@ -284,10 +292,15 @@ void encodeLayout(NativeMemory& memory,const LittleRampLayout& layout){
             }
         }else{
             lay(custom.paths[1]);
-            // The removed drop no longer needs its obstacle/restart entries.
             copy(metadata,metadata+4);
-            record.insert(record.end(),{1,1,std::uint8_t(layout.nativeIndex(takeoffSegment)),
-                data[metadata+7],std::uint8_t(layout.nativeIndex(gapSegment))});
+            const bool drop=custom.details&Drop;
+            const auto count=std::uint8_t(drop?2:1);
+            record.insert(record.end(),{count,count,std::uint8_t(layout.nativeIndex(takeoffSegment)),data[metadata+7]});
+            if(drop){
+                const auto first=layout.nativeIndex(custom.dropStart);
+                record.insert(record.end(),{std::uint8_t(first+3),data[metadata+9],std::uint8_t(first+1)});
+            }
+            record.push_back(std::uint8_t(layout.nativeIndex(gapSegment)));
         }
         data=std::move(record);
     }
@@ -325,7 +338,7 @@ void shapeElevations(NativeMemory& memory,const LittleRampDraft& draft){
         if((c.format&0x80)||(!delta.empty()&&c.mode+1u!=delta.size()))
             throw std::runtime_error("Unexpected Little Ramp edge geometry");
         if(c.format==0x25)retained[segment]|=1u<<6;
-        const bool shared=c.primaryOffset==c.alternateOffset;
+        const bool shared=c.primaryOffset==c.alternateOffset&&piece<bankKey;
         if(delta.empty()){
             // Copy unedited samples, including all original visibility bits.
             const auto copy=[&](std::uint16_t offset){
@@ -345,8 +358,15 @@ void shapeElevations(NativeMemory& memory,const LittleRampDraft& draft){
                 heights.push_back(32*compactHeight(memory.at(offset+i))+int(delta[i]*32));
             return heights;
         };
-        const auto primary=edgeHeights(geometry::geometryAddress(c.primaryOffset));
-        const auto alternate=edgeHeights(geometry::geometryAddress(c.alternateOffset));
+        auto primary=edgeHeights(geometry::geometryAddress(c.primaryOffset));
+        auto alternate=edgeHeights(geometry::geometryAddress(c.alternateOffset));
+        if(piece>=bankKey){
+            const auto& bank=slotFor(piece).bank;
+            for(unsigned p=0;p<primary.size();++p){
+                primary[p]+=32*bank[p];
+                alternate[p]-=32*bank[p];
+            }
+        }
         const auto needsWords=[](const std::vector<int>& heights){
             const auto bounds=std::minmax_element(heights.begin(),heights.end());
             // A common fractional offset fits in the base. Only the
@@ -386,6 +406,12 @@ void shapeElevations(NativeMemory& memory,const LittleRampDraft& draft){
         if(!elevationSegment(segment))continue;
         const auto& slot=slotFor(segment);
         const auto last=slot.last;
+        if(segment>=bankKey){
+            // Locally retained bends use the level custom base in the
+            // packed stream. Restore their cross slope on both edges.
+            apply(segment,draft.profile(segment));
+            continue;
+        }
         if(!draft.modified(segment)){apply(segment,{});continue;}
         // Check the stock geometry before using its per-point bank limits.
         const auto index=layout.nativeIndex(segment);
@@ -540,12 +566,13 @@ LittleRampDraft readLittleRampDraft(const std::filesystem::path& draft){
     std::string format;
     int version=0;
     if(in>>format){
-        if(format==prefix+"11")version=11;
+        if(format==prefix+"12")version=12;
+        else if(format==prefix+"11")version=11;
         else if(format==prefix+"10")version=10;
         else if(format.size()==prefix.size()+1&&format.find(prefix)==0&&format.back()>='1'&&format.back()<='9')
             version=format.back()-'0';
     }
-    if(!version)throw std::runtime_error("Expected a Little Ramp v1 to v11 draft");
+    if(!version)throw std::runtime_error("Expected a Little Ramp v1 to v12 draft");
     LittleRampDraft result{readSteps(in,"crest-steps"),readSteps(in,"landing-steps")};
     std::string key;
     if(version==9){
@@ -562,11 +589,17 @@ LittleRampDraft readLittleRampDraft(const std::filesystem::path& draft){
         result.layout={unsigned(16-row),unsigned('P'-column)};
         if(!result.layout.valid())throw std::runtime_error("Little Ramp corners are too close together");
     }
-    if(version==11){
+    if(version>=11){
         std::string lower,upper;
         if(!(in>>key>>lower)||key!="to-jump"||!(in>>key>>upper)||key!="to-grid")
             throw std::runtime_error("Expected to-jump and to-grid road directions");
-        result.layout=roadLayout(result.layout,lower,upper);
+        unsigned flags=0;
+        if(version==12&&(!(in>>key>>flags)||key!="road-details"||!flags||
+           (flags&~(lowerDetails|upperDetails))||
+           ((flags&lowerDetails)&&!(flags&ShapedLower))||((flags&upperDetails)&&!(flags&ShapedUpper))))
+            throw std::runtime_error("Invalid Little Ramp road details");
+        result.layout=roadLayout(result.layout,lower,upper,flags);
+        if(flags&&result.layout.road->details!=flags)throw std::runtime_error("Road details do not match this route");
     }
     while(in>>key){
         int piece{},point{};
@@ -619,9 +652,10 @@ void saveLittleRampDraft(const std::filesystem::path& path,LittleRampDraft expec
     text+="crest-steps "+std::to_string(draft.takeoff)+"\nlanding-steps "+std::to_string(draft.landing)+"\n";
     if(version>=9)text+="bottom-row "+std::to_string(16-draft.layout.bottomUp)+"\n";
     if(version>=10)text+="right-column "+std::string(1,char('P'-draft.layout.rightIn))+"\n";
-    if(version==11)text+="to-jump "+roadCodes(draft.layout,RoadRun::ToJump)+"\nto-grid "+roadCodes(draft.layout,RoadRun::ToGrid)+"\n";
+    if(version>=11)text+="to-jump "+roadCodes(draft.layout,RoadRun::ToJump)+"\nto-grid "+roadCodes(draft.layout,RoadRun::ToGrid)+"\n";
+    if(version==12)text+="road-details "+std::to_string(draft.layout.road->details)+"\n";
     for(const auto& [key,value]:draft.points){
-        const auto [segment,sample]=version==11?key:filePoint(key);
+        const auto [segment,sample]=version>=11?key:filePoint(key);
         if(version==2)text+="straight "+std::to_string(segment+1)+" "+std::to_string(int(value)/hillStepHeight)+"\n";
         else text+="point "+std::to_string(segment+1)+" "+std::to_string(sample+1)+" "+heightText(value)+"\n";
     }
@@ -644,7 +678,8 @@ runtime::NativeStartupData buildLittleRampDraft(const std::filesystem::path& pac
         raiseSample(*data.memory,landing,section,int(11-section)*draft.landing);
     if(draft.layout.moved())encodeLayout(*data.memory,draft.layout);
     initializeNativeTrack(*data.memory,0);
-    if(!draft.points.empty()||!draft.samples.empty())shapeElevations(*data.memory,draft);
+    if(!draft.points.empty()||!draft.samples.empty()||(draft.layout.road&&draft.layout.road->details))
+        shapeElevations(*data.memory,draft);
     // As in the Practice menu, render before car placement. The overview
     // retains the low position bits, so a grid start would skip column A.
     if(preview)preview->load(*data.memory);
@@ -868,6 +903,75 @@ LittleRampDraft moveRoad(const LittleRampDraft& source,const LittleRampMap& map,
         for(unsigned p=prev+1;p<i;++p)heights[p]=interpolate(heights[prev],heights[i],p-prev,i-prev);
         prev=i;
     }
+    applyHeights(span,draft,std::move(heights));
+    return draft;
+}
+
+LittleRampDraft pullPoint(const LittleRampDraft& source,const LittleRampMap& map,const ElevationStretch& stretch,
+                          unsigned grip,const RoadMove& move){
+    auto draft=prepareRoad(source,move.run,move.layout);
+    const bool lower=move.run==RoadRun::ToJump;
+    const auto entry=lower?16u:36u,exit=lower?31u:16u;
+    const auto& layout=draft.layout;
+    const auto& path=layout.road->paths[unsigned(move.run)];
+    const auto old=traceRoad(source.layout,move.run,roadCodes(source.layout,move.run));
+    const auto& handle=map.pieces[grip];
+    const GridCell target{handle.column+move.offset.column,handle.row+move.offset.row};
+    const auto& before=old.tiles;
+    const auto& after=path.tiles;
+    const auto same=[](const RoadTile& a,const RoadTile& b){
+        return a.cell==b.cell&&a.properties==b.properties;
+    };
+    // Keep every sample on the common prefix and suffix. Resample just
+    // the changed road, with the pulled point dividing it into two grades.
+    unsigned left=0,right=0;
+    const auto common=std::min(before.size(),after.size());
+    while(left<common&&same(before[left],after[left]))++left;
+    while(right+left<common&&same(before[before.size()-1-right],after[after.size()-1-right]))++right;
+    ElevationStretch span(layout.next(entry),layout);
+    span.extend(layout.previous(exit));
+    std::vector<double> heights;
+    const auto appendPiece=[&](unsigned previous,unsigned s){
+        const auto& profile=map.pieces[previous].profile;
+        for(unsigned p=0;p<lastPoint(s);++p){
+            heights.push_back(profile[p]);
+            if(p&&source.pinned(previous,p))draft.points[{s,p}]=profile[p]-stockHeight(s,p);
+        }
+    };
+    std::vector<double> samples;
+    unsigned pivot=0,handleAt=0,length=0;
+    for(unsigned i=left;i<before.size()-right;++i){
+        const auto c=before[i].cell;
+        const auto s=map.at(c.column,c.row).value();
+        if(!stretch.contains(s))throw std::logic_error("Road changed outside the selected stretch");
+        const auto& profile=map.pieces[s].profile;
+        if(s==grip)pivot=unsigned(samples.size())+centrePoint(s);
+        samples.insert(samples.end(),profile.begin(),profile.end()-1);
+        if(i+1==before.size()-right)samples.push_back(profile.back());
+    }
+    for(unsigned i=left;i<after.size()-right;++i){
+        if(after[i].cell==target)handleAt=length+centrePoint(after[i].id);
+        length+=lastPoint(after[i].id);
+    }
+    if(!length||samples.empty())throw std::logic_error("No road to reshape");
+    const auto end=unsigned(samples.size()-1);
+    if(!pivot||!handleAt){pivot=end;handleAt=length;}
+    for(unsigned i=0;i<left;++i){
+        const auto c=after[i].cell;
+        appendPiece(map.at(c.column,c.row).value(),after[i].id);
+    }
+    for(unsigned p=0;p<length;++p){
+        const unsigned divisor=p<handleAt?handleAt:length-handleAt;
+        const unsigned scaled=p<handleAt?p*pivot:(p-handleAt)*(end-pivot);
+        const unsigned k=(p<handleAt?0:pivot)+scaled/divisor;
+        heights.push_back(interpolate(samples[k],samples[k+1],scaled%divisor,divisor));
+    }
+    for(unsigned i=unsigned(after.size())-right;i<after.size();++i){
+        const auto c=after[i].cell;
+        appendPiece(map.at(c.column,c.row).value(),after[i].id);
+    }
+    if(!lower)appendPiece(source.layout.previous(16),gridLead);
+    heights.push_back(map.pieces[exit].profile.front());
     applyHeights(span,draft,std::move(heights));
     return draft;
 }

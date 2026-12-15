@@ -10,7 +10,8 @@ public:
               std::optional<unsigned> hover,std::optional<LittleRampDraft::Point> marker,
               const LittleRampMap* original=nullptr);
     void drawMoves(HDC,const LittleRampMap&,const ElevationStretch&,const std::vector<RoadMove>&,
-                   GridCell grip,GridCell delta,bool invalid)const;
+                   GridCell grip,GridCell delta,bool invalid,bool whole)const;
+    void drawEnds(HDC,const LittleRampMap&,const ElevationStretch&)const;
     void drawRoad(HDC,RECT,const LittleRampMap&,RoadRun,const RoadPath&,const RoadPath&);
     void drawCorners(HDC,LittleRampLayout,std::optional<Corner> hover)const;
     std::optional<Corner> cornerAt(LittleRampLayout,POINT)const;

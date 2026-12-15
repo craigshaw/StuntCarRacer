@@ -787,27 +787,36 @@ def run(viewer, pack, folder):
             drag_cells(end, start)
             press(0x0d)
             assert draft.read_text() == whole
-        # A second drag off the selected road previews a move without
-        # collapsing the selection. Esc also works while holding the mouse.
+        # A second drag pulls one control point with the ends held fixed.
+        # Esc also works while holding the mouse.
         press(0x1b)
         send(0x000f)
         drag_cells((9, 15), (3, 15))
-        send(0x201, 1, cell_at(7, 15))
-        send(0x200, 1, cell_at(7, 14))
+        press(ord('G'))
+        send(0x000f)
+        fixed_heights = height_field(0), height_field(1)
+        press(0x1b)
+        send(0x000f)
+        send(0x201, 1, cell_at(6, 15))
+        send(0x200, 1, cell_at(6, 12))
         send(0x000f)
         press(0x1b)
-        send(0x202, 0, cell_at(7, 14))
+        send(0x202, 0, cell_at(6, 12))
         send(0x000f)
-        drag_cells((7, 15), (7, 14))
+        drag_cells((6, 15), (6, 12))
         assert draft.read_text() == whole
-        press(0x0d)  # Apply move
+        press(0x0d)  # Apply shape
         send(0x000f)
         press(ord('G'))
         send(0x000f)
-        assert height_field(0) == '82.5' and height_field(1) == '90.5'
+        assert (height_field(0), height_field(1)) == fixed_heights
         press(0x1b)
         press(0x0d)  # Test drive
-        assert draft.read_text() == moved
+        pulled = draft.read_text()
+        assert pulled.startswith('little-ramp-v12\n')
+        assert 'bottom-row 16\nright-column P\n' in pulled
+        assert 'to-jump RLlrSRrDD\n' in pulled
+        press(ord('R'))
         press(0x1b)
         press(ord('Z'))
         press(0x0d)
@@ -818,10 +827,25 @@ def run(viewer, pack, folder):
         press(0x1b)
         press(ord('V'))
         send(0x000f)
-        select_cell(6, 14)
-        drag_cells((6, 14), (6, 7))
+        select_cell(6, 12)
+        drag_cells((6, 12), (6, 7))
         press(0x0d)
         assert draft.read_text() == whole
+        press(0x0d)
+        assert draft.read_text() == pulled
+        press(0x1b)
+        press(ord('Z'))
+        press(ord('Y'))
+        press(0x0d)
+        assert draft.read_text() == pulled
+        press(0x1b)
+        press(ord('Z'))
+        press(ord('V'))
+        send(0x000f)
+        click(300, bounds.bottom - 50)  # Moving the whole stretch is explicit.
+        send(0x000f)
+        drag_cells((7, 15), (7, 14))
+        press(0x0d)
         press(0x0d)
         assert draft.read_text() == moved
         press(0x1b)
@@ -829,12 +853,14 @@ def run(viewer, pack, folder):
         press(0x0d)
         assert draft.read_text() == whole
 
-        # Reshape also works on a bend. The two pieces of the lower
+        # Move stretch also works on a bend. The two pieces of the lower
         # left turn move one column right. The builder inserts a straight.
         press(0x1b)
         send(0x000f)
         drag_cells((1, 15), (0, 14))
         click(440, bounds.bottom - 50)
+        send(0x000f)
+        click(300, bounds.bottom - 50)
         send(0x000f)
         drag_cells((0, 14), (1, 14))
         assert draft.read_text() == whole

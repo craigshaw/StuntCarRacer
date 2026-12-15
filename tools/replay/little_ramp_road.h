@@ -20,9 +20,18 @@ struct RoadPath {
 constexpr unsigned maxPieces=100;
 // Stable keys encode a run, the piece's position, and its sample count.
 // The original 44 keys remain available when restoring the original road.
-constexpr unsigned roadKeyLimit=pieceCount+2*maxPieces*4;
+// Local edits keep the original cross slopes where complete banked turns
+// survive. Their height offsets use the same level datum as new pieces.
+constexpr unsigned bankKey=pieceCount+2*maxPieces*4;
+constexpr unsigned roadKeyLimit=bankKey+pieceCount;
 constexpr unsigned gridLead=pieceCount+maxPieces*4;
+enum RoadDetail : unsigned {
+    ShapedLower=1,ShapedUpper=2,LowerBank=4,TopBank=8,RightBank=16,Drop=32
+};
+constexpr unsigned lowerDetails=ShapedLower|LowerBank,upperDetails=ShapedUpper|TopBank|RightBank|Drop;
 struct CustomRoad {
+    unsigned details{};
+    unsigned dropStart{};
     std::array<std::string,2> codes;
     std::array<RoadPath,2> paths;
     std::vector<unsigned> order;
@@ -31,14 +40,15 @@ struct CustomRoad {
 std::string roadCodes(const LittleRampLayout&,RoadRun);
 RoadPath traceRoad(const LittleRampLayout&,RoadRun,const std::string& codes);
 std::optional<std::string> joinRoad(const LittleRampLayout&,RoadRun,const std::string& prefix);
-LittleRampLayout roadLayout(LittleRampLayout base,const std::string& toJump,const std::string& toGrid);
+LittleRampLayout roadLayout(LittleRampLayout base,const std::string& toJump,const std::string& toGrid,
+                            std::optional<unsigned> details={});
 // Retain the surrounding heights and seed the join before grading the new run.
 LittleRampDraft prepareRoad(const LittleRampDraft&,RoadRun,const LittleRampLayout&);
 LittleRampDraft replaceRoad(const LittleRampDraft&,RoadRun,const std::string& codes);
 void restoreRoad(LittleRampDraft&);
 
-// Each target is a translation of the selected cells, independent of
-// which piece the user grabs or which way they selected the stretch.
+// Offsets are relative to the piece under the mouse. A point edit fixes
+// both joins, while an explicit move translates the whole selection.
 struct RoadMove {
     GridCell offset;
     LittleRampLayout layout;
@@ -47,4 +57,7 @@ struct RoadMove {
 };
 std::vector<RoadMove> roadMoves(const LittleRampMap&,const ElevationStretch&);
 LittleRampDraft moveRoad(const LittleRampDraft&,const LittleRampMap&,const RoadMove&);
+std::vector<RoadMove> pointMoves(const LittleRampMap&,const ElevationStretch&,unsigned grip);
+LittleRampDraft pullPoint(const LittleRampDraft&,const LittleRampMap&,const ElevationStretch&,unsigned grip,
+                          const RoadMove&);
 } // namespace scr::replay

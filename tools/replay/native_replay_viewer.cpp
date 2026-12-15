@@ -180,8 +180,9 @@ struct DraftView {
 struct ReshapeEdit {
     ElevationStretch shown{takeoffSegment};
     std::vector<scr::replay::RoadMove> moves;
+    unsigned point{};
     GridCell grip{},delta{},start{};
-    bool dragging{},invalid{};
+    bool whole{},dragging{},invalid{};
     std::unique_ptr<DraftView> preview;
     std::wstring error;
 };
@@ -192,7 +193,7 @@ struct RoadEdit {
     std::unique_ptr<DraftView> preview;
     std::wstring error;
 };
-enum class EditAction {Reshape,BuildRoad,ToJump,ToGrid,Left90,Left45,Straight,Right45,Right90,ClearRoad,RemovePiece,JoinRoad,
+enum class EditAction {Reshape,MoveStretch,BuildRoad,ToJump,ToGrid,Left90,Left45,Straight,Right45,Right90,ClearRoad,RemovePiece,JoinRoad,
                        Takeoff,Landing,Previous,Next,PreviousPoint,NextPoint,Lower,Raise,Release,UnpinAll,
                        Smooth,Flatten,MoveStraight,Reset,Undo,Redo,TestDrive,TestJump,Back,
                        GradientTool,Constant,Eased,StartDown,StartUp,EndDown,EndUp,Apply,Cancel,Count};
@@ -461,12 +462,19 @@ private:
         if(!PtInRect(&hillGraph_,mouse)||editor_->map.pieces[selectedSegment_].profile.empty())return std::nullopt;
         return scr::replay::elevationPointAt(hillGraph_,editor_->map,stretch_,mouse.x);
     }
+    bool interior(unsigned s)const{
+        return stretch_.contains(s)&&s!=stretch_.first()&&s!=stretch_.last();
+    }
+    unsigned controlPoint()const{
+        if(hoveredSegment_&&interior(*hoveredSegment_))return *hoveredSegment_;
+        return interior(selectedSegment_)?selectedSegment_:stretch_.pieceAt(stretch_.size()/2);
+    }
     void updateEditorHover(HWND window,POINT mouse){
         const auto point=graphPoint(mouse);
         const auto hit=mapView_.hit(editor_->map,mouse);
         const auto corner=mapView_.cornerAt(editor_->values.layout,mouse);
         std::optional<EditAction> tool;
-        for(auto action:{EditAction::Smooth,EditAction::Flatten,EditAction::GradientTool,EditAction::MoveStraight})
+        for(auto action:{EditAction::Smooth,EditAction::Flatten,EditAction::GradientTool,EditAction::MoveStraight,EditAction::Reshape})
             if(PtInRect(&editButtons_[unsigned(action)],mouse))tool=action;
         if(point!=hoveredPoint_||hit!=hoveredSegment_||tool!=hoveredTool_||corner!=hoveredCorner_){
             hoveredCorner_=corner;
@@ -477,7 +485,7 @@ private:
             TrackMouseEvent(&track);
             InvalidateRect(window,nullptr,FALSE);
         }
-        if(corner||(hit&&elevationSegment(*hit)&&stretch_.contains(*hit)))SetCursor(LoadCursorW(nullptr,IDC_SIZEALL));
+        if(corner||(hit&&interior(*hit)))SetCursor(LoadCursorW(nullptr,IDC_SIZEALL));
         else if(point&&elevationSegment(selectedSegment_))SetCursor(LoadCursorW(nullptr,IDC_SIZENS));
         else if(hit||std::any_of(editButtons_.begin(),editButtons_.end(),[&](const RECT& rect){return PtInRect(&rect,mouse);}))
             SetCursor(LoadCursorW(nullptr,IDC_HAND));
@@ -583,12 +591,18 @@ private:
         }else return false;
         return true;
     }
-    void reshapeRoad(HWND window,unsigned grab){
-        auto& edit=reshape_.emplace();
-        edit.shown=stretch_;
-        edit.moves=scr::replay::roadMoves(editor_->map,stretch_);
+    void setRoadPoint(ReshapeEdit& edit,unsigned grab){
+        edit.point=grab;
         const auto& piece=editor_->map.pieces[grab];
         edit.grip={piece.column,piece.row};
+        edit.moves=edit.whole?scr::replay::roadMoves(editor_->map,stretch_):
+                              scr::replay::pointMoves(editor_->map,stretch_,grab);
+    }
+    void reshapeRoad(HWND window,unsigned grab,bool whole=false){
+        auto& edit=reshape_.emplace();
+        edit.whole=whole;
+        edit.shown=stretch_;
+        setRoadPoint(edit,grab);
         hoveredSegment_.reset();hoveredPoint_.reset();hoveredCorner_.reset();hoveredTool_.reset();
         editButtons_.fill({});
         InvalidateRect(window,nullptr,FALSE);
@@ -603,8 +617,13 @@ private:
             unsigned i=0;
             while(i+1<stretch_.size()&&stretch_.pieceAt(i)!=selectedSegment_)++i;
             stretch_=edit.shown;
-            selectedSegment_=stretch_.pieceAt(i);
-            selectedPoint_=std::min(selectedPoint_,scr::replay::lastPoint(selectedSegment_));
+            if(edit.whole){
+                selectedSegment_=stretch_.pieceAt(i);
+                selectedPoint_=std::min(selectedPoint_,scr::replay::lastPoint(selectedSegment_));
+            }else{
+                selectedSegment_=editor_->map.at(edit.grip.column+edit.delta.column,edit.grip.row+edit.delta.row).value();
+                selectedPoint_=scr::replay::centrePoint(selectedSegment_);
+            }
         }
         reshape_.reset();
         selecting_=false;
@@ -622,7 +641,8 @@ private:
         edit.invalid=!(delta==GridCell{});
         for(const auto& move:edit.moves)if(move.offset==delta){
             try{
-                const auto values=scr::replay::moveRoad(editor_->values,editor_->map,move);
+                const auto values=edit.whole?scr::replay::moveRoad(editor_->values,editor_->map,move):
+                    scr::replay::pullPoint(editor_->values,editor_->map,stretch_,edit.point,move);
                 edit.preview=std::make_unique<DraftView>(options_.assetPack,values);
                 const bool forward=stretch_.anchor()==stretch_.first();
                 edit.shown=ElevationStretch(forward?move.first:move.last,values.layout);
@@ -664,16 +684,22 @@ private:
         if(!cell)return;
         const auto& shown=edit.preview?*edit.preview:*editor_;
         const auto hit=mapView_.hit(shown.map,mouse);
+        const GridCell delta{cell->column-edit.grip.column,cell->row-edit.grip.row};
+        if(!shift&&hit&&edit.shown.contains(*hit)){
+            if(edit.whole)edit.grip={cell->column-edit.delta.column,cell->row-edit.delta.row};
+            else if(edit.preview){
+                if(!(delta==edit.delta))return;
+            }else if(interior(*hit)&&edit.point!=*hit)setRoadPoint(edit,*hit);
+            else if(!interior(*hit)&&!edit.moves.empty())return;
+        }
         if(!shift&&hit&&edit.shown.contains(*hit)&&!edit.moves.empty()){
-            edit.grip={cell->column-edit.delta.column,cell->row-edit.delta.row};
             edit.start=edit.delta;
             edit.dragging=true;
             SetCapture(window);
             InvalidateRect(window,nullptr,FALSE);
             return;
         }
-        const GridCell delta{cell->column-edit.grip.column,cell->row-edit.grip.row};
-        if(!shift&&(delta==GridCell{}||std::any_of(edit.moves.begin(),edit.moves.end(),
+        if(!shift&&!edit.moves.empty()&&(delta==GridCell{}||std::any_of(edit.moves.begin(),edit.moves.end(),
             [&](auto& m){return m.offset==delta;}))){
             previewMove(window,delta);
         }else if(!edit.preview&&hit&&elevationSegment(*hit)){
@@ -773,16 +799,21 @@ private:
         try{
             if(reshape_){
                 if(action==EditAction::Apply||action==EditAction::Cancel){finishReshape(window,action==EditAction::Apply);return;}
+                else if(action==EditAction::MoveStretch&&!reshape_->preview){
+                    reshapeRoad(window,stretch_.pieceAt(stretch_.size()/2),!reshape_->whole);
+                    return;
+                }
                 else if(action==EditAction::BuildRoad&&!reshape_->preview)finishReshape(window,false);
                 else return;
             }
             if(roadEdit_){roadAction(window,action);return;}
             switch(action){
-            case EditAction::Reshape:reshapeRoad(window,stretch_.pieceAt(stretch_.size()/2));break;
+            case EditAction::Reshape:reshapeRoad(window,controlPoint());break;
             case EditAction::BuildRoad:{
                 const auto& layout=editor_->values.layout;
-                const auto run=selectedSegment_<=15||(selectedSegment_>=35&&selectedSegment_<44)||
-                    selectedSegment_>=scr::replay::gridLead?RoadRun::ToGrid:RoadRun::ToJump;
+                const auto index=layout.nativeIndex(selectedSegment_);
+                const auto run=index>=layout.nativeIndex(16)&&index<layout.nativeIndex(landingSegment)?
+                    RoadRun::ToJump:RoadRun::ToGrid;
                 buildRoad(window,run,scr::replay::roadCodes(layout,run));
                 break;}
             case EditAction::GradientTool:{
@@ -1081,9 +1112,9 @@ private:
         const bool ready=bool(edit.preview)&&!edit.invalid;
         const auto ink=rgb(237,234,226),muted=rgb(167,184,196),gold=rgb(255,186,96),blue=rgb(164,223,255);
         const int right=client.right-32,panel=client.bottom-224;
-        text(dc,{30,7,client.right-275,40},L"Reshape road",titleFont_,ink);
+        text(dc,{30,7,client.right-275,40},edit.whole?L"Move stretch":L"Reshape road",titleFont_,ink);
         text(dc,{32,35,client.right-275,60},L"Little Ramp   ·   Edit Draft",smallFont_,muted);
-        editButton(dc,EditAction::Apply,{right-238,14,right-104,51},L"Apply move",ready,ready);
+        editButton(dc,EditAction::Apply,{right-238,14,right-104,51},edit.whole?L"Apply move":L"Apply shape",ready,ready);
         editButton(dc,EditAction::Cancel,{right-96,14,right,51},L"Cancel");
         const auto location=[](const DraftView& view,const ElevationStretch& range){
             auto name=scr::replay::cellName(view.map.pieces[range.first()]);
@@ -1091,38 +1122,48 @@ private:
             return name;
         };
         const auto from=location(*editor_,stretch_);
-        const auto caption=ready?from+L"   →   "+location(shown,edit.shown):from;
+        auto caption=from;
+        if(edit.whole&&ready)caption+=L"   →   "+location(shown,edit.shown);
+        else if(!edit.whole&&!edit.moves.empty()){
+            const auto point=shown.map.at(edit.grip.column+edit.delta.column,edit.grip.row+edit.delta.row);
+            caption+=L"     ·     Point  "+scr::replay::cellName(shown.map.pieces[point.value_or(edit.point)]);
+        }
         text(dc,{32,top-38,32+side,top-6},caption,buttonFont_,gold);
         mapView_.draw(dc,{32,top,32+side,top+side},shown.map,edit.shown,edit.shown.tip(),{}, {},
                       edit.preview?&editor_->map:nullptr);
-        mapView_.drawMoves(dc,editor_->map,stretch_,edit.moves,edit.grip,edit.delta,edit.invalid);
+        mapView_.drawMoves(dc,editor_->map,stretch_,edit.moves,edit.grip,edit.delta,edit.invalid,edit.whole);
         text(dc,{split,top-38,right,top-6},L"Track preview",buttonFont_,ink);
         text(dc,{split+115,top-38,right,top-6},std::to_wstring(shown.values.layout.count())+L" pieces",
              bodyFont_,muted,DT_RIGHT|DT_VCENTER|DT_SINGLELINE);
         const auto fit=scr::runtime::fitPresentationImage(320,185,right-split,side-72,false);
         const LONG x=split+fit.x;
         drawPixels(dc,{x,top,x+fit.width,top+fit.height},shown.preview.pixels(),154);
-        text(dc,{split,top+side-62,right,top+side-33},L"Gold road   ·   Your selection",bodyFont_,gold);
-        text(dc,{split,top+side-32,right,top+side-4},L"Blue dots   ·   Available moves",bodyFont_,blue);
+        text(dc,{split,top+side-62,right,top+side-33},edit.whole?L"Gold road   ·   Your selection":
+             L"Gold squares   ·   Fixed ends",bodyFont_,gold);
+        text(dc,{split,top+side-32,right,top+side-4},L"Blue dots   ·   Available positions",bodyFont_,blue);
         fill(dc,{0,panel,client.right,client.bottom},rgb(23,29,36));
         const bool fixed=edit.moves.empty();
-        const auto title=selecting_?L"Select a stretch":edit.invalid?L"The road cannot join here":
-            fixed?L"Choose a different stretch":ready?L"Previewing your move":L"Drag the gold road";
+        const auto title=selecting_?L"Select a stretch":fixed?(edit.whole?L"Choose a different stretch":
+            L"Select a longer stretch"):edit.invalid?L"The road cannot join here":
+            ready?L"Preview your change":edit.whole?L"Drag the gold road":L"Drag the white point";
         text(dc,{32,panel+12,right,panel+54},title,titleFont_,edit.invalid?rgb(255,120,111):ink);
-        const std::wstring hint=selecting_?L"Release to see where it can move.":edit.invalid?
-            L"Move to a blue dot. Releasing here cancels this drag.":fixed?
-            L"Drag along a shorter section of teal road. The jump stays in place.":ready?
-            L"The grey line shows the previous road. Drag again to adjust, or apply this move.":
-            L"Drag any gold piece to a blue dot, or click a dot to move the white marker there.";
+        const std::wstring hint=selecting_?L"Release to see the available positions.":fixed?
+            (edit.whole?L"Try a shorter stretch. The jump stays in place.":
+             L"Drag along the road to set both ends. Include enough space for bends on either side of the point."):
+            edit.invalid?L"Drag to a blue dot. Releasing here cancels this drag.":ready?
+            L"The grey line shows the old route. Drag the white point again to adjust, or press Enter to apply.":
+            edit.whole?L"Drag the selection to a blue dot. The surrounding road will move to reconnect.":
+            L"Pull the white point to a blue dot, or drag another piece between the gold squares.";
         text(dc,{32,panel+57,right,panel+109},edit.error.empty()?hint:edit.error,bodyFont_,muted,DT_LEFT|DT_WORDBREAK);
         if(!fixed){
-            const auto note=shown.values.layout.road?
-                L"New bends are unbanked. Test Drive follows the new road.":
-                L"The jump stays in place. Both ends reconnect automatically.";
+            const auto note=edit.whole?L"The jump stays in place. Both ends reconnect automatically.":
+                L"Only the road between the squares can change. New bends are unbanked.";
             text(dc,{32,panel+108,right,panel+143},note,smallFont_,muted);
         }
         editButton(dc,EditAction::BuildRoad,{32,panel+157,212,panel+196},L"Lay pieces…  (B)",false,!ready);
-        text(dc,{226,panel+157,right,panel+196},L"Enter   Apply move       Esc   Cancel",bodyFont_,muted,
+        editButton(dc,EditAction::MoveStretch,{222,panel+157,388,panel+196},
+                   edit.whole?L"Reshape road":L"Move stretch",false,!ready);
+        text(dc,{398,panel+157,right,panel+196},L"Enter   Apply       Esc   Cancel",bodyFont_,muted,
              DT_RIGHT|DT_SINGLELINE|DT_VCENTER);
     }
     void paintRoad(HDC dc,RECT client,int top,int side,int split){
@@ -1267,8 +1308,14 @@ private:
         }else caption=scr::replay::cellName(map.pieces[hovered])+L"  ·  "+scr::replay::pieceName(map,hovered);
         text(dc,{captionLeft,top-34,32+side,top-6},caption,smallFont_,muted,DT_RIGHT|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS);
         const bool multiple=stretch_.size()>1;
+        const bool showHandles=!gradient_&&!corner&&!dragStart_&&!hoveredPoint_&&stretch_.size()>=3;
+        if(showHandles){
+            const auto point=controlPoint();
+            marker=LittleRampDraft::Point{point,scr::replay::centrePoint(point)};
+        }
         if(draggingCorner_)marker.reset();
         mapView_.draw(dc,{32,top,32+side,top+side},shown.map,stretch_,gradient_?marker->first:selectedSegment_,hoveredSegment_,marker);
+        if(showHandles)mapView_.drawEnds(dc,map,stretch_);
         if(!gradient_)mapView_.drawCorners(dc,layout,corner);
 
         text(dc,{split,top-34,right,top-6},L"Track preview",buttonFont_,ink);
@@ -1304,16 +1351,17 @@ private:
         if(cornerPreview_)tip=L"Release to place the bend  ·  Esc to cancel";
         else if(corner)tip=L"Drag to a gold outline to move the bend";
         else if(blockedExtension_)tip=L"Choose adjoining teal road pieces";
-        else if(hoveredTool_==EditAction::Reshape)tip=L"V  ·  See where the selected road can move";
+        else if(hoveredTool_==EditAction::Reshape)tip=L"V  ·  Reshape between two fixed ends";
         else if(hoveredTool_==EditAction::MoveStraight)tip=draft.layout.moved()?
             L"Restore the original road and its omitted pieces":L"Move the bottom straight to row 15";
         else if(hoveredPoint_)tip=L"White dot on map  ·  "+scr::replay::cellName(map.pieces[hovered])+L"  ·  Piece "+std::to_wstring(map.layout.number(hovered));
-        else if(hoveredSegment_&&hill&&stretch_.contains(*hoveredSegment_))tip=L"Drag gold road to an empty square";
+        else if(hoveredSegment_&&interior(*hoveredSegment_))tip=L"Drag a point  ·  Both ends stay fixed";
         else if(!hill)tip=L"Drag across teal road to select a stretch";
         else if(hoveredTool_==EditAction::Smooth)tip=stretch_.hasPins(draft)?
             L"S  ·  Curve through pins and both ends":L"S  ·  Round the road through its joins";
         else if(hoveredTool_==EditAction::Flatten)tip=L"F  ·  Clear pins and grade between both ends";
         else if(hoveredTool_==EditAction::GradientTool)tip=L"G  ·  Set both heights and choose a slope";
+        else if(showHandles)tip=L"Pull the white point between the gold squares";
         else{
             tip=multiple?L"Shift-drag to shape":L"Shift-click to extend";
             tip+=piece.banked?L"  ·  Centre height "+std::to_wstring(low)+L"–"+std::to_wstring(high):
@@ -1553,7 +1601,7 @@ private:
                     return 0;
                 }
                 if(const auto segment=mapView_.hit(editor_->map,p)){
-                    if(!(w&MK_SHIFT)&&elevationSegment(*segment)&&stretch_.contains(*segment))
+                    if(!(w&MK_SHIFT)&&interior(*segment))
                         pendingMove_=*segment;
                     else selectPiece(*segment,(w&MK_SHIFT)!=0);
                     if(elevationSegment(selectedSegment_)&&!blockedExtension_){
@@ -1594,7 +1642,7 @@ private:
                     if(startDirectMove(window,mouse)){dragRoad(window,mouse,false);return 0;}
                     if(const auto part=mapView_.hit(editor_->map,mouse)){
                         if(pendingMove_){
-                            if(*part==*pendingMove_)return 0;
+                            if(stretch_.contains(*part))return 0;
                             selectPiece(*pendingMove_);
                             pendingMove_.reset();
                         }
@@ -1646,7 +1694,7 @@ private:
             if(selecting_){
                 const POINT mouse{int(short(LOWORD(l))),int(short(HIWORD(l)))};
                 if(const auto part=mapView_.hit(editor_->map,mouse))selectPiece(*part,true);
-                if(reshape_)reshapeRoad(window,stretch_.pieceAt(stretch_.size()/2));
+                if(reshape_)reshapeRoad(window,stretch_.pieceAt(stretch_.size()/2),reshape_->whole);
                 selecting_=false;
                 ReleaseCapture();
                 InvalidateRect(window,nullptr,FALSE);

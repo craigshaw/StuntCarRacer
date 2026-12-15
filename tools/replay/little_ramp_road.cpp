@@ -9,7 +9,7 @@
 namespace scr::replay {
 bool LittleRampLayout::operator==(const LittleRampLayout& other)const{
     return bottomUp==other.bottomUp&&rightIn==other.rightIn&&
-        (road==other.road||(road&&other.road&&road->codes==other.road->codes));
+        (road==other.road||(road&&other.road&&road->codes==other.road->codes&&road->details==other.road->details));
 }
 unsigned LittleRampLayout::count()const{return road?unsigned(road->order.size()):pieceCount-3*shortening();}
 bool LittleRampLayout::active(unsigned piece)const{
@@ -172,18 +172,51 @@ std::optional<std::string> joinRoad(const LittleRampLayout& layout,RoadRun run,c
     return {};
 }
 
-LittleRampLayout roadLayout(LittleRampLayout base,const std::string& toJump,const std::string& toGrid){
+namespace {
+// A bend banks and levels out across several pieces. Keep it as a unit
+// only if every cell and heading still matches the original alignment.
+struct Detail {unsigned flag,first,last;};
+constexpr Detail details[]={{LowerBank,24,28},{TopBank,39,43},{RightBank,10,13},{Drop,0,3}};
+void retainDetails(const LittleRampLayout& base,CustomRoad& road){
+    for(auto run:{RoadRun::ToJump,RoadRun::ToGrid}){
+        const bool lower=run==RoadRun::ToJump;
+        if(!(road.details&(lower?LowerBank:TopBank|RightBank|Drop)))continue;
+        const auto original=traceRoad(base,run,roadCodes(base,run));
+        auto& tiles=road.paths[unsigned(run)].tiles;
+        const auto startIndex=base.nativeIndex(base.next(lower?16:36));
+        for(auto [flag,first,last]:details){
+            if(!(road.details&flag)||lower!=(flag==LowerBank))continue;
+            const auto offset=(base.nativeIndex(first)+base.count()-startIndex)%base.count();
+            const auto begin=original.tiles.begin()+offset;
+            const auto match=std::search(tiles.begin(),tiles.end(),begin,begin+(last-first+1),
+                [](const RoadTile& a,const RoadTile& b){return a.cell==b.cell&&a.properties==b.properties;});
+            if(match==tiles.end()){road.details&=~flag;continue;}
+            if(flag==Drop)road.dropStart=match->id;
+            else for(unsigned i=first;i<=last;++i)match[i-first].id=bankKey+i;
+        }
+    }
+}
+}
+LittleRampLayout roadLayout(LittleRampLayout base,const std::string& toJump,const std::string& toGrid,
+                            std::optional<unsigned> requested){
     if(!base.valid())throw std::invalid_argument("Invalid Little Ramp grid position");
-    base.road.reset();
     auto road=std::make_shared<CustomRoad>();
+    if(requested)road->details=*requested;
+    else if(base.road){
+        if(toJump==base.road->codes[0])road->details|=base.road->details&lowerDetails;
+        if(toGrid==base.road->codes[1])road->details|=base.road->details&upperDetails;
+    }
+    base.road.reset();
     auto used=fixedCells(base);
     for(auto run:{RoadRun::ToJump,RoadRun::ToGrid}){
         const auto& codes=run==RoadRun::ToJump?toJump:toGrid;
         auto& path=road->paths[unsigned(run)];
         path=trace(base,run,codes,used);
         if(!path.joined())throw std::invalid_argument("The road must reconnect in the direction of the lap");
-        if(codes!=roadCodes(base,run))road->codes[unsigned(run)]=codes;
+        if(codes!=roadCodes(base,run)||(road->details&(run==RoadRun::ToJump?ShapedLower:ShapedUpper)))
+            road->codes[unsigned(run)]=codes;
     }
+    retainDetails(base,*road);
     const bool lower=!road->codes[0].empty(),upper=!road->codes[1].empty();
     if(!lower&&!upper)return base;
     auto& order=road->order;
@@ -209,6 +242,9 @@ void clearRun(LittleRampDraft& draft,RoadRun run){
     const auto first=run==RoadRun::ToJump?pieceCount:gridLead;
     for(auto* values:{&draft.points,&draft.samples})
         values->erase(values->lower_bound({first,0}),values->lower_bound({first+maxPieces*4,0}));
+    for(auto [flag,a,b]:details)if(flag!=Drop&&(flag==LowerBank)==(run==RoadRun::ToJump))
+        for(auto* values:{&draft.points,&draft.samples})
+            values->erase(values->lower_bound({bankKey+a,0}),values->lower_bound({bankKey+b+1,0}));
 }
 }
 void restoreRoad(LittleRampDraft& draft){
@@ -272,7 +308,8 @@ const std::vector<Link>& links(){
     return all;
 }
 struct Route {
-    int cost=100000;
+    static constexpr int unreachable=100000;
+    int cost=unreachable;
     std::string codes;
 };
 using Routes=std::vector<Route>;
@@ -458,6 +495,126 @@ std::vector<RoadMove> roadMoves(const LittleRampMap& map,const ElevationStretch&
         }
         const auto end=(target.nativeIndex(s)+stretch.size()-1)%target.count();
         result.push_back({{cell.column-first.column,cell.row-first.row},target,run,s,target.pieceAt(end)});
+    }
+    return result;
+}
+
+// Route only the selected interval. Each end has both a fixed position
+// and a fixed tangent. A partly selected two-cell bend stays intact.
+std::vector<RoadMove> pointMoves(const LittleRampMap& map,const ElevationStretch& stretch,unsigned grip){
+    std::vector<RoadMove> result;
+    const auto& layout=map.layout;
+    if(!stretch.contains(grip)||grip==stretch.first()||grip==stretch.last())return result;
+    const auto origin=position(map.pieces[grip]);
+    const auto run=layout.nativeIndex(grip)>layout.nativeIndex(16)&&
+        layout.nativeIndex(grip)<layout.nativeIndex(31)?RoadRun::ToJump:RoadRun::ToGrid;
+    const bool lower=run==RoadRun::ToJump;
+    const auto codes=roadCodes(layout,run);
+    const auto old=traceRoad(layout,run,codes);
+    const auto& tiles=old.tiles;
+    // A bank or drop that straddles a selection boundary has to stay
+    // intact. Fix it before routing, so a cheaper path through it cannot
+    // displace a valid alternative. Keep the user's original end markers.
+    unsigned retain=layout.road?layout.road->details:0,required=0;
+    if(!layout.road||layout.road->codes[unsigned(run)].empty())retain|=lower?lowerDetails:upperDetails;
+    retain|=lower?ShapedLower:ShapedUpper;
+    std::bitset<maxPieces> fixed;
+    for(auto [flag,startPiece,lastPiece]:details){
+        if(!(retain&flag)||lower!=(flag==LowerBank))continue;
+        auto id=layout.active(startPiece)?startPiece:flag==Drop?layout.road->dropStart:bankKey+startPiece;
+        std::bitset<maxPieces> group;
+        for(unsigned j=startPiece;j<=lastPiece;++j,id=layout.next(id)){
+            group.set(layout.nativeIndex(id));
+            if(!stretch.contains(id))required|=flag;
+        }
+        if(required&flag)fixed|=group;
+    }
+    unsigned a=unsigned(tiles.size()),b=0,g=a;
+    auto s=layout.next(lower?16:36);
+    for(unsigned i=0;i<tiles.size();++i,s=layout.next(s)){
+        if(stretch.contains(s)&&!fixed[layout.nativeIndex(s)]){a=std::min(a,i);b=i+1;}
+        if(s==grip)g=i;
+    }
+    if(a>=b)return result;
+    if(a&&tiles[a-1].step==tiles[a].step)++a;
+    if(b<tiles.size()&&tiles[b].step==tiles[b-1].step)--b;
+    if(g<=a||g+1>=b)return result;
+    const auto first=tiles[a].step,end=tiles[b-1].step+1;
+    auto blocked=otherRun(layout,run);
+    auto path=start(layout,run);
+    unsigned entry=0,exit=0;
+    Occupied selected;
+    std::array<char,states> original{};
+    for(unsigned i=0;i<codes.size();++i){
+        const auto from=state(path.cursor,path.heading);
+        if(i==first)entry=from;
+        if(i>=first&&i<end){
+            original[from]=codes[i];
+            append(path,run,codes[i],i,selected);
+        }else append(path,run,codes[i],i,blocked);
+        if(i+1==end)exit=state(path.cursor,path.heading);
+    }
+    Graph forward(states),reverse(states);
+    for(const auto& link:links()){
+        if((link.used.cells&blocked.cells).any()||(link.used.vertices&blocked.vertices).any())continue;
+        const int cost=original[link.from]==link.code?5:(link.code=='S'||link.code=='D'?10:26);
+        forward[link.from].push_back({link.to,cost,link.code});
+        reverse[link.to].push_back({link.from,cost,link.code});
+    }
+    const auto prefix=connections(forward,entry,false),suffix=connections(reverse,exit,true);
+    const auto left=codes.substr(0,first),right=codes.substr(end);
+    std::array<Route,256> best;
+    // Any link on the new road can pass through the handle, including
+    // the second half of a turn. Reject joins that cross or double back.
+    for(unsigned from=0;from<states;++from)for(const auto& step:forward[from]){
+        const auto& p=prefix[from];
+        const auto& q=suffix[step.to];
+        const int cost=p.cost+step.cost+q.cost;
+        if(cost>=Route::unreachable)continue;
+        auto check=start(layout,run);
+        check.cursor=tiles[a].cell;
+        check.heading=entry%8;
+        auto mask=blocked;
+        const auto middle=p.codes+step.code+q.codes;
+        bool valid=true;
+        for(unsigned i=0;i<middle.size();++i)if(!append(check,run,middle[i],i,mask)){
+            valid=false;break;
+        }
+        if(!valid||mask.cells.count()>maxPieces||state(check.cursor,check.heading)!=exit)continue;
+        // Do not offer a shortcut somewhere else that leaves the piece
+        // under the user's finger untouched.
+        if(std::any_of(check.tiles.begin(),check.tiles.end(),[&](const auto& part){
+            return part.cell==origin&&part.properties==tiles[g].properties;
+        }))continue;
+        const int length=int(check.tiles.size());
+        for(int i=1;i+1<length;++i){
+            const auto& tile=check.tiles[i];
+            if(tile.step!=p.codes.size()||selected.cells[index(tile.cell)])continue;
+            // Limit excessive detours by length and progress along the
+            // road. A bend may swing past the point to line up with a join.
+            const int dx=tile.cell.column-origin.column,dy=tile.cell.row-origin.row;
+            const int reach=std::max(std::abs(dx),std::abs(dy));
+            if(length>int(b-a)+2*reach+2)continue;
+            const int drift=std::abs(i*int(b-a-1)-int(g-a)*(length-1))/(length-1);
+            if(drift>reach+1)continue;
+            const int score=cost+12*drift;
+            auto& choice=best[index(tile.cell)];
+            if(score<choice.cost)choice={score,left+middle+right};
+        }
+    }
+    const auto lowerCodes=roadCodes(layout,RoadRun::ToJump),upperCodes=roadCodes(layout,RoadRun::ToGrid);
+    for(unsigned i=0;i<best.size();++i){
+        const auto& candidate=best[i].codes;
+        if(candidate.empty())continue;
+        const auto target=roadLayout(layout,lower?candidate:lowerCodes,lower?upperCodes:candidate,retain);
+        if((target.road->details&required)!=required)continue;
+        const auto locate=[&](unsigned piece){
+            const auto cell=position(map.pieces[piece]);
+            for(const auto& t:target.road->paths[unsigned(run)].tiles)if(t.cell==cell)return t.id;
+            return piece==layout.previous(16)?target.previous(16):piece;
+        };
+        result.push_back({{int(i%16)-origin.column,int(i/16)-origin.row},target,run,
+                          locate(stretch.first()),locate(stretch.last())});
     }
     return result;
 }

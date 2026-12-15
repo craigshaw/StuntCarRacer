@@ -261,13 +261,25 @@ void LittleRampMapView::draw(HDC dc,RECT bounds,const LittleRampMap& map,const E
     }
 }
 
+void LittleRampMapView::drawEnds(HDC dc,const LittleRampMap& map,const ElevationStretch& stretch)const{
+    if(stretch.size()<3)return;
+    const int r=std::clamp(cell_/4,4,7);
+    for(auto s:{stretch.first(),stretch.last()}){
+        const auto& piece=map.pieces[s];
+        const auto x=bounds_.left+piece.column*cell_+cell_/2,y=bounds_.top+piece.row*cell_+cell_/2;
+        rectangle(dc,{x-r-2,y-r-2,x+r+3,y+r+3},asphalt);
+        rectangle(dc,{x-r,y-r,x+r+1,y+r+1},honey);
+        rectangle(dc,{x-r+2,y-r+2,x+r-1,y+r-1},asphalt);
+    }
+}
 void LittleRampMapView::drawMoves(HDC dc,const LittleRampMap& original,const ElevationStretch& stretch,
-                                  const std::vector<RoadMove>& moves,GridCell grip,GridCell delta,bool invalid)const{
+                                  const std::vector<RoadMove>& moves,GridCell grip,GridCell delta,bool invalid,bool whole)const{
     const auto centre=[&](GridCell offset){
         return POINT{bounds_.left+(grip.column+offset.column)*cell_+cell_/2,
                      bounds_.top+(grip.row+offset.row)*cell_+cell_/2};
     };
-    if(invalid){
+    if(!whole)drawEnds(dc,original,stretch);
+    if(invalid&&whole){
         const int saved=SaveDC(dc);
         IntersectClipRect(dc,bounds_.left,bounds_.top,bounds_.right,bounds_.bottom);
         for(unsigned i=0;i<stretch.size();++i){
@@ -293,6 +305,7 @@ void LittleRampMapView::drawMoves(HDC dc,const LittleRampMap& original,const Ele
     if(!moves.empty()){
         if(!(delta==GridCell{}))dot({},3,RGB(164,223,255));
         dot(invalid?GridCell{}:delta,std::clamp(cell_/4,4,7),RGB(255,255,255));
+        if(invalid&&!whole)dot(delta,std::clamp(cell_/4,4,7),RGB(255,100,92));
     }
     SelectObject(dc,pen);SelectObject(dc,brush);
 }

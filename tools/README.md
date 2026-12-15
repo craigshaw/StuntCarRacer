@@ -13,6 +13,11 @@ Run these from the repository root:
 | Fresh Practice | `.\scripts\start-native-race.ps1 -Track 0` | Local asset pack; no capture |
 | Recorded replay | `.\scripts\start-native-replay.ps1` | Retained capture and authored controls |
 
+For repeat Practice sessions, add `-QuickLaunch` to use the existing Release
+viewer and asset pack without building or running development checks. It works
+with `-TrackDraft`. Omit it to rebuild or import an ADF. `-SkipBuild` still
+runs the checks.
+
 The direct viewer starts paused. Drive with arrows/WASD, Space for boost, or
 XInput stick/D-pad, triggers and A/RB. Acceleration is latched until braking.
 Focus loss or controller disconnection pauses and requires explicit resume.
@@ -78,24 +83,27 @@ Copy-Item tools/replay/tracks/little-ramp-raised.txt analysis/little-ramp-protot
 
 #### Reshape a stretch
 
-1. Drag **along** the road to select a stretch, just as for an elevation
-   edit. On the original layout, try **J16** to **D16**. Release the mouse.
-2. Grab a gold piece and drag it **off** the road into an empty square.
-   Try **H16** to **H15**. Both ends reconnect automatically. The grey line
-   shows the previous route. Red means the road cannot join there.
-3. Release to preview, then drag again to adjust. **Apply move** (**Enter**)
-   accepts the change. **Esc** or right-click cancels the preview. **Z** and
-   **Y** undo and redo a whole move. Use **Test Drive** to save and drive it.
+1. Drag along the road to select a stretch. On the original layout, try
+   **P4** to **P13**. Release the mouse. The two gold squares stay fixed.
+2. Drag **P9** left to **M9**. The road bends through the white control point.
+   The grey line shows the old route. Drag the point again to adjust.
+3. **Apply shape** (**Enter**) accepts the preview. **Esc** or right-click
+   cancels it. Use **Z** and **Y** to undo and redo. **Test Drive** saves
+   and drives the new route.
 
-To see possible moves first, choose **Reshape road** (**V**). Click a blue
-dot to move the white marker there, or drag any gold piece. The dots follow
-the piece you grab. Try a shorter stretch if no dots appear.
+Choose **Reshape road** (**V**) to see available positions first. Grab any
+piece between the squares or click a blue dot to position the white point.
+The road can swing past the point to line up with the next turn. Partially
+selected banked bends and drops stay fixed. Red means the editor found no
+route there. Try including the entire bend if you need more room.
+The grid, jump and all road outside the
+selection stay fixed. Each edit reshapes one point. Apply it before pulling
+another. The new road follows the old elevation profile stretched to fit.
+New bends are unbanked. **Test Jump** still uses the underlying corner layout.
 
-The jump stays fixed. Sliding a whole side can move the starting grid with
-it. Those moves retain the original banking. A custom route uses unbanked
-bends. The editor carries over centre heights on moved and matching pieces,
-keeps interior pins where the samples line up and grades the new connections.
-**Test Jump** uses the underlying corner layout for its recorded drive.
+To slide an entire section instead, choose **Move stretch** inside **Reshape
+road** before previewing a shape. This allows the surrounding road to move to
+reconnect the section, including the grid when sliding a whole side.
 
 #### Move a corner
 
@@ -272,11 +280,14 @@ The one-square bottom move uses `little-ramp-v9` with `bottom-row 15` after
 the two ramp settings. Other moved layouts use `little-ramp-v10` with
 `bottom-row` (14–16) and `right-column` (N–P). Restoring the original layout
 saves the earliest format that supports the remaining edits. The runner reads
-v1–v11 and restores the rounded samples behind old `auto` rows.
+v1–v12 and restores the rounded samples behind old `auto` rows.
 Custom roads use `little-ramp-v11` with `to-jump` and `to-grid` directions.
 `S` and `D` advance a straight or diagonal, `l` and `r` turn 45° and `L`
 and `R` turn 90°. Internal height keys keep the original 44 pieces separate
 from new road. These keys can differ from the displayed lap numbers.
+Point edits use `little-ramp-v12`. The `road-details` flags identify the
+reshaped runs and retained banked turns and drop, so old custom routes
+keep their original unbanked geometry.
 With `-TrackDraft`, drive recordings go under `analysis/little-ramp-prototype/drives/`.
 Practice runner drives cannot submit player records.
 

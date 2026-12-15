@@ -68,6 +68,8 @@ SceneCommands buildSceneCommands(const NearTrackFrame& near,
         commands.insert(commands.end(),car.commands.begin(),car.commands.end());
     };
     auto commands=drawOpponentFarTrack(far,drawing,painter);
+    if(near.queue.capacity==TrackRenderCapacity::Detailed&&!opponent)
+        result.presentation.depthTestedFarCommands=commands.size();
     auto dense=drawNearTrackQueue(near.queue,drawing,painter,&lineBytes);
     commands.insert(commands.end(),dense.begin(),dense.end());
     result.presentation.commands=std::move(commands);

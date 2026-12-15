@@ -2,6 +2,7 @@
 #include "physics/motion_transforms.h"
 #include "render/track_sides.h"
 #include <algorithm>
+#include <cmath>
 #include <stdexcept>
 
 namespace scr {namespace {
@@ -43,6 +44,7 @@ void quad(std::vector<NearTrackDrawCommand>& out,const NearTrackQueueState& q,un
 OpponentFarTrackFrame buildOpponentFarTrack(const OpponentFarTrackData& data,const RenderProjectionTables& tables,const NearTrackGeometryState& initial,const NearTrackQueueState& dense){
     if(data.mesh.sections.empty()||!data.mesh.segmentCount)throw std::invalid_argument("Far track needs generated cache sections");OpponentFarTrackFrame out{};out.geometry=initial;out.queue=dense;out.denseEnd=dense.offset;auto& s=out.geometry;
     const bool expanded=expandedTrackStorage(dense);
+    const bool edited=dense.capacity==TrackRenderCapacity::Detailed;
     // The original scratch buffer fits 29 new cross-sections. Wider views or
     // denser roads can need more. One complete cache circuit bounds
     // the work even when every section remains inside the viewport.
@@ -54,16 +56,46 @@ OpponentFarTrackFrame buildOpponentFarTrack(const OpponentFarTrackData& data,con
     if(expanded)out.queue.entries.resize(std::max(out.queue.entries.size(),std::size_t(out.queue.offset/32+sections+2)));
     auto cursor=std::lower_bound(data.mesh.sections.begin(),data.mesh.sections.end(),s.progress.currentSegment,[](const TrackMeshSection& a,unsigned segment){return a.segment<segment;})-data.mesh.sections.begin();if(cursor==std::ptrdiff_t(data.mesh.sections.size()))cursor=0;
     unsigned index=4;auto previous=initial.transformedCoordinates;
-    do{
-        const auto& section=data.mesh.sections[std::size_t(cursor)];s.progress.currentSegment=section.segment;out.headers[index/4]={section.flags,section.segment};
+    bool skipped=false;
+    unsigned lastSegment=initial.progress.currentSegment;
+    for(unsigned visited=0;visited<sections;++visited){
+        const auto& section=data.mesh.sections[std::size_t(cursor)];
+        cursor=(cursor+1)%std::ptrdiff_t(data.mesh.sections.size());
+        if(edited&&(dense.coveredSegments.at(section.segment)||section.segment==initial.progress.playerSegment))break;
+        if(edited&&section.segment!=lastSegment){
+            // Reject whole distant cells before projecting their samples.
+            // In the original viewport even the rolled corners fit inside
+            // a 1:2 cone. Allow two grid squares for bends and joins.
+            const auto cell=data.mesh.segmentCoordinates.at(section.segment);
+            const auto p=renderCameraRelative({(cell&15)*128.0+64,0,(cell>>4)*128.0+64},s.camera);
+            const bool originalView=!s.horizontalPadding&&!s.topPadding&&!s.bottomPadding;
+            const bool outside=p.forward < -256 || (originalView&&std::abs(p.side)>p.forward*0.5+256);
+            if(outside&&!skipped){
+                // A missing cross-section breaks the strip. Do not draw
+                // a chord to the next visible stretch.
+                for(unsigned side=0;side<2;++side)
+                    out.upper[index/2+side].height=out.lower[index/2+side].height=0x8000;
+                index+=4;
+            }
+            skipped=outside;
+            lastSegment=section.segment;
+        }
+        if(skipped)continue;
+        s.progress.currentSegment=section.segment;out.headers[index/4]={section.flags,section.segment};
         const auto cell=data.mesh.segmentCoordinates.at(section.segment);auto gx=b((cell&15)-s.progress.viewX),gz=b((cell>>4)-s.progress.viewZ);
         switch(s.progress.cameraRotation){case 0x4000:{const auto old=gx;gx=b(-gz);gz=old;break;}case 0x8000:gx=b(-gx);gz=b(-gz);break;case 0xc000:{const auto old=gx;gx=gz;gz=b(-old);break;}default:break;}
         const auto ox=w(sb(gx)*1024+shr(sw((unsigned(s.progress.offsetXHigh)<<8)|(s.progress.baseX&255)),1));const auto oz=w(sb(gz)*1024+shr(sw((unsigned(s.progress.offsetZHigh)<<8)|(s.progress.baseZ&255)),1));
         for(unsigned side=0;side<2;++side){const auto& raw=section.points[side];auto x=raw[0],z=raw[1];switch(s.progress.cameraRotation){case 0x4000:{const auto old=x;x=w(0x800-int(z));z=old;break;}case 0x8000:x=w(0x800-int(x));z=w(0x800-int(z));break;case 0xc000:{const auto old=x;x=z;z=w(0x800-int(old));break;}default:break;}
             const auto relativeX=w(shr(sw(x),1)+ox),relativeZ=w(shr(sw(z),1)+oz);
             const auto horizontal=polar(tables,relativeX,relativeZ);auto& p=out.upper[index/2+side];p.height=raw[2];p.x=shr(sw(w(int(horizontal.angle)-s.progress.cameraYaw)),3);
-            p.inverseDepth=renderCoordinateInverseDepth(relativeX,relativeZ,s.progress.cameraYaw,8);
             p.source=renderCoordinateRelative(relativeX,relativeZ,s.progress.cameraYaw,8);
+            p.inverseDepth=1/std::max(1.0,p.source.forward);
+            // The extended strip can pass behind the driver. Never connect
+            // points across the angular wrap at the back of the camera.
+            if(edited&&p.source.forward<=0){
+                p.height=out.lower[index/2+side].height=0x8000;
+                continue;
+            }
             p.source.down=sw(w(int(s.progress.cameraHeight)-p.height))/64.0;
             const auto down=w(shr(sw(w(int(s.progress.cameraHeight)-p.height)),3));p.y=shr(sw(w(int(polar(tables,down,horizontal.distance).angle)-s.camera.viewportCenterY)),3);
             const auto old=previous[side];previous[side]=w(p.x);auto& lower=out.lower[index/2+side];
@@ -71,14 +103,17 @@ OpponentFarTrackFrame buildOpponentFarTrack(const OpponentFarTrackData& data,con
                 lower.height=512;lower.x=p.x;lower.inverseDepth=p.inverseDepth;lower.source=p.source;lower.source.down=sw(w(int(s.progress.cameraHeight)-512))/64.0;const auto ground=w(shr(sw(w(int(s.progress.cameraHeight)-512)),3));lower.y=shr(sw(w(int(polar(tables,ground,horizontal.distance).angle)-s.camera.viewportCenterY)),3);rotate(lower,s.camera);
             }else lower.height=0x8000;rotate(p,s.camera);
         }
-        cursor=(cursor+1)%std::ptrdiff_t(data.mesh.sections.size());index+=4;
+        index+=4;
         const auto limit=data.projectionLimits.at(section.segment);
         // 120 is the default buffer limit. Preserve authored shorter cuts.
         if(expanded?(limit<120&&index>=limit):(sb(index)>=sb(limit)))break;
+        // A drawn road can leave the viewport and return on the next
+        // bend. Follow the cache round to the near road, at most once.
+        if(edited)continue;
         const auto a=index/2-2,c=index/2-1;if(nearTrackInsideX(out.upper[a].x,s.horizontalPadding)||nearTrackInsideX(out.upper[c].x,s.horizontalPadding))continue;
         if(!(out.lower[a].height&0x8000)){if(nearTrackInsideX(out.lower[a].x,s.horizontalPadding))continue;break;}
         if(!(out.lower[c].height&0x8000)&&nearTrackInsideX(out.lower[c].x,s.horizontalPadding))continue;break;
-    }while(index<4*(sections+1));
+    }
     std::copy_n(out.upper.begin(),60,s.upper.begin());std::copy_n(out.lower.begin(),60,s.lower.begin());
     out.vertexEnd=std::uint16_t(index);bool opponentFound=false;
     for(unsigned at=4;at<index&&out.queue.offset<trackPresentationQueueLimit(out.queue);at+=4){const unsigned end=out.queue.offset,current=at/2,prior=current-2;auto& e=out.queue.entries.at(end/32);

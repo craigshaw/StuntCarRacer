@@ -758,34 +758,19 @@ void cornerLayouts(const fs::path& pack,const std::vector<ReplayInput>& inputs,c
         check(rejected,"Accepted an invalid layout or a duplicate join");
     }
 }
-void reshapePoint(const fs::path& pack,const fs::path& out){
+void localRoadEdits(const fs::path& pack,const fs::path& out){
     using namespace scr::replay;
-    const auto pull=[&](const LittleRampDraft& source,GridCell first,GridCell handle,GridCell last,GridCell target){
-        const auto before=buildLittleRampDraft(pack,source);
-        const auto& old=source.layout;
-        const LittleRampMap map(*before.memory,old);
-        ElevationStretch selection(map.at(first.column,first.row).value(),old);
-        check(selection.extend(map.at(last.column,last.row).value()),"Cannot select control point span");
-        check(pointMoves(map,selection,selection.first()).empty()&&pointMoves(map,selection,selection.last()).empty(),
-              "An end of the selection was draggable");
-        const auto grip=map.at(handle.column,handle.row).value();
-        const auto moves=pointMoves(map,selection,grip);
-        const auto chosen=std::find_if(moves.begin(),moves.end(),[&](const auto& m){
-            return m.offset==GridCell{target.column-handle.column,target.row-handle.row};
-        });
-        check(chosen!=moves.end(),"No route through the requested point");
-        auto result=pullPoint(source,map,selection,grip,*chosen);
+    const auto verify=[&](const NativeStartupData& before,const LittleRampMap& map,const ElevationStretch& selection,
+                          const LittleRampDraft& result,const ElevationStretch& shown){
+        const auto& old=map.layout;
         const auto& layout=result.layout;
-        check(layout.bottomUp==old.bottomUp&&layout.rightIn==old.rightIn,"Point edit shifted the start grid");
-        const auto file=out/"point.txt";
+        check(layout.bottomUp==old.bottomUp&&layout.rightIn==old.rightIn,"Road edit shifted the start grid");
+        const auto file=out/"local-road.txt";
         writeDraft(file,2,0);
         saveLittleRampDraft(file,{2,0},result);
         check(readLittleRampDraft(file)==result,"Lost shape or banking on reload");
         const auto after=loadLittleRampDraft(pack,file);
-        const LittleRampMap changed(*after.memory,layout);
-        ElevationStretch shown(chosen->first,layout);
-        check(shown.extend(chosen->last)&&shown.contains(changed.at(target.column,target.row).value()),
-              "New road missed the control point");
+        LittleRampMap changed(*after.memory,layout);
         const auto original=scr::state::trackProgress::readData(*before.memory);
         const auto edited=scr::state::trackProgress::readData(*after.memory);
         scr::TrackProgressState camera{};camera.viewX=8;camera.viewZ=8;
@@ -805,17 +790,37 @@ void reshapePoint(const fs::path& pack,const fs::path& out){
             check(a.size()==b.size(),"Unselected piece changed length");
             for(unsigned j=0;j<a.size();++j)for(unsigned k=0;k<4;++k)
                 check(a[j][k].down==b[j][k].down&&a[j][k].side==b[j][k].side&&a[j][k].forward==b[j][k].forward,
-                      "Point edit changed a road edge outside selection");
+                      "Road edit changed a road edge outside selection");
         }
         for(unsigned i=0;i<layout.count();++i){
             const auto s=layout.pieceAt(i);
             const auto& a=changed.pieces[s].samples.back();
             const auto& b=changed.pieces[layout.next(s)].samples.front();
             check(std::abs(a.x-b.x)<0.01&&std::abs(a.y-b.y)<0.01&&a.elevation==b.elevation,
-                  "Point edit broke the circuit");
+                  "Road edit broke the circuit");
         }
         ElevationStretch all(36,layout);all.extend(32);
         wheelContact(after,all,layout);
+        return changed;
+    };
+    const auto pull=[&](const LittleRampDraft& source,GridCell first,GridCell handle,GridCell last,GridCell target){
+        const auto before=buildLittleRampDraft(pack,source);
+        const LittleRampMap map(*before.memory,source.layout);
+        ElevationStretch selection(map.at(first.column,first.row).value(),source.layout);
+        check(selection.extend(map.at(last.column,last.row).value()),"Cannot select control point span");
+        check(pointMoves(map,selection,selection.first()).empty()&&pointMoves(map,selection,selection.last()).empty(),
+              "An end of the selection was draggable");
+        const auto grip=map.at(handle.column,handle.row).value();
+        const auto moves=pointMoves(map,selection,grip);
+        const auto chosen=std::find_if(moves.begin(),moves.end(),[&](const auto& m){
+            return m.offset==GridCell{target.column-handle.column,target.row-handle.row};
+        });
+        check(chosen!=moves.end(),"No route through the requested point");
+        auto result=reshapeStretch(source,map,selection,*chosen,grip);
+        ElevationStretch shown(chosen->first,result.layout);
+        check(shown.extend(chosen->last),"Lost the reshaped selection");
+        const auto changed=verify(before,map,selection,result,shown);
+        check(shown.contains(changed.at(target.column,target.row).value()),"New road missed the control point");
         return result;
     };
     LittleRampDraft stock{2,0};
@@ -854,6 +859,137 @@ void reshapePoint(const fs::path& pack,const fs::path& out){
     const auto right=pull(shortRoad,{13,5},{13,9},{13,12},{10,9});
     (void)pull(right,{13,5},{10,9},{13,12},{13,9});
     (void)pull(shortRoad,{7,15},{5,15},{3,10},{2,15});
+
+    const auto paint=[](std::initializer_list<GridCell> points){
+        std::vector<GridCell> cells;
+        for(auto point:points)extendStroke(cells,point);
+        return cells;
+    };
+    const auto draw=[&](std::vector<GridCell> cells,int tolerance){
+        const auto drawn=drawRoad(shortRoad,map,cells);
+        check(drawn.tolerance==tolerance,"Incorrect grid drawing fit");
+        ElevationStretch original(map.at(cells.front().column,cells.front().row).value(),map.layout);
+        original.extend(map.at(cells.back().column,cells.back().row).value());
+        const auto& shown=drawn.selection;
+        const auto changed=verify(race,map,original,drawn.draft,shown);
+        if(!tolerance){
+            check(shown.size()==cells.size(),"Changed the length of an exact stroke");
+            for(unsigned i=0;i<cells.size();++i)
+                check(changed.at(cells[i].column,cells[i].row)==shown.pieceAt(i),"Skipped a painted square");
+        }else for(auto c:cells){
+            bool close=false;
+            for(unsigned i=0;i<shown.size();++i){
+                const auto& p=changed.pieces[shown.pieceAt(i)];
+                if(std::abs(c.column-p.column)<=tolerance&&std::abs(c.row-p.row)<=tolerance)close=true;
+            }
+            check(close,"Rounded bend left the painted route");
+        }
+        std::reverse(cells.begin(),cells.end());
+        const auto reverse=drawRoad(shortRoad,map,cells);
+        check(reverse.draft==drawn.draft&&reverse.tolerance==tolerance&&
+              reverse.selection.anchor()==shown.tip()&&reverse.selection.tip()==shown.anchor(),
+              "Drawing in reverse changed the road or lost the selection");
+        return drawn.draft;
+    };
+    const auto diagonal=paint({{13,5},{10,8},{10,9},{13,12}});
+    check(diagonal.size()==8&&paint({{13,5},{10,8},{9,7},{10,8},{10,9},{13,12}})==diagonal,
+          "Fast diagonal or backtracking lost a square");
+    const auto direct=draw(diagonal,0);
+    const auto rounded=draw(paint({{13,5},{9,5},{9,12},{13,12}}),1);
+    check(!(direct.layout==rounded.layout),"Different strokes between the same joins gave the same route");
+    check(draw(paint({{13,5},{10,8},{10,9},{13,12},{13,14}}),0)==direct,
+          "Drawing onto a fixed bend changed the editable section");
+    (void)draw(paint({{7,15},{2,15},{1,14},{1,12},{3,10}}),0);
+    // N6-J11-N15 leaves the pen off the fixed bank on the way in.
+    const auto wider=draw(paint({{13,5},{9,10},{13,14}}),2);
+    check(wider.layout.road->details&RightBank,"Fitting a wider stroke lost the fixed bank");
+    for(const auto& invalid:{paint({{13,5},{8,6}}),paint({{13,5},{13,12}}),
+                             paint({{13,5},{6,7},{13,12}}),paint({{13,5},{7,15}})}){
+        bool rejected=false;
+        try{(void)drawRoad(shortRoad,map,invalid);}catch(const std::invalid_argument&){rejected=true;}
+        check(rejected,"Accepted a loose end, unchanged road, jump crossing or grid crossing");
+    }
+}
+void drawnBend(const fs::path& pack){
+    using namespace scr::replay;
+    LittleRampDraft draft;
+    draft.layout=roadLayout({0,2},"SSrrr","rRSSSRSSSSllSLlrSSRSRSS");
+    const auto& layout=draft.layout;
+    ElevationStretch hill(layout.pieceAt(23),layout);
+    hill.extend(layout.pieceAt(43));
+    hill.applyGradient(draft,60,220,Gradient::Constant);
+    const auto race=buildLittleRampDraft(pack,draft);
+    const LittleRampMap map(*race.memory,layout);
+    auto data=scr::state::trackProgress::readData(*race.memory);
+    // The E14-F15 bend passes through a corner of E15. That cell
+    // belongs to another, much lower, part of the circuit.
+    const auto lower=layout.nativeIndex(map.at(4,14).value());
+    const auto entry=layout.nativeIndex(map.at(4,13).value());
+    const auto exit=layout.nativeIndex(map.at(5,14).value());
+    scr::TrackProgressState car{};
+    car.playerSegment=std::uint8_t(entry);
+    const scr::TrackProgressInputs heading{0,0x6000};
+    const auto position=[](double x,double z,double height){
+        return std::array<std::uint32_t,3>{std::uint32_t(x*8388608),std::uint32_t(height*65536),std::uint32_t(z*8388608)};
+    };
+    car.worldPosition=position(4.92,1.98,180);
+    auto original=car;
+    check(scr::updateTrackProgress(data,heading,original)&&original.playerSegment==lower&&original.offRoadSide,
+          "Expected the unmodified grid lookup to select E15");
+    data.track.profileMode=draft.profileMode();
+    check(scr::updateTrackProgress(data,heading,car)&&car.playerSegment==entry&&!car.offRoadSide,
+          "Lost the bend at the edge of the lower road cell");
+    car.worldPosition=position(4.96,1.93,180);
+    check(scr::updateTrackProgress(data,heading,car)&&car.playerSegment==exit&&!car.offTrackFlags&&!car.offRoadSide,
+          "Car fell onto the lower road instead of following the bend");
+    scr::TrackSamplingInputs wheels{};
+    wheels.playerSegment=car.playerSegment;wheels.forwardOrigin=car.forwardOrigin;wheels.lateralOrigin=car.lateralOrigin;
+    scr::TrackSamplingState sample{};
+    for(const auto& wheel:scr::sampleTrackWheelHeights(data.track,wheels,sample))
+        check(wheel.rawHeight>120*256,"Upper bend sampled the lower road height");
+    car.worldPosition=position(4.5,1.5,40);
+    check(scr::updateTrackProgress(data,heading,car)&&car.playerSegment==lower,
+          "Nearby bend captured a car on the lower road");
+
+    // Look down the N8 approach. The road exits on the right before the
+    // raised return straight crosses the driver's field of view again.
+    scr::OpponentFarTrackData far;
+    far.mesh=scr::state::mesh::decodeTrackMesh(*race.memory);
+    far.projectionLimits.fill(120);
+    std::array<std::uint8_t,100> flags{};
+    for(auto it=far.mesh.sections.rbegin();it!=far.mesh.sections.rend();++it)flags[it->segment]=it->flags;
+    const scr::RenderProjectionTables tables{data.angleTable,data.magnitudeTable};
+    scr::RenderCameraInputs pose{position(13.43,8.65,62),0,0x8b00,0,320};
+    scr::NearTrackFrameInputs in{};
+    in.progress.worldPosition=pose.worldPosition;
+    in.progress.playerSegment=23;
+    check(scr::updateTrackProgress(data,{pose.pitch,pose.yaw,pose.averageWheelVelocity},in.progress),
+          "Missing drawn approach");
+    in.camera=scr::makeRenderProjectionCamera(pose,scr::state::physics::readData(*race.memory).trig);
+    const auto visible=[&](scr::TrackRenderCapacity capacity){
+        scr::NearTrackGeometryState geometry{};
+        geometry.capacity=capacity;
+        const auto near=scr::buildNearTrackFrame(data,flags,in,geometry);
+        const auto distant=scr::buildOpponentFarTrack(far,tables,geometry,near.queue);
+        check(distant.vertexEnd<=4*(far.mesh.sections.size()+1),"Distant road exceeded one circuit");
+        for(const auto& command:scr::drawOpponentFarTrack(distant,in.drawing))
+            for(auto segment:command.depthSegments)if(segment>=40&&segment<=43)return true;
+        return false;
+    };
+    check(!visible(scr::TrackRenderCapacity::Original)&&visible(scr::TrackRenderCapacity::Detailed),
+          "Lost the return road after the first off-screen bend");
+
+    // At the grid the lower bend is visible straight ahead. Its red
+    // side must disappear behind the white G15 wall on the right.
+    RaceScene start;
+    start.loadNativeState(*race.memory,race.payload,{},draft.profileMode());
+    const auto assets=decodeRaceRenderAssets(race.payload.data(),race.payload.size(),race.memory->data(),race.memory->size());
+    for(bool smooth:{false,true}){
+        const auto& pixels=start.renderLive(0.5,false,smooth);
+        const auto colour=[&](unsigned x){return pixels[(16+61)*320+32+x];};
+        check(colour(180)==assets.palette[10]&&colour(201)==assets.palette[15]&&colour(224)==assets.palette[15],
+              "Lower road painted through the higher return wall at the grid");
+    }
 }
 void reshapeRoad(const fs::path& pack,const fs::path& out){
     using namespace scr::replay;
@@ -1433,7 +1569,8 @@ int main(int argc,char** argv)try{
     cornerLayouts(argv[1],inputs,out);
     buildRoads(argv[1],inputs,out);
     reshapeRoad(argv[1],out);
-    reshapePoint(argv[1],out);
+    localRoadEdits(argv[1],out);
+    drawnBend(argv[1]);
     writeDraft(local,2,1);
     NativeTrackPreview landing;
     const auto revised=buildLittleRampDraft(argv[1],readLittleRampDraft(local),&landing);

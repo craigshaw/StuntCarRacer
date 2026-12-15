@@ -58,6 +58,15 @@ struct RoadMove {
 std::vector<RoadMove> roadMoves(const LittleRampMap&,const ElevationStretch&);
 LittleRampDraft moveRoad(const LittleRampDraft&,const LittleRampMap&,const RoadMove&);
 std::vector<RoadMove> pointMoves(const LittleRampMap&,const ElevationStretch&,unsigned grip);
-LittleRampDraft pullPoint(const LittleRampDraft&,const LittleRampMap&,const ElevationStretch&,unsigned grip,
-                          const RoadMove&);
+LittleRampDraft reshapeStretch(const LittleRampDraft&,const LittleRampMap&,const ElevationStretch&,
+                               const RoadMove&,std::optional<unsigned> grip={});
+
+// A stroke is independent of the draft until both ends can be joined.
+void extendStroke(std::vector<GridCell>&,GridCell);
+struct DrawnRoad {
+    LittleRampDraft draft;
+    ElevationStretch selection;
+    int tolerance; // 0 for an exact match, otherwise the fit radius in squares.
+};
+DrawnRoad drawRoad(const LittleRampDraft&,const LittleRampMap&,std::vector<GridCell> stroke);
 } // namespace scr::replay

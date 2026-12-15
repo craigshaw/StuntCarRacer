@@ -76,6 +76,30 @@ int main(int argc,char** argv)try {
     statistics=renderer.drawFrame(flat,sides,{},camera,tables,palette,pixels,false,&nearTrack);
     if(pixels[pixel(64,100)]!=palette[3]||pixels[pixel(192,100)]!=palette[15]||statistics.edgeHighlightPixels!=128)
         throw std::runtime_error("Later near side fill failed to occlude an earlier highlight");
+    // A sloping return wall crosses the road in screen space. Only part
+    // of the later fill and its transverse line should show through.
+    auto wall=rectangle(100,45,240,111,scr::NearTrackSurface::rightSide,15);
+    auto strip=rectangle(70,72,245,82,scr::NearTrackSurface::road,1);
+    for(auto& e:wall.edges){
+        e.from.inverseDepth=e.from.x==100?0.02:0.004;
+        e.to.inverseDepth=e.to.x==100?0.02:0.004;
+    }
+    for(auto& e:strip.edges)e.from.inverseDepth=e.to.inverseDepth=0.01;
+    highlight.edges={scr::makeNearTrackEdge({70,77,0.01},{244,77,0.01})};
+    nearTrack.commands={wall,strip,highlight};
+    nearTrack.depthTestedFarCommands=nearTrack.commands.size();
+    nearTrack.commands.push_back(rectangle(100,80,240,90,scr::NearTrackSurface::road,2));
+    const std::vector<float> emptyMask(256*128);
+    for(bool capture:{false,true}){
+        renderer.drawFrame(flat,sides,{},camera,tables,palette,pixels,false,&nearTrack,0,false,0,capture,capture?&emptyMask:nullptr);
+        if(pixels[pixel(80,75)]!=palette[1]||pixels[pixel(128,75)]!=palette[15]||pixels[pixel(224,75)]!=palette[1]||
+           pixels[pixel(128,77)]!=palette[15]||pixels[pixel(224,77)]!=palette[3]||pixels[pixel(128,81)]!=palette[2])
+            throw std::runtime_error("Distant road depth failed or affected the foreground painter");
+    }
+    nearTrack.depthTestedFarCommands=0;
+    renderer.drawFrame(flat,sides,{},camera,tables,palette,pixels,false,&nearTrack);
+    if(pixels[pixel(128,75)]!=palette[1]||pixels[pixel(128,77)]!=palette[3])
+        throw std::runtime_error("Stock painter unexpectedly depth-tested the road");
     nearTrack.commands.clear();nearTrack.coveredSegments.fill(true);
     nearTrack.commands.push_back(rectangle(-32,-16,0,0,scr::NearTrackSurface::road,15));
     renderer.drawFrame(flat,sides,{},camera,tables,palette,pixels,false,&nearTrack,32,true);

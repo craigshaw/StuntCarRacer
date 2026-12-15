@@ -907,23 +907,26 @@ LittleRampDraft moveRoad(const LittleRampDraft& source,const LittleRampMap& map,
     return draft;
 }
 
-LittleRampDraft pullPoint(const LittleRampDraft& source,const LittleRampMap& map,const ElevationStretch& stretch,
-                          unsigned grip,const RoadMove& move){
+LittleRampDraft reshapeStretch(const LittleRampDraft& source,const LittleRampMap& map,const ElevationStretch& stretch,
+                               const RoadMove& move,std::optional<unsigned> grip){
     auto draft=prepareRoad(source,move.run,move.layout);
     const bool lower=move.run==RoadRun::ToJump;
     const auto entry=lower?16u:36u,exit=lower?31u:16u;
     const auto& layout=draft.layout;
     const auto& path=layout.road->paths[unsigned(move.run)];
     const auto old=traceRoad(source.layout,move.run,roadCodes(source.layout,move.run));
-    const auto& handle=map.pieces[grip];
-    const GridCell target{handle.column+move.offset.column,handle.row+move.offset.row};
+    std::optional<GridCell> target;
+    if(grip){
+        const auto& handle=map.pieces[*grip];
+        target=GridCell{handle.column+move.offset.column,handle.row+move.offset.row};
+    }
     const auto& before=old.tiles;
     const auto& after=path.tiles;
     const auto same=[](const RoadTile& a,const RoadTile& b){
         return a.cell==b.cell&&a.properties==b.properties;
     };
     // Keep every sample on the common prefix and suffix. Resample just
-    // the changed road, with the pulled point dividing it into two grades.
+    // the changed road, splitting it at the grip for a point edit.
     unsigned left=0,right=0;
     const auto common=std::min(before.size(),after.size());
     while(left<common&&same(before[left],after[left]))++left;
@@ -950,7 +953,7 @@ LittleRampDraft pullPoint(const LittleRampDraft& source,const LittleRampMap& map
         if(i+1==before.size()-right)samples.push_back(profile.back());
     }
     for(unsigned i=left;i<after.size()-right;++i){
-        if(after[i].cell==target)handleAt=length+centrePoint(after[i].id);
+        if(target==after[i].cell)handleAt=length+centrePoint(after[i].id);
         length+=lastPoint(after[i].id);
     }
     if(!length||samples.empty())throw std::logic_error("No road to reshape");

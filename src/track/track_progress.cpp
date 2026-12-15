@@ -1,5 +1,6 @@
 #include "track/track_progress.h"
 #include <algorithm>
+#include <cstdlib>
 #include <stdexcept>
 
 namespace scr {
@@ -172,6 +173,27 @@ void geometry(const TrackProgressData& d,const TrackProgressInputs& in,TrackProg
     }
     throw std::invalid_argument("Track geometry continuation did not terminate");
 }
+// A drawn bend can run through the corner of a cell occupied by another
+// part of the lap. The stock grid has just one owner per cell. Only
+// override a non-local lookup if the car still lies on its current road
+// or one of its two neighbours, within both the width and the length.
+std::uint8_t editedJoin(const TrackProgressData& d,const TrackProgressInputs& in,
+                        const TrackProgressState& s,std::uint8_t found) {
+    const unsigned count=d.track.segmentCount,here=s.playerSegment;
+    if(here>=count||(s.offTrackFlags&0x80)||found==here)return found;
+    const auto next=(here+1)%count,previous=(here+count-1)%count;
+    if(found==next||found==previous)return found;
+    for(const auto segment:{here,next,previous}){
+        const int cell=d.segmentCoordinates[segment];
+        if(std::abs((cell&15)-s.viewX)>1||std::abs((cell>>4)-s.viewZ)>1)continue;
+        auto candidate=s;
+        candidate.currentSegment=byte(segment);
+        geometry(d,in,candidate);
+        if(candidate.forwardOrigin<=unsigned(candidate.segment.mode)*256&&
+           std::abs(int(candidate.lateralOrigin)-0xc0)<0xc0)return byte(segment);
+    }
+    return found;
+}
 void boundaries(TrackProgressState& s) {
     s.offRoadSide=0;
     s.lateralOffset=word(s.lateralOrigin-0xc0);
@@ -202,7 +224,8 @@ void checkTrackBoundaries(TrackProgressState& s) {boundaries(s);}
 bool updateTrackProgress(const TrackProgressData& data,const TrackProgressInputs& in,TrackProgressState& s) {
     if(!data.track.segmentCount||data.track.segmentCount>100)throw std::invalid_argument("Track progress requires 1..100 loaded segments");
     camera(in,s);
-    const auto found=findSegment(data,s);
+    auto found=findSegment(data,s);
+    if(data.track.profileMode==TrackProfileMode::Edited)found=editedJoin(data,in,s,found);
     if(found==0xff) {
         s.offTrackFlags=0xc0;
         s.progressOffset=std::uint16_t((unsigned(s.previousProgress)<<8)|(s.progressOffset&255));

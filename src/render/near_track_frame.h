@@ -16,6 +16,9 @@ struct NearTrackPresentation {
     std::uint16_t opponentOffset{0xffff};
     std::uint8_t farStartSegment{};
     std::uint8_t horizonMode{};
+    // Edited layouts can bring a later part of the lap in front of an
+    // earlier one. Only the initial distant strip needs a depth test.
+    std::size_t depthTestedFarCommands{};
 };
 struct NearTrackFrame {
     NearTrackQueueState queue;

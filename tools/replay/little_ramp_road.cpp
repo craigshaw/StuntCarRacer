@@ -499,18 +499,19 @@ std::vector<RoadMove> roadMoves(const LittleRampMap& map,const ElevationStretch&
     return result;
 }
 
-// Route only the selected interval. Each end has both a fixed position
-// and a fixed tangent. A partly selected two-cell bend stays intact.
-std::vector<RoadMove> pointMoves(const LittleRampMap& map,const ElevationStretch& stretch,unsigned grip){
-    std::vector<RoadMove> result;
-    const auto& layout=map.layout;
-    if(!stretch.contains(grip)||grip==stretch.first()||grip==stretch.last())return result;
-    const auto origin=position(map.pieces[grip]);
-    const auto run=layout.nativeIndex(grip)>layout.nativeIndex(16)&&
-        layout.nativeIndex(grip)<layout.nativeIndex(31)?RoadRun::ToJump:RoadRun::ToGrid;
+namespace {
+// Both drawing and point edits must keep the position and direction of
+// each join, including any partly selected bend.
+struct RoadSection {
+    unsigned begin,end,entry,exit,retain,required;
+    Occupied blocked,selected;
+    std::array<char,states> original{};
+    std::string left,right;
+};
+std::optional<RoadSection> sectionFor(const LittleRampLayout& layout,const ElevationStretch& stretch,
+                                      RoadRun run,const RoadPath& old){
     const bool lower=run==RoadRun::ToJump;
     const auto codes=roadCodes(layout,run);
-    const auto old=traceRoad(layout,run,codes);
     const auto& tiles=old.tiles;
     // A bank or drop that straddles a selection boundary has to stay
     // intact. Fix it before routing, so a cheaper path through it cannot
@@ -529,40 +530,74 @@ std::vector<RoadMove> pointMoves(const LittleRampMap& map,const ElevationStretch
         }
         if(required&flag)fixed|=group;
     }
-    unsigned a=unsigned(tiles.size()),b=0,g=a;
+    unsigned a=unsigned(tiles.size()),b=0;
     auto s=layout.next(lower?16:36);
     for(unsigned i=0;i<tiles.size();++i,s=layout.next(s)){
         if(stretch.contains(s)&&!fixed[layout.nativeIndex(s)]){a=std::min(a,i);b=i+1;}
-        if(s==grip)g=i;
     }
-    if(a>=b)return result;
+    if(a>=b)return {};
     if(a&&tiles[a-1].step==tiles[a].step)++a;
     if(b<tiles.size()&&tiles[b].step==tiles[b-1].step)--b;
-    if(g<=a||g+1>=b)return result;
+    if(a+2>=b)return {};
     const auto first=tiles[a].step,end=tiles[b-1].step+1;
-    auto blocked=otherRun(layout,run);
+    RoadSection section{};
+    section.begin=a;section.end=b;
+    section.retain=retain;section.required=required;
+    section.left=codes.substr(0,first);section.right=codes.substr(end);
+    section.blocked=otherRun(layout,run);
     auto path=start(layout,run);
-    unsigned entry=0,exit=0;
-    Occupied selected;
-    std::array<char,states> original{};
     for(unsigned i=0;i<codes.size();++i){
         const auto from=state(path.cursor,path.heading);
-        if(i==first)entry=from;
+        if(i==first)section.entry=from;
         if(i>=first&&i<end){
-            original[from]=codes[i];
-            append(path,run,codes[i],i,selected);
-        }else append(path,run,codes[i],i,blocked);
-        if(i+1==end)exit=state(path.cursor,path.heading);
+            section.original[from]=codes[i];
+            append(path,run,codes[i],i,section.selected);
+        }else append(path,run,codes[i],i,section.blocked);
+        if(i+1==end)section.exit=state(path.cursor,path.heading);
     }
+    return section;
+}
+
+std::optional<RoadMove> reconnect(const LittleRampMap& map,const ElevationStretch& stretch,RoadRun run,
+                                  const RoadSection& section,const std::string& candidate,GridCell offset){
+    const auto& layout=map.layout;
+    const auto target=roadLayout(layout,run==RoadRun::ToJump?candidate:roadCodes(layout,RoadRun::ToJump),
+                                run==RoadRun::ToGrid?candidate:roadCodes(layout,RoadRun::ToGrid),section.retain);
+    if((target.road->details&section.required)!=section.required)return {};
+    const auto locate=[&](unsigned piece){
+        const auto cell=position(map.pieces[piece]);
+        for(const auto& t:target.road->paths[unsigned(run)].tiles)if(t.cell==cell)return t.id;
+        return piece==layout.previous(16)?target.previous(16):piece;
+    };
+    return RoadMove{offset,target,run,locate(stretch.first()),locate(stretch.last())};
+}
+}
+
+std::vector<RoadMove> pointMoves(const LittleRampMap& map,const ElevationStretch& stretch,unsigned grip){
+    std::vector<RoadMove> result;
+    const auto& layout=map.layout;
+    if(!stretch.contains(grip)||grip==stretch.first()||grip==stretch.last())return result;
+    const auto origin=position(map.pieces[grip]);
+    const auto run=layout.nativeIndex(grip)>layout.nativeIndex(16)&&
+        layout.nativeIndex(grip)<layout.nativeIndex(31)?RoadRun::ToJump:RoadRun::ToGrid;
+    const auto old=traceRoad(layout,run,roadCodes(layout,run));
+    const auto section=sectionFor(layout,stretch,run,old);
+    if(!section)return result;
+    const auto& tiles=old.tiles;
+    const auto a=section->begin,b=section->end;
+    unsigned g=a+1;
+    while(g+1<b&&!(tiles[g].cell==origin))++g;
+    if(g+1>=b)return result;
+    const auto& blocked=section->blocked;
+    const auto entry=section->entry,exit=section->exit;
     Graph forward(states),reverse(states);
     for(const auto& link:links()){
         if((link.used.cells&blocked.cells).any()||(link.used.vertices&blocked.vertices).any())continue;
-        const int cost=original[link.from]==link.code?5:(link.code=='S'||link.code=='D'?10:26);
+        const int cost=section->original[link.from]==link.code?5:(link.code=='S'||link.code=='D'?10:26);
         forward[link.from].push_back({link.to,cost,link.code});
         reverse[link.to].push_back({link.from,cost,link.code});
     }
     const auto prefix=connections(forward,entry,false),suffix=connections(reverse,exit,true);
-    const auto left=codes.substr(0,first),right=codes.substr(end);
     std::array<Route,256> best;
     // Any link on the new road can pass through the handle, including
     // the second half of a turn. Reject joins that cross or double back.
@@ -589,7 +624,7 @@ std::vector<RoadMove> pointMoves(const LittleRampMap& map,const ElevationStretch
         const int length=int(check.tiles.size());
         for(int i=1;i+1<length;++i){
             const auto& tile=check.tiles[i];
-            if(tile.step!=p.codes.size()||selected.cells[index(tile.cell)])continue;
+            if(tile.step!=p.codes.size()||section->selected.cells[index(tile.cell)])continue;
             // Limit excessive detours by length and progress along the
             // road. A bend may swing past the point to line up with a join.
             const int dx=tile.cell.column-origin.column,dy=tile.cell.row-origin.row;
@@ -599,23 +634,168 @@ std::vector<RoadMove> pointMoves(const LittleRampMap& map,const ElevationStretch
             if(drift>reach+1)continue;
             const int score=cost+12*drift;
             auto& choice=best[index(tile.cell)];
-            if(score<choice.cost)choice={score,left+middle+right};
+            if(score<choice.cost)choice={score,section->left+middle+section->right};
         }
     }
-    const auto lowerCodes=roadCodes(layout,RoadRun::ToJump),upperCodes=roadCodes(layout,RoadRun::ToGrid);
     for(unsigned i=0;i<best.size();++i){
         const auto& candidate=best[i].codes;
         if(candidate.empty())continue;
-        const auto target=roadLayout(layout,lower?candidate:lowerCodes,lower?upperCodes:candidate,retain);
-        if((target.road->details&required)!=required)continue;
-        const auto locate=[&](unsigned piece){
-            const auto cell=position(map.pieces[piece]);
-            for(const auto& t:target.road->paths[unsigned(run)].tiles)if(t.cell==cell)return t.id;
-            return piece==layout.previous(16)?target.previous(16):piece;
-        };
-        result.push_back({{int(i%16)-origin.column,int(i/16)-origin.row},target,run,
-                          locate(stretch.first()),locate(stretch.last())});
+        const GridCell delta{int(i%16)-origin.column,int(i/16)-origin.row};
+        if(const auto move=reconnect(map,stretch,run,*section,candidate,delta))result.push_back(*move);
     }
     return result;
+}
+
+void extendStroke(std::vector<GridCell>& stroke,GridCell to){
+    if(!inside(to))return;
+    if(stroke.empty()){stroke.push_back(to);return;}
+    // Mouse events may skip cells. Round absolute coordinates so drawing
+    // the same line backwards visits the same squares in reverse order.
+    const auto from=stroke.back();
+    const int steps=std::max(std::abs(to.column-from.column),std::abs(to.row-from.row));
+    for(int i=1;i<=steps;++i){
+        const auto lerp=[&](int a,int b){return ((steps-i)*a+i*b+steps/2)/steps;};
+        const GridCell cell{lerp(from.column,to.column),lerp(from.row,to.row)};
+        const auto found=std::find(stroke.begin(),stroke.end(),cell);
+        if(found==stroke.end())stroke.push_back(cell);
+        else stroke.erase(found+1,stroke.end());
+    }
+}
+
+namespace {
+// Match a native straight or paired bend to consecutive painted cells.
+// Exact matches cost zero. A rounded corner may skip or add a square,
+// but both lines must stay within the requested distance of each other.
+int separation(GridCell a,GridCell b){
+    return std::max(std::abs(a.column-b.column),std::abs(a.row-b.row));
+}
+using FitCosts=std::array<int,7>; // at most three painted cells per tile
+FitCosts fitStep(const std::vector<GridCell>& stroke,unsigned matched,const RoadPath& step,int tolerance){
+    FitCosts costs;
+    costs.fill(Route::unreachable);
+    costs[0]=0;
+    for(const auto& tile:step.tiles){
+        FitCosts next;
+        next.fill(Route::unreachable);
+        for(unsigned i=0;i<costs.size();++i){
+            if(costs[i]==Route::unreachable)continue;
+            const auto pos=matched+i;
+            if(pos&&separation(tile.cell,stroke[pos-1])<=tolerance)next[i]=std::min(next[i],costs[i]+4);
+            int cost=costs[i];
+            for(unsigned j=0;j<3&&pos+j<stroke.size()&&i+j+1<next.size();++j){
+                const int d=separation(tile.cell,stroke[pos+j]);
+                if(d>tolerance)break;
+                cost+=d*d+(j?3:0);
+                next[i+j+1]=std::min(next[i+j+1],cost);
+            }
+        }
+        costs=next;
+    }
+    return costs;
+}
+
+Route fitStroke(const RoadSection& section,RoadRun run,const std::vector<GridCell>& stroke,int tolerance){
+    struct Visit {
+        unsigned at,matched;
+        int cost;
+        Occupied used;
+        std::string codes;
+        bool operator<(const Visit& other)const{return cost>other.cost;}
+    };
+    // Include progress along the stroke in the search state. A shortcut
+    // across a drawn chicane must not count as visiting its two ends.
+    std::vector<int> best(states*(stroke.size()+1),Route::unreachable);
+    std::priority_queue<Visit> queue;
+    best[section.entry]=0;
+    queue.push({section.entry,0,0,section.blocked,{}});
+    RoadPath step;
+    while(!queue.empty()){
+        const auto here=queue.top();queue.pop();
+        if(here.cost!=best[here.matched*states+here.at])continue;
+        if(here.at==section.exit){
+            if(here.matched==stroke.size())return {here.cost,section.left+here.codes+section.right};
+            continue;
+        }
+        for(char code:std::string_view(here.at%2?"Drl":"SrlRL")){
+            step.tiles.clear();
+            step.cursor={int(here.at/8%16),int(here.at/128)};
+            step.heading=here.at%8;
+            auto used=here.used;
+            if(!append(step,run,code,0,used)||used.cells.count()>maxPieces)continue;
+            const auto to=state(step.cursor,step.heading);
+            const auto costs=fitStep(stroke,here.matched,step,tolerance);
+            for(unsigned i=0;i<costs.size();++i){
+                if(costs[i]==Route::unreachable)continue;
+                const auto matched=here.matched+i;
+                auto& previous=best[matched*states+to];
+                if(here.cost+costs[i]>=previous)continue;
+                previous=here.cost+costs[i];
+                queue.push({to,matched,previous,used,here.codes+code});
+            }
+        }
+    }
+    return {};
+}
+}
+
+DrawnRoad drawRoad(const LittleRampDraft& draft,const LittleRampMap& map,std::vector<GridCell> stroke){
+    const auto& layout=map.layout;
+    if(stroke.size()<3)throw std::invalid_argument("Draw a longer section between two road squares.");
+    const auto from=map.at(stroke.front().column,stroke.front().row);
+    const auto to=map.at(stroke.back().column,stroke.back().row);
+    if(!from||!to||!elevationSegment(*from)||!elevationSegment(*to)||*from==*to)
+        throw std::invalid_argument("Start and finish on two different pieces of solid road.");
+    ElevationStretch stretch(*from,layout);
+    stretch.extend(*to);
+    const bool forward=stretch.first()==*from;
+    if(!forward)std::reverse(stroke.begin(),stroke.end());
+    const auto lead=layout.previous(16);
+    if((stretch.contains(lead)&&stretch.last()!=lead)||(stretch.contains(16)&&stretch.first()!=16)||
+       stretch.contains(previousPiece(takeoffSegment)))
+        throw std::invalid_argument("Keep both ends on the same side of the start line and jump.");
+    const auto run=layout.nativeIndex(stretch.first())>=layout.nativeIndex(16)&&
+                   layout.nativeIndex(stretch.first())<layout.nativeIndex(jumpApproachSegment)?RoadRun::ToJump:RoadRun::ToGrid;
+    const auto codes=roadCodes(layout,run);
+    const auto old=traceRoad(layout,run,codes);
+    const auto section=sectionFor(layout,stretch,run,old);
+    if(!section)throw std::invalid_argument("Leave more room for turns. Include the whole banked bend or drop.");
+
+    std::bitset<256> seen;
+    for(const auto cell:stroke){
+        const auto part=map.at(cell.column,cell.row);
+        if(!inside(cell)||seen[index(cell)]||(part&&!stretch.contains(*part)))
+            throw std::invalid_argument("The line crosses itself or the road outside this section.");
+        seen.set(index(cell));
+    }
+    // A partial turn has a fixed lead-in or exit. Include those cells in
+    // the fit instead of requiring the mouse to trace them exactly.
+    unsigned first=0,last=unsigned(stroke.size());
+    int fixedDistance=0;
+    const auto cellAt=[&](unsigned i){return position(map.pieces[stretch.pieceAt(i)]);};
+    while(first<stretch.size()&&first<last&&!(cellAt(first)==old.tiles[section->begin].cell)){
+        fixedDistance=std::max(fixedDistance,separation(stroke[first],cellAt(first)));
+        ++first;
+    }
+    for(unsigned i=stretch.size();i&&last>first&&!(cellAt(i-1)==old.tiles[section->end-1].cell);--i){
+        fixedDistance=std::max(fixedDistance,separation(stroke[last-1],cellAt(i-1)));
+        --last;
+    }
+    if(last<=first||fixedDistance>2)
+        throw std::invalid_argument("Follow the fixed road at each end or include the whole bend.");
+    const std::vector<GridCell> drawn(stroke.begin()+first,stroke.begin()+last);
+    int tolerance=std::max(1,fixedDistance);
+    auto route=fitStroke(*section,run,drawn,tolerance);
+    if(route.codes.empty()&&tolerance==1){
+        tolerance=2;
+        route=fitStroke(*section,run,drawn,tolerance);
+    }
+    if(route.codes.empty())throw std::invalid_argument("The turns do not fit. Try wider corners or move the ends farther apart.");
+    if(route.codes==codes)throw std::invalid_argument("That follows the existing road. Draw farther away from it.");
+    const auto move=reconnect(map,stretch,run,*section,route.codes,{});
+    if(!move)throw std::invalid_argument("The new section would break a fixed bend.");
+    auto result=reshapeStretch(draft,map,stretch,*move);
+    ElevationStretch selection(forward?move->first:move->last,result.layout);
+    selection.extend(forward?move->last:move->first);
+    return {std::move(result),selection,route.cost||fixedDistance?tolerance:0};
 }
 } // namespace scr::replay

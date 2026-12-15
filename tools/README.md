@@ -81,6 +81,30 @@ Copy-Item tools/replay/tracks/little-ramp-raised.txt analysis/little-ramp-protot
    stretch and point. **Back** leaves the editor and discards edits since
    the last test.
 
+#### Draw a section
+
+In **Edit Draft**, choose **Draw road** (**D**). You can start without a
+selection. Drag from a teal road square through the grid and finish on
+another road square. On the original layout, try **P4 → M7 → M10 → P13**
+in either direction.
+
+- Drag back over your line to erase it. If you stop partway, drag from the
+  white square to continue. **Backspace** or right-click removes one square.
+  **C** clears the line.
+- Release on the road to preview the new section in gold. Grey shows the old
+  road. **Exact match** follows every painted square. **Rounded corners**
+  stays within one square of your line. If that fails, **Wider turns** allows
+  up to two squares, including where you join a fixed bend. Blue dots show
+  your original line in both previews.
+- Press **Enter** to apply or **Esc** to cancel. The new section stays
+  selected for elevation edits. **Z** undoes the edit and **Y** redoes it.
+  **Test Drive** drives the new route and saves it to your open draft.
+
+Keep both ends on the same side of the start line and jump. Leave room for
+turns and avoid crossing other road. The rest of the circuit stays fixed.
+The new road follows the old elevation profile stretched to fit. New bends
+are unbanked. **Test Jump** uses the underlying corner layout.
+
 #### Reshape a stretch
 
 1. Drag along the road to select a stretch. On the original layout, try
@@ -96,9 +120,9 @@ piece between the squares or click a blue dot to position the white point.
 The road can swing past the point to line up with the next turn. Partially
 selected banked bends and drops stay fixed. Red means the editor found no
 route there. Try including the entire bend if you need more room.
-The grid, jump and all road outside the
-selection stay fixed. Each edit reshapes one point. Apply it before pulling
-another. The new road follows the old elevation profile stretched to fit.
+The grid, jump and all road outside the selection stay fixed. Each edit
+reshapes one point. Apply it before pulling another. The new road follows
+the old elevation profile stretched to fit.
 New bends are unbanked. **Test Jump** still uses the underlying corner layout.
 
 To slide an entire section instead, choose **Move stretch** inside **Reshape
@@ -313,7 +337,11 @@ ramp, the shared change tapers to zero at the lip. Both
 edges move equally to preserve banking. The distant mesh retains pins and
 shaped profiles so shallow hills and dips survive simplification. A long
 grade can use more than the original 29 distant sections. Drafts with
-elevation edits use larger drawing buffers in the same cockpit view.
+edits use larger drawing buffers in the same cockpit view. The distant road
+can leave the screen and come back into view on a later bend. Where distant
+panels overlap, the nearer road or wall hides the farther one. The driver
+and interpolated camera both check the adjoining road when a bend runs
+through the corner of a cell occupied by a different part of the lap.
 
 Build `native_replay_viewer` and `little_ramp_draft_tests` with the Windows
 Release preset and run `ctest --preset windows-release -R little_ramp -V`.
@@ -321,8 +349,8 @@ The native test covers J5–F9 gradients, wheel contact, long climb visibility,
 the 44 / 1 join, the jump, timed laps and crane recovery across all six layouts, with previews,
 cockpit images and traces under `build/windows/test-output/Release/little_ramp_draft_tests/`.
 The Python UI test uses a disposable draft in a hidden viewer. It checks
-single pieces and stretches, shared joins, terrain tools, corner drags, reshaping,
-road building, undo/redo, reset, saved edits, the recorded approach, retry and
+single pieces and stretches, shared joins, terrain tools, corner drags, drawing,
+reshaping, road building, undo/redo, reset, saved edits, the recorded approach, retry and
 returning to the same selection.
 
 ## Crossing estimation proof

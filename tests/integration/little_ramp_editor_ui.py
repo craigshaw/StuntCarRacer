@@ -891,6 +891,58 @@ def run(viewer, pack, folder):
         press(0x0d)
         assert draft.read_text() == whole
 
+        # Draw uses a larger grid. Drag P4-M7-M10-P13, including a
+        # backtrack and a pause halfway through the line.
+        draw_cell = min(bounds.right - 416, bounds.bottom - 176) // 16
+
+        def square(column, row):
+            return (44 + column * draw_cell + draw_cell // 2) | ((102 + row * draw_cell + draw_cell // 2) << 16)
+
+        def paint_line(*cells):
+            send(0x201, 1, square(*cells[0]))
+            for cell in cells[1:-1]:
+                send(0x200, 1, square(*cell))
+            send(0x202, 0, square(*cells[-1]))
+            send(0x000f)
+
+        press(0x1b)
+        send(0x000f)
+        click(580, bounds.bottom - 50)  # Draw road
+        send(0x000f)
+        paint_line((15, 3), (12, 6), (11, 6), (12, 6))
+        press(0x0d)  # An unfinished line cannot be applied.
+        send(0x000f)
+        paint_line((12, 6), (12, 9), (15, 12))
+        assert draft.read_text() == whole
+        click(bounds.right - 170, 30)
+        send(0x000f)
+        press(0x0d)
+        drawn = draft.read_text()
+        assert 'to-grid DDrRSrlSSlrSRSS\n' in drawn
+        press(ord('R'))
+        press(0x1b)
+        press(ord('Z'))
+        press(0x0d)
+        assert draft.read_text() == whole
+        press(0x1b)
+        press(ord('Y'))
+        press(0x0d)
+        assert draft.read_text() == drawn
+        press(0x1b)
+        press(ord('Z'))
+        press(ord('D'))
+        send(0x000f)
+        paint_line((15, 12), (12, 9), (12, 6), (15, 3))
+        press(0x08)  # Step back, clear, then cancel during a new stroke.
+        press(ord('C'))
+        send(0x000f)
+        send(0x201, 1, square(9, 15))
+        send(0x200, 1, square(6, 12))
+        press(0x1b)
+        send(0x202, 0, square(3, 15))
+        press(0x0d)
+        assert draft.read_text() == whole
+
         # Cut at F16, then let the builder reconnect the four remaining
         # straights to E10. Preview and Cancel must not write the draft.
         press(0x1b)

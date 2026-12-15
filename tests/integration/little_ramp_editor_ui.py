@@ -930,6 +930,31 @@ def run(viewer, pack, folder):
         assert draft.read_text() == drawn
         press(0x1b)
         press(ord('Z'))
+        press(0x0d)  # Save the original route again before drawing.
+        assert draft.read_text() == whole
+        press(0x1b)
+        press(ord('D'))
+        send(0x000f)
+        # Pause at M10 and compare suggested finishes. Clicking P13 must
+        # produce the same road as dragging all the way to P13 above.
+        send(0x201, 1, square(15, 3))
+        for point in ((12, 6), (12, 9)):
+            send(0x200, 1, square(*point))
+            send(0x000f)
+        send(0x202, 0, square(12, 9))
+        for row in (11, 12):
+            send(0x200, 0, square(15, row))
+            send(0x000f)
+        press(0x0d)  # Hover alone cannot commit a suggested join.
+        send(0x201, 1, square(15, 12))
+        send(0x202, 0, square(15, 12))
+        send(0x000f)
+        assert draft.read_text() == whole
+        press(0x0d)
+        press(0x0d)
+        assert draft.read_text() == drawn
+        press(0x1b)
+        press(ord('Z'))
         press(ord('D'))
         send(0x000f)
         paint_line((15, 12), (12, 9), (12, 6), (15, 3))

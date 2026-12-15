@@ -798,4 +798,35 @@ DrawnRoad drawRoad(const LittleRampDraft& draft,const LittleRampMap& map,std::ve
     selection.extend(forward?move->last:move->first);
     return {std::move(result),selection,route.cost||fixedDistance?tolerance:0};
 }
+
+std::vector<RoadJoin> roadJoins(const LittleRampDraft& draft,const LittleRampMap& map,
+                                const std::vector<GridCell>& stroke){
+    std::vector<RoadJoin> joins;
+    if(stroke.size()<2)return joins;
+    const auto tip=stroke.back();
+    for(unsigned i=0;i<map.layout.count();++i){
+        const auto id=map.layout.pieceAt(i);
+        if(!elevationSegment(id)||id==previousPiece(takeoffSegment))continue;
+        const auto cell=position(map.pieces[id]);
+        if(cell==stroke.front())continue;
+        auto line=stroke;
+        extendStroke(line,cell);
+        // Dragging back erases cells. A suggested extension must never do so.
+        if(line.size()<3||line.size()<stroke.size()||!std::equal(stroke.begin(),stroke.end(),line.begin()))continue;
+        try{
+            joins.push_back({cell,drawRoad(draft,map,std::move(line))});
+        }catch(const std::invalid_argument&){
+            // No legal road through these squares to this particular join.
+        }
+    }
+    // Prefer a close join. Allow one extra square of travel for each
+    // square of rounding it avoids. Break ties by straight-line distance.
+    const auto rank=[&](const RoadJoin& join){
+        const int dx=join.cell.column-tip.column,dy=join.cell.row-tip.row;
+        return std::pair{join.cell==tip?0:separation(join.cell,tip)+join.road.tolerance,dx*dx+dy*dy};
+    };
+    const auto best=std::min_element(joins.begin(),joins.end(),[&](const auto& a,const auto& b){return rank(a)<rank(b);});
+    if(best!=joins.begin())std::iter_swap(joins.begin(),best);
+    return joins;
+}
 } // namespace scr::replay

@@ -8,9 +8,10 @@ class LittleRampMapView {
 public:
     void draw(HDC,RECT bounds,const LittleRampMap&,const ElevationStretch*,unsigned selected,
               std::optional<unsigned> hover,std::optional<LittleRampDraft::Point> marker,
-              const LittleRampMap* original=nullptr);
+              const LittleRampMap* original=nullptr,std::optional<GridCell> pen={});
     void drawStroke(HDC,const std::vector<GridCell>&,std::optional<GridCell> hover,
                     bool preview,bool exact,bool invalid)const;
+    void drawJoins(HDC,const std::vector<RoadJoin>&,std::size_t active)const;
     void drawMoves(HDC,const LittleRampMap&,const ElevationStretch&,const std::vector<RoadMove>&,
                    GridCell grip,GridCell delta,bool invalid,bool whole)const;
     void drawEnds(HDC,const LittleRampMap&,const ElevationStretch&)const;

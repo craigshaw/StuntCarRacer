@@ -188,12 +188,23 @@ struct ReshapeEdit {
 };
 struct DrawEdit {
     std::vector<GridCell> stroke;
+    std::vector<scr::replay::RoadJoin> joins;
+    std::size_t active{};
     std::optional<GridCell> hover;
     bool dragging{};
-    int tolerance{};
-    ElevationStretch shown{takeoffSegment};
     std::unique_ptr<DraftView> preview;
     std::wstring error;
+    bool connected()const{return preview&&joins[active].cell==stroke.back();}
+    bool ready()const{return !dragging&&error.empty()&&connected();}
+    void reject(const std::wstring& reason){
+        preview.reset();
+        joins.clear();
+        error=reason;
+    }
+    std::optional<std::size_t> joinAt(std::optional<GridCell> cell)const{
+        if(cell)for(std::size_t i=0;i<joins.size();++i)if(joins[i].cell==*cell)return i;
+        return {};
+    }
 };
 struct RoadEdit {
     RoadRun run{};
@@ -721,21 +732,29 @@ private:
             InvalidateRect(window,nullptr,FALSE);
         }
     }
-    void previewStroke(){
+    void previewStroke(std::optional<std::size_t> cachedJoin={}){
         auto& edit=*drawing_;
-        edit.preview.reset();
         edit.error.clear();
-        if(edit.stroke.size()<2)return;
-        const auto end=edit.stroke.back();
-        if(!editor_->map.at(end.column,end.row))return;
         try{
-            auto road=scr::replay::drawRoad(editor_->values,editor_->map,edit.stroke);
-            edit.preview=std::make_unique<DraftView>(options_.assetPack,std::move(road.draft));
-            edit.shown=road.selection;
-            edit.tolerance=road.tolerance;
+            // Fit once per new grid square. Hover and click reuse those fits.
+            if(!cachedJoin)edit.joins=scr::replay::roadJoins(editor_->values,editor_->map,edit.stroke);
+            if(!edit.joins.empty()){
+                edit.active=cachedJoin.value_or(0);
+                const auto& road=edit.joins[edit.active].road;
+                if(!edit.preview||!(edit.preview->values==road.draft))
+                    edit.preview=std::make_unique<DraftView>(options_.assetPack,road.draft);
+                return;
+            }
+            edit.preview.reset();
+            if(edit.stroke.size()<2)return;
+            const auto end=edit.stroke.back();
+            // Keep the fitter's specific explanation for a rejected finish.
+            if(editor_->map.at(end.column,end.row))
+                scr::replay::drawRoad(editor_->values,editor_->map,edit.stroke);
+            edit.error=L"No join from here yet. Try a wider turn or drag back along the line.";
         }catch(const std::exception& e){
             const std::string reason=e.what();
-            edit.error.assign(reason.begin(),reason.end());
+            edit.reject(std::wstring(reason.begin(),reason.end()));
         }
     }
     void drawAction(HWND window,EditAction action){
@@ -743,12 +762,12 @@ private:
         if(edit.dragging&&action!=EditAction::Cancel)return;
         switch(action){
         case EditAction::Apply:
-            if(!edit.preview)return;
+            if(!edit.ready())return;
             {
                 const auto before=editor_->values;
                 editor_=std::move(edit.preview);
                 recordEdit(before);
-                stretch_=edit.shown;
+                stretch_=edit.joins[edit.active].road.selection;
                 selectedSegment_=stretch_.tip();
                 selectedPoint_=scr::replay::centrePoint(selectedSegment_);
             }
@@ -773,7 +792,16 @@ private:
         if(!cell)return;
         const auto part=mapView_.hit(editor_->map,mouse);
         const bool resume=!edit.stroke.empty()&&edit.stroke.back()==*cell;
-        if(!resume&&(part||edit.stroke.empty()||edit.preview)){
+        if(const auto join=edit.joinAt(cell);join&&!resume&&!edit.connected()){
+            // A paused stroke can finish with a single click on a marked
+            // square, using the same interpolation as a continuous drag.
+            scr::replay::extendStroke(edit.stroke,*cell);
+            edit.hover=cell;
+            previewStroke(join);
+            InvalidateRect(window,nullptr,FALSE);
+            return;
+        }
+        if(!resume&&(part||edit.stroke.empty()||edit.connected())){
             if(!part||!elevationSegment(*part)||*part==scr::replay::previousPiece(takeoffSegment)){
                 if(!edit.preview)edit.error=L"Start on a teal road square away from the jump.";
                 InvalidateRect(window,nullptr,FALSE);
@@ -781,18 +809,18 @@ private:
             }
             edit.stroke.clear();
         }
-        edit.error.clear();
-        edit.preview.reset();
         edit.dragging=true;
         edit.hover=cell;
         scr::replay::extendStroke(edit.stroke,*cell);
+        previewStroke();
         SetCapture(window);
         InvalidateRect(window,nullptr,FALSE);
     }
     void traceStroke(HWND window,POINT mouse,bool release){
         auto& edit=*drawing_;
         const auto cell=mapView_.cellAt(mouse);
-        if(cell)SetCursor(LoadCursorW(nullptr,IDC_CROSS));
+        const auto join=edit.dragging||edit.connected()?std::nullopt:edit.joinAt(cell);
+        if(cell)SetCursor(LoadCursorW(nullptr,join?IDC_HAND:IDC_CROSS));
         else for(auto rect:editButtons_)if(PtInRect(&rect,mouse))SetCursor(LoadCursorW(nullptr,IDC_HAND));
         if(!release&&cell==edit.hover)return;
         if(cell&&!edit.hover){
@@ -800,12 +828,16 @@ private:
             TrackMouseEvent(&track);
         }
         edit.hover=cell;
-        if(edit.dragging&&cell)scr::replay::extendStroke(edit.stroke,*cell);
+        if(edit.dragging&&cell&&!(edit.stroke.back()==*cell)){
+            scr::replay::extendStroke(edit.stroke,*cell);
+            previewStroke();
+        }else if(!edit.dragging&&edit.preview&&!edit.connected()&&edit.active!=join.value_or(0)){
+            previewStroke(join.value_or(0));
+        }
         if(release&&edit.dragging){
             edit.dragging=false;
             ReleaseCapture();
-            if(cell)previewStroke();
-            else edit.error=L"Stay inside the grid. Continue from the white square or clear the line.";
+            if(!cell)edit.reject(L"Stay inside the grid. Continue from the last square or clear the line.");
         }
         InvalidateRect(window,nullptr,FALSE);
     }
@@ -1217,8 +1249,10 @@ private:
     }
     void paintDrawing(HDC dc,RECT client){
         const auto& edit=*drawing_;
-        const bool ready=bool(edit.preview),empty=edit.stroke.empty(),invalid=!edit.error.empty();
-        const auto& shown=ready?*edit.preview:*editor_;
+        const bool ready=edit.ready(),empty=edit.stroke.empty(),invalid=!edit.error.empty();
+        const auto* join=edit.preview?&edit.joins[edit.active]:nullptr;
+        const bool suggesting=join&&!edit.connected();
+        const auto& shown=join?*edit.preview:*editor_;
         const auto ink=rgb(237,234,226),muted=rgb(167,184,196),gold=rgb(255,186,96),teal=rgb(99,207,192);
         const int right=client.right-32,top=102,left=44;
         const int cell=std::max(1L,std::min(client.right-416,client.bottom-176)/16);
@@ -1241,38 +1275,52 @@ private:
             text(dc,{6,y,left-6,y+cell},std::to_wstring(i+1),smallFont_,
                  edit.hover&&edit.hover->row==i?gold:muted,centre);
         }
-        mapView_.draw(dc,{left,top,left+side,top+side},shown.map,ready?&edit.shown:nullptr,
-                      scr::replay::roadKeyLimit,{},{},ready?&editor_->map:nullptr);
-        mapView_.drawStroke(dc,edit.stroke,edit.hover,ready,!edit.tolerance,invalid);
+        mapView_.draw(dc,{left,top,left+side,top+side},shown.map,join?&join->road.selection:nullptr,
+                      scr::replay::roadKeyLimit,{},{},join?&editor_->map:nullptr,
+                      suggesting?std::optional{edit.stroke.back()}:std::nullopt);
+        mapView_.drawStroke(dc,edit.stroke,edit.hover,join!=nullptr,join&&!join->road.tolerance,invalid);
+        if(join&&!ready)mapView_.drawJoins(dc,edit.joins,edit.active);
         const int row=top+side+14;
         editButton(dc,EditAction::RemovePiece,{left,row,left+side/2-4,row+38},L"Step back",false,!empty&&!edit.dragging);
         editButton(dc,EditAction::ClearRoad,{left+side/2+4,row,left+side,row+38},L"Clear line",false,!empty&&!edit.dragging);
 
-        text(dc,{split,top-32,right,top-6},ready?L"New route":L"Current route",buttonFont_,ink);
+        text(dc,{split,top-32,right,top-6},ready?L"New route":join?L"Live preview":L"Current route",buttonFont_,ink);
         text(dc,{split+118,top-32,right,top-6},std::to_wstring(shown.values.layout.count())+L" pieces",
              smallFont_,muted,DT_RIGHT|DT_VCENTER|DT_SINGLELINE);
         const auto fit=scr::runtime::fitPresentationImage(320,185,right-split,client.bottom-420,false);
         const int x=split+fit.x,y=top+fit.height+22;
         drawPixels(dc,{x,top,x+fit.width,top+fit.height},shown.preview.pixels(),154);
-        const bool onRoad=!empty&&editor_->map.at(edit.stroke.back().column,edit.stroke.back().row).has_value();
-        const auto title=invalid?L"Try a different line":ready?(!edit.tolerance?L"Exact match":
-            edit.tolerance==1?L"Rounded corners":L"Wider turns"):
-            empty?L"Start on the road":edit.dragging&&onRoad&&edit.stroke.size()>2?
-                L"Release to preview":edit.dragging?L"Draw your route":L"Continue the line";
-        text(dc,{split,y,right,y+35},title,titleFont_,invalid?rgb(255,130,117):ready?gold:ink);
-        const std::wstring hint=invalid?edit.error:ready?(!edit.tolerance?
-            L"The gold road follows every painted square. The grey line shows the previous road.":
-            edit.tolerance==2?L"The gold road needs up to two squares to fit the turns. Blue dots show your line.":
-            L"Blue dots show your line. The gold road fits the turns within one square of it."):
-            empty?L"Drag from a teal square through the grid. Finish on the road to replace the stretch between the two ends.":
-            edit.dragging?L"Drag back over the line to erase. Release on a second road square for a preview.":
-            L"Drag from the white square to continue. Finish on a second road square.";
+        std::wstring title,hint,note=L"Draw in either direction. The start line and jump stay fixed.";
+        if(invalid){
+            title=L"No join here";
+            hint=edit.error;
+        }else if(join){
+            const auto tolerance=join->road.tolerance;
+            const auto fitName=!tolerance?L"Exact match":tolerance==1?L"Rounded corners":L"Wider turns";
+            if(ready){
+                title=fitName;
+                hint=!tolerance?L"The gold road follows every painted square. The grey line shows the previous road.":
+                    tolerance==2?L"The gold road needs up to two squares to fit the turns. Blue dots show your line.":
+                    L"Blue dots show your line. The gold road fits the turns within one square of it.";
+                note=options_.trackDraft.empty()?L"Apply this road for this session or draw again. New bends are unbanked.":
+                     L"Apply this road or draw again. Test Drive saves the route. New bends are unbanked.";
+            }else{
+                title=(suggesting?L"Join at ":L"Release at ")+name(join->cell);
+                hint=edit.connected()?L"Release to finish here, or keep drawing towards another green dot.":
+                    edit.dragging?L"Gold follows your stroke. Green shows a possible finish. Drag to a green dot to join.":
+                    L"Hover over a green dot to preview the join. Click to finish, or drag from the white square to continue.";
+                note=std::to_wstring(edit.joins.size())+(edit.joins.size()==1?L" possible join":L" possible joins")+
+                     L"   ·   "+fitName;
+            }
+        }else{
+            title=empty?L"Start on the road":edit.dragging?L"Draw your route":L"Continue the line";
+            hint=empty?L"Drag from a teal square through the grid. Green dots show where you can rejoin the road.":
+                edit.dragging?L"Drag back over the line to erase. Release on a green dot to finish.":
+                L"Drag from the white square to continue. Finish on a green dot.";
+        }
+        text(dc,{split,y,right,y+35},title,titleFont_,invalid?rgb(255,130,117):ready?gold:join?rgb(145,245,149):ink);
         text(dc,{split,y+42,right,y+121},hint,bodyFont_,muted,DT_LEFT|DT_WORDBREAK);
-        text(dc,{split,y+125,right,y+192},ready?(options_.trackDraft.empty()?
-             L"Apply this road for this session or draw again. New bends are unbanked.":
-             L"Apply this road or draw again. Test Drive saves the route. New bends are unbanked."):
-             L"Draw in either direction. The start line and jump stay fixed.",
-             smallFont_,teal,DT_LEFT|DT_WORDBREAK);
+        text(dc,{split,y+125,right,y+192},note,smallFont_,teal,DT_LEFT|DT_WORDBREAK);
         text(dc,{split,client.bottom-85,right,client.bottom-57},L"Backspace   Step back       C   Clear line",smallFont_,muted);
         text(dc,{split,client.bottom-56,right,client.bottom-23},L"Enter   Apply road       Esc   Cancel",bodyFont_,ink);
     }
@@ -1852,6 +1900,7 @@ private:
             pendingMove_.reset();
             if(drawing_&&drawing_->dragging){
                 drawing_->dragging=false;
+                drawing_->reject(L"Drawing interrupted. Drag from the last square to continue.");
                 InvalidateRect(window,nullptr,FALSE);
             }
             if(reshape_&&reshape_->dragging){

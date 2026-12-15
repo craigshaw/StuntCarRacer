@@ -895,6 +895,30 @@ void localRoadEdits(const fs::path& pack,const fs::path& out){
     check(diagonal.size()==8&&paint({{13,5},{10,8},{9,7},{10,8},{10,9},{13,12}})==diagonal,
           "Fast diagonal or backtracking lost a square");
     const auto direct=draw(diagonal,0);
+    check(roadJoins(shortRoad,map,{}).empty()&&roadJoins(shortRoad,map,{diagonal.front()}).empty(),
+          "Offered a join before drawing a line");
+    for(bool reverse:{false,true}){
+        auto line=diagonal;
+        if(reverse)std::reverse(line.begin(),line.end());
+        const auto finish=line.back();
+        const auto complete=roadJoins(shortRoad,map,line);
+        check(!complete.empty()&&complete.front().cell==finish&&complete.front().road.draft==direct,
+              "Live preview replaced the finish under the pen");
+        line.resize(5);
+        const auto joins=roadJoins(shortRoad,map,line);
+        check(std::any_of(joins.begin(),joins.end(),[&](const auto& j){return j.cell==finish&&j.road.draft==direct;}),
+              "Live preview missed the exact diagonal finish");
+        for(const auto& join:joins){
+            auto extended=line;
+            extendStroke(extended,join.cell);
+            check(map.at(join.cell.column,join.cell.row)&&extended.size()>=line.size()&&
+                  std::equal(line.begin(),line.end(),extended.begin()),"Suggested a join that erased part of the line");
+            const auto result=drawRoad(shortRoad,map,extended);
+            check(result.draft==join.road.draft&&result.tolerance==join.road.tolerance&&
+                  result.selection.anchor()==join.road.selection.anchor()&&result.selection.tip()==join.road.selection.tip(),
+                  "Finishing a suggested join changed the preview");
+        }
+    }
     const auto rounded=draw(paint({{13,5},{9,5},{9,12},{13,12}}),1);
     check(!(direct.layout==rounded.layout),"Different strokes between the same joins gave the same route");
     check(draw(paint({{13,5},{10,8},{10,9},{13,12},{13,14}}),0)==direct,

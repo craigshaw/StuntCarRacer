@@ -69,4 +69,12 @@ struct DrawnRoad {
     int tolerance; // 0 for an exact match, otherwise the fit radius in squares.
 };
 DrawnRoad drawRoad(const LittleRampDraft&,const LittleRampMap&,std::vector<GridCell> stroke);
+
+// Each join continues the stroke straight to an existing road square.
+// The first is the current endpoint if valid, otherwise a suggested fit.
+struct RoadJoin {
+    GridCell cell;
+    DrawnRoad road;
+};
+std::vector<RoadJoin> roadJoins(const LittleRampDraft&,const LittleRampMap&,const std::vector<GridCell>& stroke);
 } // namespace scr::replay

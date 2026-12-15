@@ -88,14 +88,17 @@ selection. Drag from a teal road square through the grid and finish on
 another road square. On the original layout, try **P4 → M7 → M10 → P13**
 in either direction.
 
-- Drag back over your line to erase it. If you stop partway, drag from the
-  white square to continue. **Backspace** or right-click removes one square.
-  **C** clears the line.
-- Release on the road to preview the new section in gold. Grey shows the old
-  road. **Exact match** follows every painted square. **Rounded corners**
-  stays within one square of your line. If that fails, **Wider turns** allows
-  up to two squares, including where you join a fixed bend. Blue dots show
-  your original line in both previews.
+- Watch the map and 3D preview as you drag. Gold shows the fitted road so
+  far, green shows a suggested finish and grey shows the old road. Green
+  dots mark possible joins. Release on one to finish.
+- To compare endings, release on an empty square. Hover over green dots
+  to preview each route, then click one to finish. You can also drag from
+  the white square to continue. Drag back over your line to erase it.
+  **Backspace** or right-click removes one square. **C** clears the line.
+- **Exact match** follows every painted square. **Rounded corners** stays
+  within one square of your line. **Wider turns** allows up to two squares,
+  including where you join a fixed bend. Blue dots show your original line
+  when the fit changes it.
 - Press **Enter** to apply or **Esc** to cancel. The new section stays
   selected for elevation edits. **Z** undoes the edit and **Y** redoes it.
   **Test Drive** drives the new route and saves it to your open draft.

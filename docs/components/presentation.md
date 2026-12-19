@@ -40,10 +40,22 @@ coverage check instead of borrowing an arbitrary depth from another edge.
 
 ## Views
 
-Original and Extended use a 320×200 canvas. The 16:9 and 32:9 canvases are
-432×200 and 864×200, with the original car centred at unchanged scale. Host
-presentation corrects the original pixel proportions; wide apertures crop only
-added outer pixels. Menus, previews and saved finish images remain Original 4:3.
+Original and Extended use a 320×200 canvas. The 16:9, 21:9 and 32:9 canvases
+are 432×200, 576×200 and 864×200. The host displays the original 320 columns
+at 4:3 (320×240 at 1×) and clips only added scenery. Exact 21:9 uses the
+centre 560 columns of the 576-column canvas.
+
+For Auto (Native), the host resolves the current client dimensions before each
+render and selects the smallest canvas covering the required width at that
+scale. It uses Extended at 4:3 and below, and limits the view to 32:9 at the
+wide end. The host centres and clips the result to the actual client ratio
+within those bounds. Fit can use the entire client while Integer retains its
+whole-height steps. Menus, previews and saved finish images stay 4:3. During
+a resize, a retained fade can only expose the columns it captured.
+
+The launcher and in-game settings share the same ordered choices. Save the
+Auto choice, never its temporary render width. The two new choices use
+display settings version 12. Existing views still write version 11.
 
 Expanded views must update projection admission, clipping, queue storage,
 mountains, opponents and raster bounds together. Their larger buffers and line

@@ -8,9 +8,11 @@
 #include <fstream>
 #include <sstream>
 #include <stdexcept>
+#include <string_view>
 
 namespace scr::runtime {
 namespace {
+constexpr unsigned displayVersion=12;
 void validatePath(const std::filesystem::path& path){
     if(path.extension()!=L".ini")throw std::invalid_argument("Display preferences require an .ini file");
 }
@@ -22,9 +24,14 @@ std::optional<NativeDisplayPreferences> readDisplayPreferences(const std::filesy
     if(error||size>1024)return {};
     std::ifstream input(path);std::string header,full,scale,motion,extra;
     if(!std::getline(input,header)||!std::getline(input,full)||!std::getline(input,scale)||!std::getline(input,motion))return {};
-    const bool version5=header=="SCR display 5",version6=header=="SCR display 6",version7=header=="SCR display 7",version8=header=="SCR display 8",version9=header=="SCR display 9",version10=header=="SCR display 10"||header=="SCR display 11";
-    const bool current=header=="SCR display 4"||version5||version6||version7||version8||version9||version10;
-    if((header!="SCR display 1"&&header!="SCR display 2"&&header!="SCR display 3"&&!current)||(full!="fullscreen=0"&&full!="fullscreen=1")||
+    constexpr std::string_view headerPrefix="SCR display ";
+    if(header.compare(0,headerPrefix.size(),headerPrefix)!=0||header.size()==headerPrefix.size()||header[headerPrefix.size()]=='0')return {};
+    unsigned version{};
+    const auto end=header.data()+header.size();
+    const auto parsedVersion=std::from_chars(header.data()+headerPrefix.size(),end,version);
+    if(parsedVersion.ec!=std::errc{}||parsedVersion.ptr!=end||version>displayVersion)return {};
+    const bool current=version>=4;
+    if((full!="fullscreen=0"&&full!="fullscreen=1")||
        (motion!="interpolate=0"&&motion!="interpolate=1"))return {};
     if(scale=="scaling=integer")preferences.scaling=NativeScaling::Integer;
     else if(current&&scale=="scaling=fit")preferences.scaling=NativeScaling::Fit;
@@ -34,12 +41,12 @@ std::optional<NativeDisplayPreferences> readDisplayPreferences(const std::filesy
     else return {};
     // Version 1 predates control presets. Keep its display choices and use
     // the faithful controls until the player explicitly selects Modern.
-    if(header!="SCR display 1"){
+    if(version>=2){
         std::string controls;if(!std::getline(input,controls))return {};
         if(controls=="controls=modern")preferences.controls=DriveControlPreset::Modern;
         else if(controls!="controls=original")return {};
     }
-    if(header=="SCR display 3"||current){
+    if(version>=3){
         std::string navigation;if(!std::getline(input,navigation))return {};
         if(navigation=="navigation=original")preferences.navigation=NativeMenuNavigation::Original;
         else if(navigation!="navigation=responsive")return {};
@@ -55,20 +62,22 @@ std::optional<NativeDisplayPreferences> readDisplayPreferences(const std::filesy
         const auto parsed=std::from_chars(first,last,preferences.integerScale);
         if(parsed.ec!=std::errc{}||parsed.ptr!=last||preferences.integerScale>maximumIntegerScale)return {};
     }
-    if(version5){
+    if(version==5){
         std::string view;if(!std::getline(input,view))return {};
         if(view=="view=widescreen")preferences.view=NativeView::Extended;
         else if(view!="view=original")return {};
     }
-    if(version6||version7||version8||version9||version10){
-        std::string aspect;if(!std::getline(input,aspect))return {};
-        if((version8||version9||version10)&&aspect=="aspect=ultrawide")preferences.view=NativeView::Ultrawide;
-        else if((version7||version8||version9||version10)&&aspect=="aspect=widescreen")preferences.view=NativeView::Widescreen;
-        else if(aspect=="aspect=extended")preferences.view=NativeView::Extended;
-        else if(aspect!="aspect=original")return {};
+    if(version>=6){
+        std::string aspect;if(!std::getline(input,aspect)||aspect.rfind("aspect=",0)!=0)return {};
+        const auto key=std::string_view(aspect).substr(7);
+        const auto choice=std::find_if(std::begin(displayViews),std::end(displayViews),[&](const auto& item){
+            return version>=item.firstVersion&&key==item.key;
+        });
+        if(choice==std::end(displayViews))return {};
+        preferences.view=choice->view;
     }
-    if(version9||version10){std::string ghost;if(!std::getline(input,ghost)||(ghost!="practice-ghost=0"&&ghost!="practice-ghost=1"))return {};preferences.practiceGhost=ghost=="practice-ghost=1";}
-    if(version10){std::string timing;if(!std::getline(input,timing))return {};
+    if(version>=9){std::string ghost;if(!std::getline(input,ghost)||(ghost!="practice-ghost=0"&&ghost!="practice-ghost=1"))return {};preferences.practiceGhost=ghost=="practice-ghost=1";}
+    if(version>=10){std::string timing;if(!std::getline(input,timing))return {};
         if(timing=="timing=original")preferences.timing=TimingCategory::Original;else if(timing!="timing=enhanced")return {};}
     while(std::getline(input,extra))if(!extra.empty()&&!playerSelectionLine(extra))return {};
     preferences.fullscreen=full=="fullscreen=1";preferences.interpolate=motion=="interpolate=1";return preferences;
@@ -79,7 +88,11 @@ bool saveDisplayPreferences(const std::filesystem::path& path,const NativeDispla
     std::error_code error;if(path.has_parent_path())std::filesystem::create_directories(path.parent_path(),error);
     if(error)return false;
     if(preferences.integerScale>maximumIntegerScale)return false;
-    std::ostringstream output;output<<"SCR display 11\nfullscreen="<<preferences.fullscreen<<"\nscaling=";
+    const auto index=displayViewIndex(preferences.view);
+    if(index==std::size(displayViews))return false;
+    // A player switching back to a previous build can still read its views.
+    const auto version=std::max(11u,displayViews[index].firstVersion);
+    std::ostringstream output;output<<"SCR display "<<version<<"\nfullscreen="<<preferences.fullscreen<<"\nscaling=";
     switch(preferences.scaling){case NativeScaling::Integer:output<<"integer";break;
         case NativeScaling::Fit:output<<"fit";break;case NativeScaling::Stretch:output<<"stretch";break;default:return false;}
     output<<"\ninterpolate="<<preferences.interpolate<<"\ncontrols=";
@@ -91,8 +104,7 @@ bool saveDisplayPreferences(const std::filesystem::path& path,const NativeDispla
     output<<"\nfiltering=";
     switch(preferences.filtering){case NativeFiltering::NearestNeighbour:output<<"nearest";break;
         case NativeFiltering::Bilinear:output<<"bilinear";break;default:return false;}
-    output<<"\ninteger-scale="<<preferences.integerScale<<"\naspect=";
-    switch(preferences.view){case NativeView::Original:output<<"original";break;case NativeView::Extended:output<<"extended";break;case NativeView::Widescreen:output<<"widescreen";break;case NativeView::Ultrawide:output<<"ultrawide";break;default:return false;}
+    output<<"\ninteger-scale="<<preferences.integerScale<<"\naspect="<<displayViews[index].key;
     output<<"\npractice-ghost="<<preferences.practiceGhost<<"\ntiming=";
     switch(preferences.timing){case TimingCategory::Original:output<<"original";break;case TimingCategory::Enhanced:output<<"enhanced";break;default:return false;}
     output<<'\n';return saveDisplayDocument(path,output.str());
@@ -102,24 +114,77 @@ const wchar_t* scalingName(NativeScaling scaling)noexcept{
 }
 const wchar_t* filteringName(NativeFiltering filtering)noexcept{return filtering==NativeFiltering::Bilinear?L"Bilinear":L"Nearest neighbour";}
 std::wstring integerScaleName(unsigned scale){return scale?std::to_wstring(scale)+L"×":L"Auto";}
-const wchar_t* viewName(NativeView view)noexcept{
-    return view==NativeView::Ultrawide?L"32:9":view==NativeView::Widescreen?L"16:9":view==NativeView::Extended?L"4:3 (Extended)":L"4:3 (Original)";
+unsigned displayViewIndex(NativeView view)noexcept{
+    for(unsigned i=0;i<std::size(displayViews);++i)if(displayViews[i].view==view)return i;
+    return unsigned(std::size(displayViews));
 }
-int displayWidthAtScale(NativeView view,unsigned scale)noexcept{
-    return isWideView(view)?int(((view==NativeView::Ultrawide?2560:1280)*scale+1)/3):320*int(scale);
+const wchar_t* viewName(NativeView view)noexcept{
+    const auto index=displayViewIndex(view);
+    return displayViews[index<std::size(displayViews)?index:0].label;
+}
+NativeView raceViewForDisplay(NativeView view,int width,int height)noexcept{
+    if(view!=NativeView::AutoNative)return view;
+    // Use the smallest canvas that covers this aperture. Its projection,
+    // cockpit and fade capture all share the same fixed-size render path.
+    if(width<=0||height<=0||3LL*width<=4LL*height)return NativeView::Extended;
+    const auto required=std::int64_t(width)*originalDisplayHeight;
+    if(required<=std::int64_t(height)*widescreenCanvasWidth)return NativeView::Widescreen;
+    if(required<=std::int64_t(height)*cinemaCanvasWidth)return NativeView::Cinema;
+    return NativeView::Ultrawide;
+}
+namespace {
+struct Aspect {
+    int x,y;
+    int widthAt(int height)const{return int((std::int64_t(height)*x+y/2)/y);}
+    unsigned largestScale(int width,int height)const{
+        // Round only the final width. For example, 853 pixels still admit
+        // 32:9 at 1x, but 3x must measure 2560 rather than 3 * 853.
+        const auto byWidth=(std::int64_t(width)*y+(y-1)/2)/(std::int64_t(originalDisplayHeight)*x);
+        return unsigned(std::min<std::int64_t>(height/originalDisplayHeight,byWidth));
+    }
+};
+Aspect displayAspect(NativeView view,int width,int height,int sourceWidth){
+    // Menus and saved finish images always use the original canvas. A fade can
+    // retain the previous canvas briefly if the window changes size mid-fade.
+    if(sourceWidth==raceCanvasWidth)return {4,3};
+    if(view==NativeView::AutoNative){
+        if(width<=0||height<=0||3LL*width<=4LL*height)return {4,3};
+        if(sourceWidth==ultrawideCanvasWidth&&9LL*width>32LL*height)return {32,9};
+        if(1LL*width*originalDisplayHeight>1LL*sourceWidth*height)return {sourceWidth,originalDisplayHeight};
+        return {width,height};
+    }
+    if(sourceWidth==widescreenCanvasWidth)return {16,9};
+    if(sourceWidth==cinemaCanvasWidth)return {21,9};
+    return {32,9};
+}
+}
+int displayWidthAtScale(NativeView view,unsigned scale,int width,int height)noexcept{
+    const int sourceWidth=viewWidth(raceViewForDisplay(view,width,height));
+    return displayAspect(view,width,height,sourceWidth).widthAt(originalDisplayHeight*int(scale));
 }
 PresentationRectangle displayRectangle(int width,int height,const NativeDisplayPreferences& preferences,int sourceWidth){
-    if(!sourceWidth)sourceWidth=viewWidth(preferences.view);
     if(width<=0||height<=0)return {};
     if(preferences.scaling==NativeScaling::Stretch)return {0,0,width,height};
-    const auto view=sourceWidth==ultrawideCanvasWidth?NativeView::Ultrawide:sourceWidth==widescreenCanvasWidth?NativeView::Widescreen:NativeView::Original;
-    const bool wide=isWideView(view);const int wideUnits=view==NativeView::Ultrawide?2560:1280;
-    const auto fitted=fitPresentationImage(wide?(view==NativeView::Ultrawide?32:16):4,wide?9:3,width,height,false);
-    if(preferences.scaling==NativeScaling::Fit)return fitted;
-    const auto maximum=std::min(wide?(width*3+1)/wideUnits:width/320,height/originalDisplayHeight);
-    if(maximum<1)return fitted;
-    const auto scale=preferences.integerScale?std::min(unsigned(maximum),preferences.integerScale):unsigned(maximum);
-    const int w=displayWidthAtScale(view,scale),h=originalDisplayHeight*int(scale);return {(width-w)/2,(height-h)/2,w,h};
+    if(!sourceWidth)sourceWidth=viewWidth(raceViewForDisplay(preferences.view,width,height));
+    const auto aspect=displayAspect(preferences.view,width,height,sourceWidth);
+    if(preferences.scaling==NativeScaling::Integer){
+        const auto maximum=aspect.largestScale(width,height);
+        if(maximum){
+            const auto scale=preferences.integerScale?std::min(maximum,preferences.integerScale):maximum;
+            const int h=originalDisplayHeight*int(scale),w=aspect.widthAt(h);
+            return {(width-w)/2,(height-h)/2,w,h};
+        }
+    }
+    return fitPresentationImage(aspect.x,aspect.y,width,height,false);
+}
+PresentationRectangle displayCanvas(const PresentationRectangle& fit,int sourceWidth,const NativeDisplayPreferences& preferences){
+    if(sourceWidth==raceCanvasWidth||fit.width<=0||fit.height<=0)return fit;
+    // Centre the full canvas behind the clip rectangle. Only the added scenery
+    // can be cropped. Stretch still acts on the selected aperture.
+    const auto aspect=displayAspect(preferences.view,fit.width,fit.height,sourceWidth);
+    const auto divisor=1LL*originalDisplayHeight*aspect.x;
+    const int width=int((1LL*fit.width*sourceWidth*aspect.y+divisor/2)/divisor);
+    return {fit.x+(fit.width-width)/2,fit.y,width,fit.height};
 }
 void changeDisplayPreference(NativeDisplayPreferences& preferences,unsigned row,int direction){
     if(row==0)preferences.fullscreen=!preferences.fullscreen;
@@ -127,7 +192,11 @@ void changeDisplayPreference(NativeDisplayPreferences& preferences,unsigned row,
     else if(row==2)preferences.interpolate=!preferences.interpolate;
     else if(row==3)preferences.controls=preferences.controls==DriveControlPreset::Original?DriveControlPreset::Modern:DriveControlPreset::Original;
     else if(row==4)preferences.navigation=preferences.navigation==NativeMenuNavigation::Responsive?NativeMenuNavigation::Original:NativeMenuNavigation::Responsive;
-    else if(row==6)preferences.view=NativeView((unsigned(preferences.view)+(direction<0?3:1))%4);
+    else if(row==6){
+        constexpr auto count=std::size(displayViews);
+        const auto step=direction<0?count-1:1;
+        preferences.view=displayViews[(displayViewIndex(preferences.view)+step)%count].view;
+    }
     else if(row==7)preferences.practiceGhost=!preferences.practiceGhost;
     else if(row==8)preferences.timing=preferences.timing==TimingCategory::Original?TimingCategory::Enhanced:TimingCategory::Original;
     else if(row==5){

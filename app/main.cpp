@@ -295,16 +295,18 @@ private:
         // Keep the last completed image visible while rendering. Clearing the
         // window before game_->render exposed black frames to the compositor.
         if(game_){game_->setPracticeGhostVisible(settings_.preferences().practiceGhost);game_->setTimingCategory(settings_.preferences().timing);}
-        const std::vector<std::uint32_t>* pixels=game_?&game_->render(settings_.preferences().interpolate,settings_.blocksGame(),settings_.preferences().view):nullptr;
+        RECT client{};GetClientRect(window,&client);
+        const auto& prefs=settings_.preferences();
+        const auto view=raceViewForDisplay(prefs.view,client.right,client.bottom);
+        const auto* pixels=game_?&game_->render(prefs.interpolate,settings_.blocksGame(),view):nullptr;
         syncGhostMenu();
         {
             const WindowPaint painting{window};
             if(!painting.target)throw std::runtime_error("Cannot begin native game paint");
-            RECT client{};GetClientRect(window,&client);
             if(client.right<=0||client.bottom<=0)return;
             backBuffer_.paint(painting.target,client.right,client.bottom,[&](HDC dc){
                 if(pixels){
-                    display_.paint(dc,client.right,client.bottom,*pixels,settings_.preferences());
+                    display_.paint(dc,client.right,client.bottom,*pixels,prefs);
                     display_.overlay(dc,client.right,client.bottom,settings_,settingsError_);
                     if(settings_.page()!=NativeDisplayPage::Settings){const auto feedback=game_->ghostFeedback();display_.ghostFeedback(dc,client.right,client.bottom,std::wstring(feedback.begin(),feedback.end()),game_->ghostFeedbackWarning());}
                     if(showFps_)display_.fpsOverlay(dc,client.right,client.bottom,fps_);

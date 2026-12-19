@@ -225,7 +225,7 @@ held controls must be released before resuming, and the fractional tick survives
 | 60 FPS smoothing | Off holds original update poses; On smooths completed snapshots without changing game speed |
 | Driving controls | Original or Modern |
 | Menu navigation | Responsive (default) or Original |
-| Aspect ratio | 4:3 Original (default), 4:3 Extended, 16:9 or 32:9 |
+| Aspect ratio | 4:3 Original (default), 4:3 Extended, 16:9, 21:9, 32:9 or Auto (Native) |
 | Practice ghost | Show or hide the current target; capture continues while hidden |
 | Timing | Enhanced (default), displaying `m:ss.mmm`, or Original |
 
@@ -244,12 +244,21 @@ category. Enhanced notices show reliable new Enhanced track records, using the
 same millisecond values as the Hall. Winners, points and the other competition
 reports retain the original rules and times.
 
-Integer uses 240-pixel display-height steps. Fixed scales resize the windowed
-game area and centre fullscreen output; 3× gives 960×720 in 4:3, 1280×720 in
-16:9 or 2560×720 in 32:9. Auto selects the largest fitting scale. Fit preserves
-aspect ratio, so 16:9 fills 1920×1080 and 32:9 fills 5120×1440. Stretch fills the
-surface by changing proportions. Filter and integer-scale choices are remembered
-independently. Sizing/filtering do not change the field of view.
+**To fill the screen without stretching**, select **Auto (Native)** for Aspect
+ratio and **Fit** for Image sizing. The race view follows the window as you
+resize it and uses the monitor's shape in fullscreen. It adjusts the visible
+scenery from 4:3 to 32:9. Beyond that range, Fit adds borders.
+
+**21:9** gives an exact 21:9 view. On a 3440×1440 display, Fit shows a
+3360×1440 race with 40 pixels of border on each side. Auto (Native) with Fit
+uses all 3440 pixels. It also fills a 1280×800 handheld display at 16:10.
+
+**Integer** uses 240-pixel display-height steps. Its Auto scale selects the
+largest whole step that fits, so borders can remain even with Auto (Native).
+Fixed scales resize the windowed game area and centre fullscreen output.
+At 3× the fixed views measure 960×720, 1280×720, 1680×720 and 2560×720.
+**Stretch** fills the surface by changing proportions. The game remembers the
+filter and integer scale separately.
 
 Extended reveals scenery in the black upper corners. Wide modes add world and
 extended side braces/blue interior around the same-size original car and arch.

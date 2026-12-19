@@ -50,6 +50,7 @@ RaceRenderAssets decodeRaceRenderAssets(const std::uint8_t* payload,std::size_t 
     assets.background=decodePlanarImage(decoded.planes.data(),decoded.planes.size(),320,200,4);
     assets.exteriorMask=makeFrameExteriorMask(assets.background);
     assets.widescreenFrame=makeWidescreenFrame(assets);
+    assets.cinemaFrame=makeWidescreenFrame(assets,cinemaCanvasWidth);
     assets.ultrawideFrame=makeWidescreenFrame(assets,ultrawideCanvasWidth);
     assets.backgroundCompressedBytes=decoded.consumed;
     for(unsigned i=0;i<16;++i)assets.palette[i]=originalPaletteRgb(word(payload,payloadSize,palette-base+2*i));
@@ -141,7 +142,7 @@ void composeCockpitFrame(const RaceRenderAssets& assets,std::vector<std::uint32_
 }
 std::vector<std::uint8_t> makeWidescreenFrame(const RaceRenderAssets& assets,unsigned width){
     const auto& image=assets.background;
-    if((width!=widescreenCanvasWidth&&width!=ultrawideCanvasWidth)||image.width!=320||image.height!=200||image.pixels.size()!=320*200||assets.exteriorMask.size()!=320*200)
+    if(!isWideCanvasWidth(width)||image.width!=320||image.height!=200||image.pixels.size()!=320*200||assets.exteriorMask.size()!=320*200)
         throw std::invalid_argument("Invalid widescreen frame source");
     // Same indexed geometry as the approved straight-brace study. Fit the
     // original highlight, then continue the slimmer column-14 material profile.
@@ -178,10 +179,15 @@ std::vector<std::uint8_t> makeWidescreenFrame(const RaceRenderAssets& assets,uns
     }
     return frame;
 }
+const std::vector<std::uint8_t>& RaceRenderAssets::wideFrame(std::size_t pixelCount)const{
+    if(!isWideCanvasSize(pixelCount))throw std::invalid_argument("Invalid widescreen frame canvas");
+    const auto width=pixelCount/raceCanvasHeight;
+    const auto& frame=width==ultrawideCanvasWidth?ultrawideFrame:width==cinemaCanvasWidth?cinemaFrame:widescreenFrame;
+    if(frame.size()!=pixelCount)throw std::invalid_argument("Invalid side-frame geometry");
+    return frame;
+}
 void composeWidescreenFrame(const RaceRenderAssets& assets,std::vector<std::uint32_t>& pixels){
-    const auto& frame=pixels.size()==ultrawideCanvasWidth*200?assets.ultrawideFrame:assets.widescreenFrame;
-    if((pixels.size()!=widescreenCanvasWidth*200&&pixels.size()!=ultrawideCanvasWidth*200)||frame.size()!=pixels.size())
-        throw std::invalid_argument("Invalid widescreen frame canvas");
+    const auto& frame=assets.wideFrame(pixels.size());
     for(unsigned at=0;at<pixels.size();++at)if(frame[at]!=transparentFrameIndex)
         pixels[at]=assets.palette[frame[at]];
 }
@@ -200,11 +206,9 @@ std::uint32_t presentationColor(const std::array<std::uint32_t,16>& palette,std:
     return blendFrame(palette[(index>>4)&15],palette[index&15],index>=0x200?std::min(opacity,sideFrameOpacity(x,width)):opacity,80);
 }
 void compositeUpperFrame(const RaceRenderAssets& assets,const std::vector<std::uint32_t>& cage,std::vector<std::uint32_t>& world,bool indexed){
-    if((world.size()!=widescreenCanvasWidth*200&&world.size()!=ultrawideCanvasWidth*200)||cage.size()!=world.size())
-        throw std::invalid_argument("Invalid translucent cage canvas");
+    if(cage.size()!=world.size())throw std::invalid_argument("Invalid translucent cage canvas");
     const unsigned width=unsigned(world.size()/200);
-    const auto& frame=width==ultrawideCanvasWidth?assets.ultrawideFrame:assets.widescreenFrame;
-    if(frame.size()!=world.size())throw std::invalid_argument("Invalid side-frame geometry");
+    const auto& frame=assets.wideFrame(world.size());
     for(unsigned y=0;y<200;++y){const unsigned upperOpacity=upperFrameOpacity(y)*5;
         for(unsigned x=0;x<width;++x){const unsigned at=y*width+x;const auto pixel=cage[at];
             if(pixel==transparentPixel)continue;
@@ -222,7 +226,7 @@ void compositeUpperFrame(const RaceRenderAssets& assets,const std::vector<std::u
 }
 void compositeCentredFrame(const std::vector<std::uint32_t>& original,std::vector<std::uint32_t>& wide){
     frameSize(original);
-    if(wide.size()!=widescreenCanvasWidth*200&&wide.size()!=ultrawideCanvasWidth*200)throw std::invalid_argument("Invalid centred foreground canvas");
+    if(!isWideCanvasSize(wide.size()))throw std::invalid_argument("Invalid centred foreground canvas");
     const unsigned width=unsigned(wide.size()/200),offset=(width-320)/2;
     for(unsigned y=0;y<200;++y)for(unsigned x=0;x<320;++x)if(original[y*320+x]!=transparentPixel)
         wide[y*width+offset+x]=original[y*320+x];

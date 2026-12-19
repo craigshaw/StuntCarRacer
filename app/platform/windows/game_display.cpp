@@ -77,15 +77,19 @@ void WindowsGameDisplay::apply(HWND window,const NativeDisplayPreferences& prefe
     if(resized&&!fullscreen_&&preferences.scaling==NativeScaling::Integer&&preferences.integerScale){
         MONITORINFO monitor{sizeof(MONITORINFO)};
         if(!GetMonitorInfoW(MonitorFromWindow(window,MONITOR_DEFAULTTONEAREST),&monitor))throw std::runtime_error("Cannot find window work area");
-        const int sourceWidth=displayWidthAtScale(preferences.view,1);
+        RECT client{};GetClientRect(window,&client);
+        const auto scaledWidth=[&](unsigned scale){return displayWidthAtScale(preferences.view,scale,client.right,client.bottom);};
+        const int sourceWidth=scaledWidth(1);
         RECT extent{0,0,sourceWidth,originalDisplayHeight};
         AdjustWindowRectExForDpi(&extent,DWORD(GetWindowLongPtrW(window,GWL_STYLE)),FALSE,DWORD(GetWindowLongPtrW(window,GWL_EXSTYLE)),GetDpiForWindow(window));
         const int borderWidth=extent.right-extent.left-sourceWidth,borderHeight=extent.bottom-extent.top-originalDisplayHeight;
         const auto& work=monitor.rcWork;
-        const auto fitted=displayRectangle(work.right-work.left-borderWidth,work.bottom-work.top-borderHeight,preferences);
-        const unsigned maximum=unsigned(std::max(1,fitted.height/originalDisplayHeight));
-        const int scale=int(std::min(preferences.integerScale,maximum));
-        const int width=displayWidthAtScale(preferences.view,unsigned(scale))+borderWidth,height=originalDisplayHeight*scale+borderHeight;
+        // Keep the current client proportions for Auto even when the monitor's
+        // work area is a different shape.
+        int scale=int(preferences.integerScale);
+        while(scale>1&&(scaledWidth(scale)+borderWidth>work.right-work.left||
+            originalDisplayHeight*scale+borderHeight>work.bottom-work.top))--scale;
+        const int width=scaledWidth(scale)+borderWidth,height=originalDisplayHeight*scale+borderHeight;
         if(IsZoomed(window))ShowWindow(window,SW_RESTORE);
         RECT current{};GetWindowRect(window,&current);
         const int x=std::clamp(int(current.left),int(work.left),std::max(int(work.left),int(work.right)-width));
@@ -138,10 +142,7 @@ void WindowsGameDisplay::paint(HDC dc,int width,int height,const std::vector<std
     RECT client{0,0,width,height};FillRect(dc,&client,static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH)));
     const auto fit=displayRectangle(width,height,preferences,sourceWidth);
     if(fit.width<=0||fit.height<=0)return;
-    // The wide working frames overdraw the exact 16:9/32:9 aperture by 81/80.
-    // Crop only their outer edges, preserving the original car scale.
-    auto canvas=fit;
-    if(sourceWidth!=320){canvas.width=(fit.width*81+40)/80;canvas.x=fit.x+(fit.width-canvas.width)/2;}
+    const auto canvas=displayCanvas(fit,sourceWidth,preferences);
     const auto saved=SaveDC(dc);IntersectClipRect(dc,fit.x,fit.y,fit.x+fit.width,fit.y+fit.height);
     const bool smooth=preferences.scaling!=NativeScaling::Integer&&preferences.filtering==NativeFiltering::Bilinear;
     if(smooth)filter(pixels,canvas.width,canvas.height,unsigned(sourceWidth));
@@ -227,7 +228,11 @@ void WindowsGameDisplay::overlay(HDC dc,int width,int height,const NativeDisplay
     }
     text(24,help,menu?L"Arrows / D-pad: select and change":L"Arrows / D-pad: select",RGB(167,180,197));
     text(24,help+25,confirmation?L"Enter / A: confirm    Esc / B: cancel":L"Enter / A: confirm    Esc / B: back",RGB(167,180,197));
-    if(menu)text(24,help+50,prefs.controls==DriveControlPreset::Modern?L"Hold RT: accel   LT: brake   A / RB: boost":L"Stick / D-pad: accel/brake   A / RB: boost",RGB(148,213,243));
+    if(menu){
+        const auto hint=settings.selected()==6&&prefs.view==NativeView::AutoNative?L"Use Fit to fill the race view without stretching.":
+            prefs.controls==DriveControlPreset::Modern?L"Hold RT: accel   LT: brake   A / RB: boost":L"Stick / D-pad: accel/brake   A / RB: boost";
+        text(24,help+50,hint,RGB(148,213,243));
+    }
     if(!confirmation)text(24,help+(menu?75:50),error.empty()?(menu?L"Preview changes; Apply saves your choices.":L"Esc / P / Start: resume    F11: fullscreen"):error.c_str(),error.empty()?RGB(167,180,197):RGB(255,170,130));
     SelectObject(dc,old);DeleteObject(font);
 }

@@ -69,7 +69,7 @@ void hall(NativeGameSession& game,const std::filesystem::path& screenshot={}){
     require(std::equal(records.begin(),records.end(),game.memory().begin()+0x7a61a),"Hall of Fame modified stored records");
 }
 void wideTransitions(const std::filesystem::path& pack){
-    for(auto view:{NativeView::Widescreen,NativeView::Ultrawide}){
+    for(auto view:{NativeView::Widescreen,NativeView::Cinema,NativeView::Ultrawide}){
         NativeGameSession game(pack,{},NativeGameStart::EstablishedMenu);
         confirm(game);choose(game,3);confirm(game);choose(game,0);confirm(game);game.update(1,{});settle(game);
         require(game.page()==NativeMenuPage::Preview,"Wide fade fixture did not reach Practice preview");

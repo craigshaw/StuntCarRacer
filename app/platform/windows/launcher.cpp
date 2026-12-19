@@ -49,7 +49,7 @@ LRESULT CALLBACK controlProcedure(HWND child,UINT message,WPARAM key,LPARAM data
 }
 unsigned valueAt(const NativeDisplayPreferences& value,unsigned row){
     if(row==8)return unsigned(value.timing);
-    if(row==6)return unsigned(value.view);
+    if(row==6)return displayViewIndex(value.view);
     if(row==5)return value.scaling==NativeScaling::Integer?value.integerScale:unsigned(value.filtering);
     return row==0?unsigned(value.fullscreen):row==1?unsigned(value.scaling):row==2?unsigned(value.interpolate):
         row==3?unsigned(value.controls==DriveControlPreset::Modern):unsigned(value.navigation==NativeMenuNavigation::Original);
@@ -88,7 +88,7 @@ void WindowsLauncher::create(HWND parent){
         {scalingName(NativeScaling::Integer),scalingName(NativeScaling::Fit),scalingName(NativeScaling::Stretch)},
         {L"Off",L"On",nullptr},{L"Original",L"Modern",nullptr},{L"Responsive",L"Original",nullptr}};
     for(unsigned row=0;row<5;++row)for(const auto choice:choices[row])if(choice)SendMessageW(controls_[row+2],CB_ADDSTRING,0,reinterpret_cast<LPARAM>(choice));
-    for(const auto label:{L"4:3 (Original)",L"4:3 (Extended)",L"16:9",L"32:9"})SendMessageW(controls_[11],CB_ADDSTRING,0,reinterpret_cast<LPARAM>(label));
+    for(const auto& choice:displayViews)SendMessageW(controls_[11],CB_ADDSTRING,0,reinterpret_cast<LPARAM>(choice.label));
     for(const auto label:{L"Original",L"Enhanced (milliseconds)"})SendMessageW(controls_[12],CB_ADDSTRING,0,reinterpret_cast<LPARAM>(label));
     SetWindowTextW(controls_[1],L"Details");SetWindowTextW(controls_[7],L"Restore original defaults");
     SetWindowTextW(controls_[8],L"Quit");SetWindowTextW(controls_[9],L"Play");
@@ -117,7 +117,7 @@ void WindowsLauncher::layout(HWND window){
     MoveWindow(controls_[0],right-px(148),assetY_+px(21),px(130),buttonHeight,TRUE);
     MoveWindow(controls_[1],margin_,assetY_+assetHeight_+px(5),px(110),px(28),TRUE);
     for(unsigned n=0;n<8;++n){const auto row=n==7?8:displayRowOrder[n];const auto control=controls_[row==5?10:row==6?11:row==8?12:row+2];
-        MoveWindow(control,right-comboWidth,settingsY_+int(n)*rowHeight_+px(8),comboWidth,px(210),TRUE);
+        MoveWindow(control,right-comboWidth,settingsY_+int(n)*rowHeight_+px(8),comboWidth,px(row==6?245:210),TRUE);
         SendMessageW(control,CB_SETITEMHEIGHT,WPARAM(-1),px(33));SendMessageW(control,CB_SETITEMHEIGHT,0,px(32));}
     MoveWindow(controls_[7],margin_,settingsY_+8*rowHeight_+px(5),px(200),px(28),TRUE);
     MoveWindow(controls_[8],right-px(224),footerY_+px(21),px(82),buttonHeight,TRUE);
@@ -128,7 +128,7 @@ void WindowsLauncher::sync(const NativeLauncher& model){
     if(!parent_)return;
     SetWindowTextW(controls_[0],model.ready()?L"Change ADF…":L"Choose ADF…");EnableWindow(controls_[9],model.ready());
     for(unsigned row=0;row<5;++row)SendMessageW(controls_[row+2],CB_SETCURSEL,valueAt(model.preferences(),row),0);
-    SendMessageW(controls_[11],CB_SETCURSEL,unsigned(model.preferences().view),0);
+    SendMessageW(controls_[11],CB_SETCURSEL,displayViewIndex(model.preferences().view),0);
     SendMessageW(controls_[12],CB_SETCURSEL,unsigned(model.preferences().timing),0);
     const auto detail=controls_[10];const bool integer=model.preferences().scaling==NativeScaling::Integer;
     const int count=integer?int(maximumIntegerScale+1):2;
@@ -176,9 +176,12 @@ void WindowsLauncher::paint(HDC dc,int width,int height,const NativeLauncher& mo
     const auto fit=displayRectangle(targetWidth,targetHeight,prefs);
     const auto integerHelp=prefs.integerScale?L"Windowed games resize; oversized scales are reduced to fit.":L"Largest fitting scale. Currently "+std::to_wstring(fit.height/originalDisplayHeight)+L"×.";
     const wchar_t* detailHelp=integer?integerHelp.c_str():prefs.filtering==NativeFiltering::Bilinear?L"Blend pixel edges for a softer image.":L"Keep pixel edges crisp and unfiltered.";
+    const wchar_t* aspectHelp=prefs.view==NativeView::AutoNative?L"Match the race view to the window. Use Fit to fill it.":
+        prefs.view==NativeView::Cinema?L"Exact 21:9. Use Auto (Native) for other ultrawide ratios.":
+        L"Keep the car artwork fixed and reveal more scenery around it.";
     const wchar_t* help[]{L"Fullscreen takes effect when you press Play.",scalingHelp,detailHelp,prefs.interpolate?L"Smooth animation at 60 FPS.":L"Original, stepped animation. Game speed stays the same.",
         prefs.controls==DriveControlPreset::Original?L"Original throttle stays on until you brake.":L"Hold gas to accelerate; release to coast. Controller RT / LT.",
-        prefs.navigation==NativeMenuNavigation::Responsive?L"Immediate response. Esc / B goes back.":L"Original menu timing and navigation.",L"Keep the car artwork fixed; reveal more scenery around it.",L"Separate records. Enhanced shows thousandths of a second."};
+        prefs.navigation==NativeMenuNavigation::Responsive?L"Immediate response. Esc / B goes back.":L"Original menu timing and navigation.",aspectHelp,L"Separate records. Enhanced shows thousandths of a second."};
     for(unsigned n=0;n<8;++n){const int y=settingsY_+int(n)*rowHeight_;
         if(n)fill(dc,{margin_,y,right,y+1},line);
         text(dc,fonts_[1],{margin_,y+px(5),right-px(265),y+px(29)},labels[n],ink);

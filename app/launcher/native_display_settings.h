@@ -35,9 +35,23 @@ bool saveDisplayPreferences(const std::filesystem::path&,const NativeDisplayPref
 const wchar_t* scalingName(NativeScaling)noexcept;
 const wchar_t* filteringName(NativeFiltering)noexcept;
 std::wstring integerScaleName(unsigned);
+// Menu order is independent of the render-view IDs in verification reports.
+struct DisplayViewChoice {NativeView view;const wchar_t* label;const char* key;unsigned firstVersion;};
+inline constexpr DisplayViewChoice displayViews[]{
+    {NativeView::Original,L"4:3 (Original)","original",6},
+    {NativeView::Extended,L"4:3 (Extended)","extended",6},
+    {NativeView::Widescreen,L"16:9","widescreen",7},
+    {NativeView::Cinema,L"21:9","21x9",12},
+    {NativeView::Ultrawide,L"32:9","ultrawide",8},
+    {NativeView::AutoNative,L"Auto (Native)","auto",12}
+};
+unsigned displayViewIndex(NativeView)noexcept;
 const wchar_t* viewName(NativeView)noexcept;
-int displayWidthAtScale(NativeView,unsigned scale)noexcept;
+// Resolve Auto before rendering. The host clips the spare scenery to the client.
+NativeView raceViewForDisplay(NativeView,int width,int height)noexcept;
+int displayWidthAtScale(NativeView,unsigned scale,int width=0,int height=0)noexcept;
 PresentationRectangle displayRectangle(int width,int height,const NativeDisplayPreferences&,int sourceWidth=0);
+PresentationRectangle displayCanvas(const PresentationRectangle&,int sourceWidth,const NativeDisplayPreferences&);
 // Existing preference row identities stay stable; aspect ratio follows navigation.
 constexpr unsigned displayRowOrder[]{0,1,5,2,3,4,6,7,8};
 constexpr unsigned displayPreferenceCount=unsigned(std::size(displayRowOrder));

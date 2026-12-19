@@ -58,7 +58,7 @@ def main():
     source = NATIVE_BUILD / 'test-output' / args.configuration / 'native_enhanced_ui_tests'
     results = source / 'results.json'
     checks = json.loads(results.read_text())
-    if (checks['status'] != 'passed' or checks['migration_versions'] != 9 or checks['view_mask'] != 15
+    if (checks['status'] != 'passed' or checks['migration_versions'] != 9 or checks['view_mask'] != 31
             or checks['native_recovery_checks'] < 1 or checks['interpolated_crossings'] != 3 or checks['hall_category_switches'] != 2
             or checks['record_notice_routes'] != 3
             or not all(checks[key] for key in ('apply_cancel', 'pinned_category', 'finish_checkpoint', 'full_memory_and_rng_isolation'))):

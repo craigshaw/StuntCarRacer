@@ -4,11 +4,21 @@
 #include <cstdint>
 
 namespace scr::runtime {
-enum class NativeView { Original, Extended, Widescreen, Ultrawide };
+// Existing render-view ordinals are also used by verification reports.
+enum class NativeView { Original, Extended, Widescreen, Ultrawide, Cinema, AutoNative };
 // Original artwork retains its scale, centred on the wider canvas.
 constexpr int extendedHorizontalPadding=32,extendedTopPadding=16;
-constexpr bool isWideView(NativeView view){return view==NativeView::Widescreen||view==NativeView::Ultrawide;}
-constexpr int viewWidth(NativeView view){return view==NativeView::Ultrawide?ultrawideCanvasWidth:view==NativeView::Widescreen?widescreenCanvasWidth:320;}
+constexpr int viewWidth(NativeView view){
+    switch(view){
+    case NativeView::Widescreen:return widescreenCanvasWidth;
+    case NativeView::Cinema:return cinemaCanvasWidth;
+    // A caller without client dimensions can supply the full width for Auto.
+    case NativeView::AutoNative:
+    case NativeView::Ultrawide:return ultrawideCanvasWidth;
+    default:return raceCanvasWidth;
+    }
+}
+constexpr bool isWideView(NativeView view){return viewWidth(view)>int(raceCanvasWidth);}
 constexpr int viewPadding(NativeView view){return isWideView(view)?(viewWidth(view)-256)/2:view==NativeView::Extended?32:0;}
 // Presentation angles use the original wrapping 16-bit turn. These offsets
 // apply to a private render pose, never to the driver's simulation camera.

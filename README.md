@@ -18,8 +18,8 @@
   with Original timing selectable in Settings and the Hall of Fame.
 - **Local multiplayer.** Named games for 2–8 drivers, with autosave and Resume
   Championship.
-- **Widescreen and ultrawide.** Original and Extended 4:3, 16:9 and 32:9 views,
-  keeping the original car artwork at the same scale.
+- **Widescreen and ultrawide.** Original and Extended 4:3, 16:9, 21:9, 32:9
+  and Auto (Native) views keep the original car artwork at the same scale.
 - **Display options.** Optional 60 FPS smoothing, fullscreen, integer scaling
   and nearest-neighbour or bilinear filtering.
 - **Keyboard and controller.** XInput support, Original and Modern driving
@@ -37,6 +37,11 @@ millisecond, with separate personal bests and Hall of Fame records. It is on by
 default, and Original timing is available in Settings.
 
 ### Widescreen
+
+For edge-to-edge racing, choose **Auto (Native)** under Aspect ratio and **Fit**
+under Image sizing in the launcher or [Settings](docs/playing.md#settings).
+This matches the window or fullscreen display from 4:3 to 32:9, including 16:10
+and ultrawide panels such as 3440×1440. The default remains **4:3 (Original)**.
 
 The same frame in Original 4:3, 16:9 and 32:9. The car keeps its original scale.
 

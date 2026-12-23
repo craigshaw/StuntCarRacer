@@ -98,14 +98,15 @@ void backBuffer(WindowsGameDisplay& display){
     compare();
 }
 void widescreenDisplay(WindowsGameDisplay& display,const std::filesystem::path& pack,const std::filesystem::path& output,NativeView view){
-    const bool ultra=view==NativeView::Ultrawide;const int host=ultra?3840:1920,target=ultra?2560:1280;
+    const bool ultra=view==NativeView::Ultrawide,cinema=view==NativeView::Cinema;
+    const int host=ultra?3840:cinema?2520:1920,target=ultra?2560:cinema?1680:1280;
     const unsigned width=unsigned(viewWidth(view)),offset=(width-320)/2;
     NativeDisplayPreferences prefs;prefs.view=view;prefs.scaling=NativeScaling::Fit;
     const auto fit=displayRectangle(host,1080,prefs);require(fit.width==host&&fit.height==1080,"Wide Fit has the wrong aspect ratio");
     const auto menu=displayRectangle(host,1080,prefs,320);require(menu.width==1440&&menu.x==(host-1440)/2,"Wide view stretched an original menu");
     prefs.scaling=NativeScaling::Integer;const auto automatic=displayRectangle(host,1080,prefs);
     require(automatic.width==displayWidthAtScale(view,4)&&automatic.height==960,"Wide Integer Auto did not preserve the source scale");
-    require(displayWidthAtScale(view,1)==(ultra?853:427)&&displayWidthAtScale(view,2)==(ultra?1707:853)&&displayWidthAtScale(view,3)==target,"Wide fixed window widths differ");
+    require(displayWidthAtScale(view,1)==(ultra?853:cinema?560:427)&&displayWidthAtScale(view,2)==(ultra?1707:cinema?1120:853)&&displayWidthAtScale(view,3)==target,"Wide fixed window widths differ");
     std::vector<std::uint32_t> source(64000),wide(width*200,0x155131);
     for(unsigned y=0;y<200;++y)for(unsigned x=0;x<320;++x)
         wide[y*width+offset+x]=source[y*320+x]=((x/7+y/5)&1)?0xff2020:0x2040ff;
@@ -129,7 +130,7 @@ void widescreenDisplay(WindowsGameDisplay& display,const std::filesystem::path& 
     for(unsigned tick=0;tick<=128;++tick)require(scene.stepLive(1|(tick%40<8?16:0)|(tick>100&&tick%40<4?4:0)),"Display capture race ended early");
     prefs.filtering=NativeFiltering::NearestNeighbour;Surface gameplay(target,720);
     display.paint(gameplay.dc,target,720,scene.renderLive(0,false,false,view),prefs);GdiFlush();
-    gameplay.save(output/(ultra?"32x9-gameplay.bmp":"16x9-gameplay.bmp"));
+    gameplay.save(output/(ultra?"32x9-gameplay.bmp":cinema?"21x9-gameplay.bmp":"16x9-gameplay.bmp"));
     if(ultra){
         prefs.filtering=NativeFiltering::Bilinear;Surface g9(5120,1440);
         const auto began=std::chrono::steady_clock::now();
@@ -137,9 +138,66 @@ void widescreenDisplay(WindowsGameDisplay& display,const std::filesystem::path& 
         ultrawideFilterMilliseconds=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-began).count()/8;
     }
 }
+void nativeAspect(WindowsGameDisplay& display,const std::filesystem::path& pack,const std::filesystem::path& output){
+    NativeDisplayPreferences prefs;prefs.view=NativeView::AutoNative;prefs.scaling=NativeScaling::Fit;
+    auto fixed=prefs;fixed.view=NativeView::Cinema;
+    const auto exact=displayRectangle(3440,1440,fixed);
+    require(exact.x==40&&exact.width==3360&&exact.height==1440,"21:9 did not retain its exact aspect on a wider panel");
+    require(displayRectangle(1280,800,prefs,320).height==800&&displayRectangle(3440,1440,prefs,320).width==1920,"Auto stretched a menu");
+    const auto narrow=displayRectangle(900,1200,prefs),wide=displayRectangle(6000,1440,prefs);
+    require(narrow.y==262&&narrow.height==675&&wide.x==440&&wide.width==5120,"Auto exceeded the bounded camera or cut off the car");
+    const auto fade=displayRectangle(3440,1440,prefs,432);
+    require(fade.width==2592&&fade.x==424,"Window resize stretched a retained narrow race fade");
+    struct Case {int width,height,source;};
+    for(const auto test:{Case{960,720,320},Case{1280,800,432},Case{1920,1080,432},Case{2520,1080,576},
+        Case{2560,1080,576},Case{3440,1440,576},Case{3840,1600,576},Case{3841,1600,864},Case{5120,1440,864}}){
+        const auto view=raceViewForDisplay(prefs.view,test.width,test.height);
+        const auto fit=displayRectangle(test.width,test.height,prefs,viewWidth(view));
+        require(viewWidth(view)==test.source&&fit.width==test.width&&fit.height==test.height&&!fit.x&&!fit.y,"Auto did not fit the resized client");
+        const auto canvas=displayCanvas(fit,test.source,prefs);
+        require(canvas.width==(test.source*test.height+120)/240&&std::abs(2*canvas.x+canvas.width-test.width)<=1,"Auto lost the original car scale or centre");
+        auto integer=prefs;integer.scaling=NativeScaling::Integer;
+        const auto whole=displayRectangle(test.width,test.height,integer);
+        require(whole.height==test.height/240*240&&whole.width==(test.width*whole.height+test.height/2)/test.height,"Auto ignored integer sizing");
+        if(test.width==1920||test.width==2520||test.width==5120){
+            auto match=prefs;match.view=view;
+            const auto manual=displayCanvas(displayRectangle(test.width,test.height,match),test.source,match);
+            require(manual.x==canvas.x&&manual.width==canvas.width&&manual.height==canvas.height,"Auto disagreed with the matching fixed race view");
+        }
+    }
+    // Paint a known 320-column car on each canvas. Its on-screen width depends
+    // only on display height, even on panels sold as 21:9 with different ratios.
+    RaceScene scene;scene.loadNative(pack,{},6);scene.setRunningLapHundredths(true);
+    for(unsigned tick=0;tick<=128;++tick)require(scene.stepLive(1|(tick%40<8?16:0)|(tick>100&&tick%40<4?4:0)),"Auto race ended early");
+    for(const auto size:{Case{1280,800,432},Case{1720,720,576},Case{2560,720,864}}){
+        const auto view=raceViewForDisplay(prefs.view,size.width,size.height);
+        Surface surface(size.width,size.height);
+        std::vector<std::uint32_t> marker(size.source*200,0x2050ff);
+        for(unsigned row=0;row<200;++row)std::fill_n(marker.begin()+row*size.source+(size.source-320)/2,320,0xff2020);
+        for(auto filter:{NativeFiltering::NearestNeighbour,NativeFiltering::Bilinear}){
+            prefs.filtering=filter;
+            display.paint(surface.dc,size.width,size.height,marker,prefs);GdiFlush();
+            const auto* line=surface.pixels+size.width*(size.height/2);
+            const auto red=std::count_if(line,line+size.width,[](auto p){return ((p>>16)&255)>(p&255);});
+            require(std::abs(3*int(red)-4*size.height)<=4,"Auto distorted the cockpit");
+            for(int corner:{0,size.width-1,size.width*(size.height-1),size.width*size.height-1})
+                require((surface.pixels[corner]&0xffffff)==0x2050ff,"Auto left a black border");
+        }
+        prefs.filtering=NativeFiltering::NearestNeighbour;
+        display.paint(surface.dc,size.width,size.height,scene.renderLive(0,false,false,view),prefs);GdiFlush();
+        surface.save(output/("auto-"+std::to_string(size.width)+"x"+std::to_string(size.height)+".bmp"));
+        if(size.width==1280){
+            NativeDisplaySettings settings(prefs);settings.openSettings();
+            for(int n=0;n<6;++n){settings.navigate(2);settings.navigate(0);}
+            display.overlay(surface.dc,size.width,size.height,settings,L"");GdiFlush();
+            surface.save(output/"auto-settings.bmp");
+        }
+    }
+}
 void tap(NativeDisplaySettings& settings,unsigned controls){settings.navigate(0);settings.navigate(controls);settings.navigate(0);}
 void storage(const std::filesystem::path& output){
     const auto file=output/"preferences.ini";
+    require(loadDisplayPreferences(file).view==NativeView::Original,"New settings did not default to Original 4:3");
     for(bool fullscreen:{false,true})for(bool smooth:{false,true})for(unsigned scale=0;scale<3;++scale)
         for(auto preset:{DriveControlPreset::Original,DriveControlPreset::Modern})for(auto navigation:{NativeMenuNavigation::Original,NativeMenuNavigation::Responsive})
         for(auto filtering:{NativeFiltering::NearestNeighbour,NativeFiltering::Bilinear})for(unsigned integer:{0u,1u,3u,maximumIntegerScale}){
@@ -156,8 +214,26 @@ void storage(const std::filesystem::path& output){
     require(saveDisplayPreferences(file,wide)&&loadDisplayPreferences(file)==wide,"Widescreen preference did not roundtrip");
     wide.view=NativeView::Ultrawide;
     require(saveDisplayPreferences(file,wide)&&loadDisplayPreferences(file)==wide,"Ultrawide preference did not roundtrip");
+    const auto header=[&]{std::ifstream in(file);std::string line;std::getline(in,line);return line;};
+    require(header()=="SCR display 11","Existing views unnecessarily upgraded the settings file");
+    for(auto view:{NativeView::Cinema,NativeView::AutoNative}){
+        wide.view=view;wide.scaling=NativeScaling::Fit;wide.filtering=NativeFiltering::Bilinear;
+        require(saveDisplayPreferences(file,wide)&&loadDisplayPreferences(file)==wide,"New aspect did not roundtrip with independent sizing");
+        require(header()=="SCR display 12","New aspect did not use version 12");
+    }
     wide.practiceGhost=false;require(saveDisplayPreferences(file,wide)&&!loadDisplayPreferences(file).practiceGhost,"Ghost toggle did not persist");
     const std::string modernFields="fullscreen=1\nscaling=fit\ninterpolate=1\ncontrols=modern\nnavigation=responsive\nfiltering=nearest\ninteger-scale=2\n";
+    for(unsigned version:{10u,11u,12u}){
+        const auto writeAspect=[&](const char* aspect){
+            std::ofstream out(file);out<<"SCR display "<<version<<'\n'<<modernFields<<"aspect="<<aspect<<"\npractice-ghost=0\ntiming=original\n";
+        };
+        writeAspect("ultrawide");const auto saved=loadDisplayPreferences(file);
+        require(saved.view==NativeView::Ultrawide&&!saved.practiceGhost&&saved.timing==TimingCategory::Original&&saved.integerScale==2,"Migration lost display choices");
+        for(const auto key:{"auto","21x9","unknown"}){
+            writeAspect(key);
+            require(bool(readDisplayPreferences(file))==(version==12&&std::string(key)!="unknown"),"Invalid aspect/version combination");
+        }
+    }
     {std::ofstream out(file);out<<"SCR display 8\n"<<modernFields<<"aspect=ultrawide\n";}
     require(loadDisplayPreferences(file).practiceGhost&&loadDisplayPreferences(file).view==NativeView::Ultrawide,"Old preferences did not migrate with ghosts enabled");
     {std::ofstream out(file);out<<"SCR display 4\n"<<modernFields;}
@@ -168,8 +244,8 @@ void storage(const std::filesystem::path& output){
     require(loadDisplayPreferences(file).view==NativeView::Extended,"Version 6 Extended selection was lost");
     {std::ofstream out(file);out<<"SCR display 7\n"<<modernFields<<"aspect=widescreen\n";}
     require(loadDisplayPreferences(file).view==NativeView::Widescreen,"Version 7 widescreen selection was lost");
-    for(const auto header:{"SCR display 7\n","SCR display 8\n"}){
-        {std::ofstream out(file);out<<header<<modernFields<<"aspect=unknown\n";}
+    for(const auto oldHeader:{"SCR display 7\n","SCR display 8\n"}){
+        {std::ofstream out(file);out<<oldHeader<<modernFields<<"aspect=unknown\n";}
         require(loadDisplayPreferences(file)==NativeDisplayPreferences{},"Unknown aspect was accepted");
     }
     for(const auto suffix:{"aspect=unknown\n","","aspect=extended\nextra=1\n"}){
@@ -225,10 +301,14 @@ void navigation(){
     tap(settings,8);require(settings.preferences().navigation==NativeMenuNavigation::Responsive,"Menu navigation setting did not restore Responsive");
     tap(settings,2);tap(settings,8);require(settings.preferences().view==NativeView::Extended,"Aspect ratio did not select Extended");
     tap(settings,4);require(settings.preferences().view==NativeView::Original,"Aspect ratio did not restore Original");
+    tap(settings,4);require(settings.preferences().view==NativeView::AutoNative,"Aspect ratio cannot select Auto backwards");
     tap(settings,4);require(settings.preferences().view==NativeView::Ultrawide,"Aspect ratio cannot select 32:9 backwards");
+    tap(settings,4);require(settings.preferences().view==NativeView::Cinema,"Aspect ratio cannot select 21:9 backwards");
     tap(settings,4);require(settings.preferences().view==NativeView::Widescreen,"Aspect ratio cannot select 16:9 backwards");
+    tap(settings,8);require(settings.preferences().view==NativeView::Cinema,"Aspect ratio did not select 21:9");
     tap(settings,8);require(settings.preferences().view==NativeView::Ultrawide,"Aspect ratio did not select 32:9");
-    tap(settings,8);require(settings.preferences().view==NativeView::Original,"Aspect ratio did not cycle from 32:9 to Original");
+    tap(settings,8);require(settings.preferences().view==NativeView::AutoNative,"Aspect ratio did not select Auto");
+    tap(settings,8);require(settings.preferences().view==NativeView::Original,"Aspect ratio did not cycle from Auto to Original");
     tap(settings,2);tap(settings,8);require(!settings.preferences().practiceGhost,"Practice ghost did not toggle independently");
     tap(settings,2);require(settings.preferences().timing==TimingCategory::Enhanced,"New settings did not default to Enhanced timing");
     tap(settings,8);require(settings.preferences().timing==TimingCategory::Original,"Timing selector did not select Original");
@@ -368,6 +448,14 @@ void fullscreen(WindowsGameDisplay& display){
     require(client.right==853&&client.bottom==240,"Ultrawide 1x did not resize to its aspect-corrected client size");
     display.endSettings(window,false);GetWindowRect(window,&before);
     require(EqualRect(&before,&actual),"Cancelling ultrawide preview lost the previous window placement");
+    display.beginSettings(window);auto cinema=ultra;cinema.view=NativeView::Cinema;
+    display.apply(window,cinema);GetClientRect(window,&client);
+    require(client.right==560&&client.bottom==240,"21:9 1x client size differs");
+    auto native=cinema;native.view=NativeView::AutoNative;
+    display.apply(window,native);GetClientRect(window,&client);
+    require(client.right==560&&client.bottom==240,"Auto changed the window aspect to the monitor's aspect");
+    display.endSettings(window,false);GetWindowRect(window,&before);
+    require(EqualRect(&before,&actual),"Cancelling Auto preview lost the previous window placement");
     DestroyWindow(window);
 }
 void settle(NativeGameSession& game){for(unsigned n=0;game.transitioning()&&n<16;++n)game.update(1,{});require(!game.transitioning(),"Race setup fade did not finish");}
@@ -438,8 +526,9 @@ void timing(const std::filesystem::path& pack,const std::filesystem::path& outpu
                 if(n==80){tap(settings,1);tap(settings,16);require(settings.page()==NativeDisplayPage::QuitConfirmation,"Paused presentation fixture missed quit confirmation");}
                 if(!settings.blocksGame())viewed.update(1.0/60,{});
                 auto presentation=settings.preferences();presentation.scaling=NativeScaling(n%3);presentation.filtering=NativeFiltering(n%2);presentation.integerScale=n%4;
-                presentation.view=NativeView(n%3);
-                display.paint(surface.dc,800,500,viewed.render(true,true,presentation.view),presentation);display.overlay(surface.dc,800,500,settings,L"");
+                presentation.view=displayViews[n%std::size(displayViews)].view;
+                const auto view=raceViewForDisplay(presentation.view,800,500);
+                display.paint(surface.dc,800,500,viewed.render(true,true,view),presentation);display.overlay(surface.dc,800,500,settings,L"");
                 display.fpsOverlay(surface.dc,800,500,60.0);
             }
             require(viewed.race().liveTicks()==before,"Game menu or quit confirmation advanced physics ticks");while(settings.blocksGame())settings.back();
@@ -461,10 +550,11 @@ int main(int argc,char** argv)try{
     if(argc!=3)throw std::invalid_argument("native_display_tests asset-pack output-directory");
     const std::filesystem::path output=argv[2];std::filesystem::create_directories(output);
     storage(output);navigation();gameMenu();WindowsGameDisplay display;backBuffer(display);const auto cases=scaling(display);
-    widescreenDisplay(display,argv[1],output,NativeView::Widescreen);widescreenDisplay(display,argv[1],output,NativeView::Ultrawide);
+    for(auto view:{NativeView::Widescreen,NativeView::Cinema,NativeView::Ultrawide})widescreenDisplay(display,argv[1],output,view);
+    nativeAspect(display,argv[1],output);
     fullscreen(display);leaveRaceStates(argv[1]);leaveRaceOutcomes(argv[1]);timing(argv[1],output,display);
     std::cout<<"{\"status\":\"passed\",\"preference_roundtrips\":384,\"corrupt_preferences\":17,\"legacy_preferences_migrated\":true,\"control_preset_navigation\":true,\"game_menu\":true,\"quit_confirmation\":true,\"leave_race_equivalence\":true,\"atomic_failure_checked\":true,\"controller_navigation\":true,\"scaling_cases\":"<<cases
         <<",\"leave_race_state_cases\":32,\"leave_race_outcome_cases\":32,\"leave_race_without_physics_tick\":true"
         <<",\"back_buffer_reuse\":true,\"fullscreen_roundtrips\":4,\"paused_presentations\":120,\"changing_1080p_filter_ms\":"<<filterMilliseconds
-        <<",\"changing_5120x1440_filter_ms\":"<<ultrawideFilterMilliseconds<<",\"wide_aspect_modes\":2,\"ultrawide_car_scale_preserved\":true,\"ultrawide_preference_roundtrip\":true,\"ultrawide_window_cancel\":true,\"original_tick_phase_preserved\":true,\"final_simulation_memory_identical\":true}\n";return 0;
+        <<",\"changing_5120x1440_filter_ms\":"<<ultrawideFilterMilliseconds<<",\"wide_aspect_modes\":3,\"native_aspect\":true,\"ultrawide_car_scale_preserved\":true,\"ultrawide_preference_roundtrip\":true,\"ultrawide_window_cancel\":true,\"original_tick_phase_preserved\":true,\"final_simulation_memory_identical\":true}\n";return 0;
 }catch(const std::exception& error){std::cerr<<error.what()<<'\n';return 1;}

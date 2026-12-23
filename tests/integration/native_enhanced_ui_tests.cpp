@@ -57,7 +57,7 @@ void freshTimer(const fs::path& pack,const fs::path& root){
         previous=value;restarts=frame.restarts;
         for(double position:{0.0,.25,.75,.125,1.0,.25}){const auto a=shown->enhancedClock(position),b=shown->enhancedClock(position);check(a.lap.microseconds==b.lap.microseconds&&a.lap.available==b.lap.available,"Clock query changed its retained history");}
         if(!captured&&value.available&&value.microseconds>7000000){
-            for(auto view:{NativeView::Original,NativeView::Extended,NativeView::Widescreen,NativeView::Ultrawide}){
+            for(auto view:{NativeView::Original,NativeView::Extended,NativeView::Widescreen,NativeView::Cinema,NativeView::Ultrawide}){
                 const auto baseline=original->renderLive(.5,false,true,view);const auto enhanced=shown->renderLive(.5,false,true,view);check(enhanced!=baseline,"Enhanced HUD did not change the clock");
                 const auto width=unsigned(enhanced.size()/200),offset=(width-320)/2;
                 for(unsigned p=0;p<enhanced.size();++p)if(enhanced[p]!=baseline[p]){const auto x=p%width,y=p/width;const bool corner=y==178||y==185||y==188||y==195;
@@ -85,7 +85,7 @@ void freshTimer(const fs::path& pack,const fs::path& root){
             check(shown->enhancedClock(1).lap.approximate,"Constructed uncertain presentation lost its approximation marker");image(root/"approximate.ppm",shown->renderLive(1,false,false));synthetic.enhancedClock=retained;captured=true;
         }
     }
-    check(captured&&viewMask==15&&recoveryChecks,"Fresh HUD proof omitted views or native recovery");shown->quitLive();original->quitLive();auto a=std::make_unique<NativeMemory>(),b=std::make_unique<NativeMemory>();shown->copyLiveExit(*a);original->copyLiveExit(*b);check(*a==*b,"HUD queries/settings changed full native memory/RNG");
+    check(captured&&viewMask==31&&recoveryChecks,"Fresh HUD proof omitted views or native recovery");shown->quitLive();original->quitLive();auto a=std::make_unique<NativeMemory>(),b=std::make_unique<NativeMemory>();shown->copyLiveExit(*a);original->copyLiveExit(*b);check(*a==*b,"HUD queries/settings changed full native memory/RNG");
 }
 void completed(const NativeMemory& captured,const std::vector<std::uint8_t>& payload,const std::vector<replay::ReplayInput>& plan,const fs::path& root){
     auto shown=std::make_unique<RaceScene>(),baseline=std::make_unique<RaceScene>();shown->loadNativeState(captured,payload,{});baseline->loadNativeState(captured,payload,{});shown->setGhostTimingCategory(TimingCategory::Enhanced);

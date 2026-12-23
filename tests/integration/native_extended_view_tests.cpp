@@ -28,7 +28,7 @@ void compareArtwork(const std::vector<std::uint32_t>& original,const std::vector
 void compareWidescreen(const std::vector<std::uint32_t>& original,const std::vector<std::uint32_t>& wide,
     const RaceRenderAssets& assets,const CockpitFrame& cockpit,const NativeWheelSprites& sprites,
     const NativeWheelSpriteFrame& placements,const scr::WheelAnimationState& animation){
-    require(wide.size()==432*200||wide.size()==864*200,"Wide canvas dimensions differ");
+    require(wide.size()==432*200||wide.size()==576*200||wide.size()==864*200,"Wide canvas dimensions differ");
     const unsigned width=unsigned(wide.size()/200),offset=(width-320)/2;
     std::vector<std::uint32_t> dynamic(320*200,transparentPixel);
     composeCockpit(assets,cockpit,dynamic,true,false);composeNativeWheelSprites(sprites,placements,animation,dynamic);
@@ -47,9 +47,9 @@ void upperFrameTests(const RaceRenderAssets& assets,const CockpitFrame& cockpit,
     std::array<std::uint32_t,16> black{};
     require(upperFrameOpacity(0)==4&&upperFrameOpacity(80)==4&&upperFrameOpacity(100)==16,"Upper-frame opacity does not match the agreed range");
     for(unsigned y=1;y<200;++y)require(upperFrameOpacity(y)>=upperFrameOpacity(y-1),"Upper frame becomes transparent again near the wheels");
-    for(unsigned width:{432u,864u}){
+    for(unsigned width:{432u,576u,864u}){
         const auto rgbCage=cageLayer(assets,cockpit,width),indexedCage=cageLayer(indexed,cockpit,width);
-        const auto& frame=width==432?assets.widescreenFrame:assets.ultrawideFrame;
+        const auto& frame=assets.wideFrame(width*200);
         for(unsigned source:{0u,7u,9u,13u,15u}){
             std::vector<std::uint32_t> rgb(width*200,assets.palette[source]),indices(width*200,source);
             compositeUpperFrame(assets,rgbCage,rgb);compositeUpperFrame(indexed,indexedCage,indices,true);
@@ -152,6 +152,7 @@ int main(int argc,char** argv)try{
     const std::filesystem::path pack=argv[1],output=argv[2];std::filesystem::create_directories(output);
     maskTests();CameraViewSettings extended;extended.view=NativeView::Extended;
     CameraViewSettings widescreen;widescreen.view=NativeView::Widescreen;
+    CameraViewSettings cinema;cinema.view=NativeView::Cinema;
     CameraViewSettings ultrawide;ultrawide.view=NativeView::Ultrawide;
     unsigned queries=0,cornerChanges=0,variants=0,maskPixels=0,lowerWorldPixels=0,outerWorldPixels=0;
     for(unsigned track=0;track<8;++track){
@@ -161,6 +162,8 @@ int main(int argc,char** argv)try{
         const auto sprites=decodeNativeWheelSprites(seed.memory->data(),seed.memory->size());
         for(unsigned y=0;y<200;++y)for(unsigned x=0;x<432;++x)
             require(assets.ultrawideFrame[y*864+216+x]==assets.widescreenFrame[y*432+x],"32:9 modified the established 16:9 frame artwork");
+        for(unsigned y=0;y<200;++y)for(unsigned x=0;x<576;++x)
+            require(assets.ultrawideFrame[y*864+144+x]==assets.cinemaFrame[y*576+x],"21:9 modified the established frame artwork");
         scr::TrigTable trig{};for(unsigned i=0;i<trig.size();++i)trig[i]=std::uint16_t((unsigned((*seed.memory)[0x1ca42+2*i])<<8)|(*seed.memory)[0x1ca43+2*i]);
         if(track==0){upperFrameTests(assets,viewed.frames().back().cockpit,output);roofMaskTests(assets,viewed.frames().back().cockpit);variants=assemblyVariants(assets,sprites,viewed.frames().back());maskPixels=unsigned(std::count(assets.exteriorMask.begin(),assets.exteriorMask.end(),1));}
         for(unsigned tick=0;tick<160&&!control.liveTerminal();++tick){
@@ -176,7 +179,10 @@ int main(int argc,char** argv)try{
                 const auto ultra=viewed.renderLive(0,false,false,NativeView::Ultrawide);
                 compareWidescreen(image,ultra,assets,exact.cockpit,sprites,exact.wheelSprites,exact.wheelTimeline[0]);
                 require(viewed.renderLive(0,false,false,NativeView::Ultrawide)==ultra,"Ultrawide is not deterministic");
-                if(tick==128){upperCapture(viewed,assets,NativeView::Widescreen);upperCapture(viewed,assets,NativeView::Ultrawide);}
+                const auto cinemaImage=viewed.renderLive(0,false,false,NativeView::Cinema);
+                require(cinemaImage.size()==576*200&&viewed.renderLive(0,false,false,NativeView::Cinema)==cinemaImage,"21:9 dimensions or determinism differ");
+                compareWidescreen(image,cinemaImage,assets,exact.cockpit,sprites,exact.wheelSprites,exact.wheelTimeline[0]);
+                if(tick==128)for(auto view:{NativeView::Widescreen,NativeView::Cinema,NativeView::Ultrawide})upperCapture(viewed,assets,view);
                 for(unsigned y=0;y<200;++y)for(unsigned x=0;x<864;++x)if(x<216||x>=648)
                     if(assets.ultrawideFrame[y*864+x]==transparentFrameIndex&&ultra[y*864+x]!=assets.palette[0])++outerWorldPixels;
                 for(unsigned y=144;y<200;++y)for(unsigned x=0;x<432;++x)
@@ -196,6 +202,11 @@ int main(int argc,char** argv)try{
                 const auto wideMidpoint=viewed.renderView(0.5,widescreen);
                 compareWidescreen(midpoint,wideMidpoint,assets,visual.cockpit,sprites,placements,from.wheelTimeline[interpolated?3:0]);
                 require(viewed.renderView(0.5,widescreen)==wideMidpoint,"Widescreen interpolation is not deterministic");
+                const auto cinemaMidpoint=viewed.renderView(0.5,cinema);
+                compareWidescreen(midpoint,cinemaMidpoint,assets,visual.cockpit,sprites,placements,from.wheelTimeline[interpolated?3:0]);
+                require(viewed.renderLiveMessage(0x4c,2,0.5,true,NativeView::Cinema).size()==576*200,"21:9 pause panel changed dimensions");
+                require(viewed.captureLiveIndices(true,NativeView::Cinema).size()==576*200,"21:9 end-message fade capture failed");
+                require(viewed.renderView(0.5,cinema)==cinemaMidpoint,"21:9 pause or fade changed interpolation");
                 const auto ultraMidpoint=viewed.renderView(0.5,ultrawide);
                 compareWidescreen(midpoint,ultraMidpoint,assets,visual.cockpit,sprites,placements,from.wheelTimeline[interpolated?3:0]);
                 require(viewed.renderView(0.5,ultrawide)==ultraMidpoint,"Ultrawide interpolation is not deterministic");

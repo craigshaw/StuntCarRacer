@@ -84,7 +84,7 @@ void player(const std::filesystem::path& pack,const std::filesystem::path& root,
     WindowsGameDisplay display;NativeDisplaySettings menu;std::filesystem::create_directories(output/"frames");unsigned imageIndex=0;
     for(unsigned tick=0;tick<250;++tick){
         drive(*game,plan.at(tick));baseline->stepLive(plan[tick].controls,plan[tick].quit);
-        if(tick%12==0)for(auto view:{NativeView::Original,NativeView::Extended,NativeView::Widescreen,NativeView::Ultrawide})for(bool smooth:{false,true}){
+        if(tick%12==0)for(auto view:{NativeView::Original,NativeView::Extended,NativeView::Widescreen,NativeView::Cinema,NativeView::Ultrawide})for(bool smooth:{false,true}){
             game->setPracticeGhostVisible(true);const auto shown=game->render(smooth,false,view);const auto before=game->race().lapGhostPlayback(1);
             game->setPracticeGhostVisible(false);const auto hidden=game->render(smooth,false,view);
             game->setPracticeGhostVisible(true);require(game->render(smooth,false,view)==shown,"Re-enabling the ghost changed its playback position");
@@ -93,7 +93,7 @@ void player(const std::filesystem::path& pack,const std::filesystem::path& root,
         }
         if(tick>=35&&tick<155){const auto name=std::to_string(10000+imageIndex++).substr(1);image(*game,display,menu,output/"frames"/(name+".ppm"),864,480);}
     }
-    require(counts.visibleQueries&&counts.viewMask==15,"Ghost was not visible through all four player apertures");
+    require(counts.visibleQueries&&counts.viewMask==31,"Ghost was not visible through all five race views");
     NativeDisplaySettings settings;settings.openSettings();for(unsigned n=0;n<7;++n)tap(settings,2);image(*game,display,settings,output/"settings.ppm");
     const auto bestTime=game->practiceGhostTime();menu.setPracticeGhostContext(true,std::wstring(bestTime.begin(),bestTime.end()),true);
     menu.openGameMenu(NativeRaceMenu::Practice);const auto paused=game->render(true,true,NativeView::Widescreen);require(game->render(true,true,NativeView::Widescreen)==paused,"Paused ghost advanced");

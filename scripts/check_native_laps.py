@@ -94,7 +94,7 @@ def main():
     if not checks['captured_regression_run'] or checks['earned_completed_laps'] != 3 or not checks['authored_competitive_completed_laps']:
         raise RuntimeError('Lap recording verification omitted complete Practice or competitive laps')
     player = json.loads((NATIVE_BUILD / 'test-output/Release/native_practice_ghost_tests/results.json').read_text())
-    if player['view_mask'] != 15 or not player['visible_player_queries'] or not player['simulation_and_rng_unchanged']:
+    if player['view_mask'] != 31 or not player['visible_player_queries'] or not player['simulation_and_rng_unchanged']:
         raise RuntimeError('Saved player ghost acceptance omitted visibility or isolation')
     hall = json.loads((NATIVE_BUILD / 'test-output/Release/native_hall_completion_tests/results.json').read_text())
     challenges = json.loads((NATIVE_BUILD / 'test-output/Release/native_hall_challenge_tests/results.json').read_text())

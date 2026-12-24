@@ -891,6 +891,112 @@ def run(viewer, pack, folder):
         press(0x0d)
         assert draft.read_text() == whole
 
+        # Capture the first fit for a precise round-trip check.
+        press(0x1b)
+        send(0x000f)
+        drag_cells((15, 12), (15, 3))
+        drag_cells((15, 8), (12, 8))
+        press(0x0d)
+        press(0x0d)
+        first_fit = draft.read_text()
+        assert 'to-grid DDrRSSSrllrSRSS\n' in first_fit
+        press(0x1b)
+        press(ord('Z'))
+        press(0x0d)
+        assert draft.read_text() == whole
+
+        # Pull the existing straight twice, in a single reverse selection.
+        # The first drag creates M9. The next must use the new road at O7,
+        # while keeping M9 and O12. An interrupted drag preserves the fit.
+        press(0x1b)
+        send(0x000f)
+        drag_cells((15, 12), (15, 3))
+        drag_cells((15, 8), (12, 8))
+        select_cell(14, 11)
+        select_cell(14, 6)
+        drag_cells((15, 3), (10, 5))  # The join is fixed.
+        send(0x201, 1, cell_at(14, 6))
+        send(0x200, 1, cell_at(12, 6))
+        send(0x000f)
+        press(0x0d)  # Cannot apply a drag in progress.
+        send(0x202, 0, cell_at(12, 6))
+        send(0x000f)
+        send(0x201, 1, cell_at(12, 8))
+        send(0x200, 1, cell_at(11, 8))
+        send(0x215)  # WM_CAPTURECHANGED
+        send(0x202, 0, cell_at(11, 8))
+        press(0x0d)  # Apply all changes together.
+        assert draft.read_text() == whole
+        press(0x0d)
+        shaped = draft.read_text()
+        assert 'to-grid DDrRSrlSSlrSRSS\n' in shaped and '\nbank ' in shaped
+        press(0x1b)
+        press(ord('Z'))
+        press(0x0d)
+        assert draft.read_text() == whole
+        # Returning a point to its original square must reproduce the
+        # previous grade exactly, even after changing the number of pieces.
+        press(0x1b)
+        send(0x000f)
+        drag_cells((15, 8), (12, 8))
+        select_cell(14, 11)
+        drag_cells((14, 6), (12, 6))
+        drag_cells((12, 6), (14, 6))
+        press(0x0d)
+        press(0x0d)
+        assert draft.read_text() == first_fit
+        press(0x1b)
+        press(ord('Z'))
+        press(ord('V'))
+        send(0x000f)
+        drag_cells((15, 8), (12, 8))
+        select_cell(14, 11)
+        drag_cells((14, 6), (12, 6))
+        press(0x0d)
+        press(ord('Z'))
+        press(ord('Y'))
+        press(0x0d)
+        assert draft.read_text() == shaped
+
+        # Start from that saved road. With O12 pinned M8 cannot reach
+        # N8. Removing it makes N8 available. Undo and cancel are local.
+        press(0x1b)
+        press(ord('V'))
+        send(0x000f)
+        for point in ((14, 4), (14, 11), (12, 7)):
+            select_cell(*point)
+        drag_cells((12, 7), (13, 7))
+        press(0x0d)  # No valid reshape yet.
+        drag_cells((12, 7), (11, 7))
+        click(450, bounds.bottom - 50)  # Step back to all three points.
+        send(0x000f)
+        send(0x204, 0, cell_at(14, 11))
+        press(ord('Z'))  # Restore O12 and check it still blocks N8.
+        drag_cells((12, 7), (13, 7))
+        press(0x0d)
+        send(0x204, 0, cell_at(14, 11))
+        drag_cells((12, 7), (13, 7))
+        press(0x1b)
+        press(0x0d)
+        assert draft.read_text() == shaped
+        press(0x1b)
+        press(ord('V'))
+        send(0x000f)
+        select_cell(14, 4)
+        select_cell(14, 11)
+        send(0x204, 0, cell_at(14, 11))
+        drag_cells((12, 7), (13, 7))
+        drag_cells((13, 7), (6, 7))  # Invalid drop preserves N8.
+        press(0x0d)
+        assert draft.read_text() == shaped
+        press(0x0d)
+        assert 'to-grid DDrRSRLlrSSSSRSS\n' in draft.read_text()
+        press(0x1b)
+        press(ord('Z'))
+        press(ord('Z'))
+        press(0x0d)
+        assert draft.read_text() == whole
+
         # Draw uses a larger grid. Drag P4-M7-M10-P13, including a
         # backtrack and a pause halfway through the line.
         draw_cell = min(bounds.right - 416, bounds.bottom - 176) // 16

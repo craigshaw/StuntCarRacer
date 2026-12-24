@@ -955,7 +955,7 @@ LittleRampDraft moveRoad(const LittleRampDraft& source,const LittleRampMap& map,
 }
 
 LittleRampDraft reshapeStretch(const LittleRampDraft& source,const LittleRampMap& map,const ElevationStretch& stretch,
-                               const RoadMove& move,std::optional<unsigned> grip){
+                               const RoadMove& move,std::optional<unsigned> grip,const std::vector<GridCell>& controls){
     ElevationStretch changed(move.first,move.layout);
     changed.extend(move.last);
     auto draft=prepareRoad(source,move.run,move.layout,&changed);
@@ -975,7 +975,8 @@ LittleRampDraft reshapeStretch(const LittleRampDraft& source,const LittleRampMap
         return a.cell==b.cell&&a.properties==b.properties;
     };
     // Keep every sample on the common prefix and suffix. Resample just
-    // the changed road, splitting it at the grip for a point edit.
+    // the changed road. Split the grade at the grip and each held point
+    // so a longer bend cannot slide a hill away from its control.
     unsigned left=0,right=0;
     const auto common=std::min(before.size(),after.size());
     while(left<common&&same(before[left],after[left]))++left;
@@ -991,33 +992,44 @@ LittleRampDraft reshapeStretch(const LittleRampDraft& source,const LittleRampMap
         }
     };
     std::vector<double> samples;
-    unsigned pivot=0,handleAt=0,length=0;
+    struct Anchor {GridCell cell;unsigned sample;};
+    std::vector<Anchor> anchors;
     for(unsigned i=left;i<before.size()-right;++i){
         const auto c=before[i].cell;
         const auto s=map.at(c.column,c.row).value();
         if(!stretch.contains(s))throw std::logic_error("Road changed outside the selected stretch");
         const auto& profile=map.pieces[s].profile;
-        if(s==grip)pivot=unsigned(samples.size())+centrePoint(s);
+        if(s==grip||std::find(controls.begin(),controls.end(),c)!=controls.end())
+            anchors.push_back({s==grip?*target:c,unsigned(samples.size())+centrePoint(s)});
         samples.insert(samples.end(),profile.begin(),profile.end()-1);
         if(i+1==before.size()-right)samples.push_back(profile.back());
     }
-    for(unsigned i=left;i<after.size()-right;++i){
-        if(target==after[i].cell)handleAt=length+centrePoint(after[i].id);
-        length+=lastPoint(after[i].id);
-    }
-    if(!length||samples.empty())throw std::logic_error("No road to reshape");
-    const auto end=unsigned(samples.size()-1);
-    if(!pivot||!handleAt){pivot=end;handleAt=length;}
+    if(samples.empty()||left+right>=after.size())throw std::logic_error("No road to reshape");
     for(unsigned i=0;i<left;++i){
         const auto c=after[i].cell;
         appendPiece(map.at(c.column,c.row).value(),after[i].id);
     }
-    for(unsigned p=0;p<length;++p){
-        const unsigned divisor=p<handleAt?handleAt:length-handleAt;
-        const unsigned scaled=p<handleAt?p*pivot:(p-handleAt)*(end-pivot);
-        const unsigned k=(p<handleAt?0:pivot)+scaled/divisor;
-        heights.push_back(interpolate(samples[k],samples[k+1],scaled%divisor,divisor));
+    unsigned sourceAt=0,destAt=0,length=0;
+    const auto fitTo=[&](unsigned sourceEnd,unsigned destEnd){
+        const auto count=destEnd-destAt;
+        for(unsigned p=0;p<count;++p){
+            const auto scaled=p*(sourceEnd-sourceAt);
+            const auto k=sourceAt+scaled/count;
+            heights.push_back(interpolate(samples[k],samples[k+1],scaled%count,count));
+        }
+        sourceAt=sourceEnd;
+        destAt=destEnd;
+    };
+    auto anchor=anchors.begin();
+    for(unsigned i=left;i<after.size()-right;++i){
+        if(anchor!=anchors.end()&&anchor->cell==after[i].cell){
+            fitTo(anchor->sample,length+centrePoint(after[i].id));
+            ++anchor;
+        }
+        length+=lastPoint(after[i].id);
     }
+    if(anchor!=anchors.end())throw std::logic_error("Road lost a control point");
+    fitTo(unsigned(samples.size()-1),length);
     for(unsigned i=unsigned(after.size())-right;i<after.size();++i){
         const auto c=after[i].cell;
         appendPiece(map.at(c.column,c.row).value(),after[i].id);

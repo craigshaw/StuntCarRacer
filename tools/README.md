@@ -124,23 +124,25 @@ the centre height profile and keeps the bank.
 
 #### Reshape a stretch
 
-1. Drag along the road to select a stretch. On the original layout, try
-   **P4** to **P13**. Release the mouse. The two gold squares stay fixed.
-2. Drag **P9** left to **M9**. The road bends through the white control point.
-   The grey line shows the old route. Drag the point again to adjust.
-3. **Apply shape** (**Enter**) accepts the preview. **Esc** or right-click
-   cancels it. Use **Z** and **Y** to undo and redo. **Test Drive** saves
-   and drives the new route.
+1. Select a stretch. On the original layout, try **P4** to **P13**.
+   Choose **Reshape road** (**V**) or drag **P9** straight out to **M9**.
+2. Click anywhere between the gold squares to add a white control point,
+   or drag directly from the gold road. Blue dots show possible destinations.
+   Drag **O7** to **M7** after the first move. **M9** and both ends stay put.
+   The map and 3D preview update together. Grey shows the original route.
+3. Right-click a point to release it without changing the road. **Step back**
+   (**Z** or **Backspace**) undoes one change. Dropping on red leaves the
+   last shape intact. **Esc** cancels the entire reshape.
+4. **Apply shape** (**Enter**) keeps all changes as one edit. The white
+   points disappear and the stretch stays selected. **Z** undoes the
+   whole reshape and **Y** redoes it. **Test Drive** saves and drives it.
 
-Choose **Reshape road** (**V**) to see available positions first. Grab any
-piece between the squares or click a blue dot to position the white point.
-The road can swing past the point to line up with the next turn. Partially
-selected banked bends and drops stay fixed. Red means the editor found no
-route there. Try including the entire bend if you need more room.
-The grid, jump and all road outside the selection stay fixed. Each edit
-reshapes one point. Apply it before pulling another. The new road follows
-the old elevation profile stretched to fit.
-New bends bank automatically. **Test Jump** still uses the underlying corner layout.
+You can also click a point and then a blue dot. The road may swing past
+a point to line up with the next turn. The grid, jump, partly selected
+banked bends and drops, and all road outside the selection stay fixed.
+Try including a whole bend or releasing a nearby point for more room.
+The grade stretches between controls and new bends bank automatically.
+**Test Jump** still uses the underlying corner layout.
 
 To slide an entire section instead, choose **Move stretch** inside **Reshape
 road** before previewing a shape. This allows the surrounding road to move to

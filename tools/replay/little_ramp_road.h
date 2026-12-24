@@ -62,7 +62,8 @@ LittleRampDraft moveRoad(const LittleRampDraft&,const LittleRampMap&,const RoadM
 std::vector<RoadMove> pointMoves(const LittleRampMap&,const ElevationStretch&,unsigned grip,
                                  const std::vector<GridCell>& controls={});
 LittleRampDraft reshapeStretch(const LittleRampDraft&,const LittleRampMap&,const ElevationStretch&,
-                               const RoadMove&,std::optional<unsigned> grip={});
+                               const RoadMove&,std::optional<unsigned> grip={},
+                               const std::vector<GridCell>& controls={});
 
 // A stroke is independent of the draft until both ends can be joined.
 void extendStroke(std::vector<GridCell>&,GridCell);

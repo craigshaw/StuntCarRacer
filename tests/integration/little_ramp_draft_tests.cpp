@@ -831,6 +831,38 @@ void localRoadEdits(const fs::path& pack,const fs::path& out){
     const auto lower=pull(stock,{9,15},{6,15},{3,15},{6,12});
     check(lower==pull(stock,{3,15},{6,15},{9,15},{6,12}),"Point edit depends on selection direction");
     const auto both=pull(lower,{15,3},{15,8},{15,12},{12,8});
+    // A second point lengthens the approach to an existing hill. Only
+    // the road between the held points should stretch, in either direction.
+    auto graded=lower;
+    graded.setHeight(5,4,31.625);
+    graded.setHeight(3,4,23.25);
+    const auto firstFit=pull(graded,{15,3},{15,8},{15,12},{12,8});
+    const auto refine=[&](const LittleRampDraft& source,GridCell grip,GridCell target){
+        const auto world=buildLittleRampDraft(pack,source);
+        LittleRampMap shape(*world.memory,source.layout);
+        ElevationStretch selection(shape.at(15,12).value(),shape.layout);
+        selection.extend(shape.at(15,3).value());
+        const auto piece=shape.at(grip.column,grip.row).value();
+        const std::vector<GridCell> fixed{{12,8},{14,11},grip};
+        const auto choices=pointMoves(shape,selection,piece,fixed);
+        for(const auto& m:choices)if(m.offset==GridCell{target.column-grip.column,target.row-grip.row}){
+            auto result=reshapeStretch(source,shape,selection,m,piece,fixed);
+            ElevationStretch shown(m.last,result.layout);
+            shown.extend(m.first);
+            const auto changed=verify(world,shape,selection,result,shown);
+            const auto centre=[](const LittleRampMap& map,GridCell cell){
+                const auto id=map.at(cell.column,cell.row).value();
+                return map.pieces[id].profile[centrePoint(id)];
+            };
+            for(auto cell:fixed)
+                check(centre(shape,cell)==centre(changed,cell==grip?target:cell),"Refining a bend shifted a control's height");
+            return result;
+        }
+        throw std::runtime_error("Missing destination for second point");
+    };
+    const auto secondFit=refine(firstFit,{14,6},{12,6});
+    const auto backAgain=refine(secondFit,{12,6},{14,6});
+    check(firstFit.layout==backAgain.layout,"Moving the second point back missed the first route");
     check((both.layout.road->details&(LowerBank|TopBank|RightBank))==(LowerBank|TopBank|RightBank),
           "Reshaping both sides discarded an original bend");
     auto restored=both;restoreRoad(restored);

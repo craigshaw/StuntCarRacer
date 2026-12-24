@@ -64,18 +64,21 @@ def run(viewer, pack, folder):
             'little-ramp-v1', f'crest-steps {crest}', f'landing-steps {landing}']
         assert len(list(drives.glob('*-controls.csv'))) == attempts, 'Expected a fresh Practice run'
 
-    def check_jump(previous):
+    def check_jump(previous, shortened=0, ticks=273, segment=31):
         created = set(drives.glob('*-native.csv')) - previous
         assert len(created) == 1, 'Expected one new approach recording'
         with created.pop().open(newline='') as stream:
             rows = list(csv.DictReader(stream))
         # A hidden viewer never has foreground input. The trace ends at handoff.
-        assert len(rows) == 273 and rows[-1]['segment'] == '31'
+        assert (len(rows), rows[-1]['segment']) == (ticks, str(segment))
         assert int(rows[-1]['speed']) > 15000 and rows[-1]['off_track'] == '0'
         assert rows[-1]['restarts'] == '0' and rows[-1]['lap_counter'] == '1'
         recording = Path(__file__).parents[1] / 'replays/laps/little-ramp-raised.csv'
         with recording.open(newline='') as stream:
-            expected = list(csv.DictReader(stream))[:len(rows)]
+            expected = list(csv.DictReader(stream))
+        if shortened:
+            del expected[202 - 8 * shortened:202]
+        expected = expected[:len(rows)]
         assert [row['controls'] for row in rows] == [row['controls'] for row in expected]
         return rows
 
@@ -122,6 +125,31 @@ def run(viewer, pack, folder):
             send(0x202, 0, cell_at(*end))
             send(0x000f)
 
+        def test_section(launch, segment=None, return_key=0x1b):
+            saved = draft.read_bytes()
+            before = set(drives.glob('*-native.csv'))
+            launch()
+            send(0x000f)
+            traces = set(drives.glob('*-native.csv')) - before
+            assert len(traces) == 1, 'Expected a single section run'
+            trace = traces.pop()
+            with trace.open(newline='') as stream:
+                rows = list(csv.DictReader(stream))
+            handoff = rows[-1]
+            if segment is not None:
+                assert int(handoff['segment']) == segment, handoff
+            assert 0 < int(handoff['speed']) < 32768 and handoff['off_track'] == '0'
+            assert handoff['restarts'] == '0' and handoff['damage'] == '0'
+            assert draft.read_bytes() == saved
+            before.add(trace)
+            press(ord('R'))
+            retry = set(drives.glob('*-native.csv')) - before
+            assert len(retry) == 1 and retry.pop().read_bytes() == trace.read_bytes()
+            press(return_key)
+            send(0x000f)
+            assert draft.read_bytes() == saved, 'Test Section saved the draft'
+            return rows
+
         # Hover and click at both ends of the ramp profiles. The marker
         # must stay on solid road and these graphs must remain read-only.
         for ramp in ((6, 7), (8, 5)):
@@ -163,6 +191,9 @@ def run(viewer, pack, folder):
         select_cell(0, 0)  # Empty cell preserves the selection.
         press(0x27)
         select_cell(7, 6)  # H7 jump gap, read-only
+        before = set(drives.glob('*-native.csv'))
+        press(ord('T'))
+        assert set(drives.glob('*-native.csv')) == before
         press(0x27)
         click(360, bounds.bottom - 157)
         previous = set(drives.glob('*-native.csv'))
@@ -322,6 +353,7 @@ def run(viewer, pack, folder):
         press(ord('R'))  # Clear the stretch, keeping both diagonals
         outside = ['point 32 1 -20', 'point 38 10 -12']
         drag_profile(20, 0, -10, 6, 15, last=40, shift=True)  # One hill across all five pieces
+        test_section(lambda: click(320, bounds.bottom - 50), segment=15)
         press(0x0d)
         assert draft.read_text().splitlines() == diagonal[:3] + [
             'point 19 1 6', 'point 20 1 12', 'point 20 5 15', 'point 21 1 12', 'point 22 1 6'] + outside
@@ -332,6 +364,7 @@ def run(viewer, pack, folder):
         drag_profile(24, 0, 10, last=40)
         drag_profile(21, 6, 11, 13, last=40)  # Move by 7 from 6.25, keeping the fractional part
         drag_profile(16, 0, 4, 7, last=40)
+        test_section(lambda: press(ord('T')), segment=15, return_key=ord('E'))
         press(0x0d)
         precise = ['little-ramp-v6'] + diagonal[1:3]
         climb = ['point 19 1 5', 'point 20 1 10', 'point 20 4 13.25', 'point 21 1 7']
@@ -695,6 +728,502 @@ def run(viewer, pack, folder):
         assert 'auto 1 ' in draft.read_text()
         press(0x1b)
         press(ord('Z'))
+        press(0x0d)
+        assert draft.read_text() == whole
+
+        # Move the bottom straight while sitting on D16, one of the
+        # omitted cells. Its successor is now D15, still piece 25.
+        press(0x1b)
+        send(0x000f)
+        select_cell(3, 15)
+        click(100, top - 20)
+        send(0x000f)
+        press(ord('G'))
+        send(0x000f)
+        assert height_field(0) == '89.5' and height_field(1) == '90.5'
+        press(0x1b)
+        press(0x0d)
+        moved = draft.read_text()
+        assert moved.splitlines() == ['little-ramp-v9'] + whole.splitlines()[1:3] + ['bottom-row 15'] + whole.splitlines()[3:]
+        press(ord('R'))
+        press(0x1b)
+        press(ord('Z'))
+        press(0x0d)
+        assert draft.read_text() == whole
+        press(0x1b)
+        press(ord('Y'))
+        send(0x000f)
+        drag_cells((10, 14), (3, 14))  # K15 to D15, eight pieces
+        press(ord('G'))
+        send(0x000f)
+        assert height_field(0) == '81.5' and height_field(1) == '90.5'
+        height_field(1, '89.5')
+        press(0x0d)
+        previous = set(drives.glob('*-native.csv'))
+        press(ord('J'))
+        check_jump(previous, shortened=1, ticks=253, segment=28)
+        assert 'point 25 1 48.5\n' in draft.read_text()
+        press(0x1b)
+        press(ord('Z'))
+        press(ord('M'))
+        press(0x0d)
+        assert draft.read_text() == whole
+        # The handles sit in the empty squares outside the three bends.
+        # Preview two valid positions before dropping outside the targets,
+        # then cancel a second drag. Neither may create an undo entry.
+        press(0x1b)
+        send(0x000f)
+        for cancel in (False, True):
+            send(0x200, 0, cell_at(15, 15))
+            send(0x000f)
+            send(0x201, 1, cell_at(15, 15))
+            for cell_pos in [(15, 14), (14, 14)]:
+                send(0x200, 1, cell_at(*cell_pos))
+                send(0x000f)
+                assert draft.read_text() == whole
+            if cancel:
+                press(0x1b)
+            send(0x202, 0, cell_at(14, 14) if cancel else cell_at(13, 13))
+        press(0x0d)
+        assert draft.read_text() == whole
+
+        # Move each bend. Save and restart on the new grid, then return
+        # to the same handle. Undo/redo keeps the entire grade intact.
+        for start, end, row, column, ticks, segment in [
+                ((0, 15), (2, 13), 14, 'P', 233, 25),
+                ((15, 0), (13, 2), 16, 'N', 258, 27),
+                ((15, 15), (14, 14), 15, 'O', 246, 26),
+                ((15, 0), (14, 1), 16, 'O', 266, 29)]:
+            press(0x1b)
+            send(0x000f)
+            drag_cells(start, end)
+            press(0x0d)
+            saved = ['little-ramp-v10'] + whole.splitlines()[1:3] + [
+                f'bottom-row {row}', f'right-column {column}'] + whole.splitlines()[3:]
+            assert draft.read_text().splitlines() == saved
+            press(ord('R'))
+            press(0x1b)
+            press(ord('Z'))
+            press(0x0d)
+            assert draft.read_text() == whole
+            press(0x1b)
+            press(ord('Y'))
+            previous = set(drives.glob('*-native.csv'))
+            press(ord('J'))
+            check_jump(previous, shortened=16 - row + ord('P') - ord(column), ticks=ticks, segment=segment)
+            assert draft.read_text().splitlines() == saved
+            press(0x1b)
+            send(0x000f)
+            drag_cells(end, start)
+            press(0x0d)
+            assert draft.read_text() == whole
+        # A second drag pulls one control point with the ends held fixed.
+        # Esc also works while holding the mouse.
+        press(0x1b)
+        send(0x000f)
+        drag_cells((9, 15), (3, 15))
+        press(ord('G'))
+        send(0x000f)
+        fixed_heights = height_field(0), height_field(1)
+        press(0x1b)
+        send(0x000f)
+        send(0x201, 1, cell_at(6, 15))
+        send(0x200, 1, cell_at(6, 12))
+        send(0x000f)
+        press(0x1b)
+        send(0x202, 0, cell_at(6, 12))
+        send(0x000f)
+        drag_cells((6, 15), (6, 12))
+        assert draft.read_text() == whole
+        press(0x0d)  # Apply shape
+        send(0x000f)
+        press(ord('G'))
+        send(0x000f)
+        assert (height_field(0), height_field(1)) == fixed_heights
+        press(0x1b)
+        press(0x0d)  # Test drive
+        pulled = draft.read_text()
+        assert pulled.startswith('little-ramp-v13\n') and '\nbank ' in pulled
+        assert 'bottom-row 16\nright-column P\n' in pulled
+        assert 'to-jump RLlrSRrDD\n' in pulled
+        press(ord('R'))
+        press(0x1b)
+        press(ord('Z'))
+        press(0x0d)
+        assert draft.read_text() == whole
+
+        # Click the blue dot above the middle piece, then try dragging
+        # onto the jump. A rejected drop keeps the previous preview.
+        press(0x1b)
+        press(ord('V'))
+        send(0x000f)
+        select_cell(6, 12)
+        drag_cells((6, 12), (6, 7))
+        press(0x0d)
+        assert draft.read_text() == whole
+        press(0x0d)
+        assert draft.read_text() == pulled
+        press(0x1b)
+        press(ord('Z'))
+        press(ord('Y'))
+        press(0x0d)
+        assert draft.read_text() == pulled
+        press(0x1b)
+        press(ord('Z'))
+        press(ord('V'))
+        send(0x000f)
+        click(300, bounds.bottom - 50)  # Moving the whole stretch is explicit.
+        send(0x000f)
+        drag_cells((7, 15), (7, 14))
+        press(0x0d)
+        press(0x0d)
+        assert draft.read_text() == moved
+        press(0x1b)
+        press(ord('Z'))
+        press(0x0d)
+        assert draft.read_text() == whole
+
+        # Move stretch also works on a bend. The two pieces of the lower
+        # left turn move one column right. The builder inserts a straight.
+        press(0x1b)
+        send(0x000f)
+        drag_cells((1, 15), (0, 14))
+        click(440, bounds.bottom - 50)
+        send(0x000f)
+        click(300, bounds.bottom - 50)
+        send(0x000f)
+        drag_cells((0, 14), (1, 14))
+        assert draft.read_text() == whole
+        click(bounds.right - 170, 30)
+        send(0x000f)
+        press(ord('G'))
+        send(0x000f)
+        bend_heights = height_field(0), height_field(1)
+        press(0x1b)
+        press(0x0d)
+        reshaped = draft.read_text()
+        assert 'to-jump SSSSSSSRSrD\n' in reshaped
+        press(ord('R'))
+        press(0x1b)
+        press(ord('Z'))
+        press(0x0d)
+        assert draft.read_text() == whole
+        press(0x1b)
+        press(ord('Y'))
+        press(ord('G'))
+        send(0x000f)
+        assert (height_field(0), height_field(1)) == bend_heights
+        press(0x1b)
+        press(0x0d)
+        assert draft.read_text() == reshaped
+        press(0x1b)
+        press(ord('Z'))
+        press(0x0d)
+        assert draft.read_text() == whole
+
+        # Capture the first fit for a precise round-trip check.
+        press(0x1b)
+        send(0x000f)
+        drag_cells((15, 12), (15, 3))
+        drag_cells((15, 8), (12, 8))
+        press(0x0d)
+        press(0x0d)
+        first_fit = draft.read_text()
+        assert 'to-grid DDrRSSSrllrSRSS\n' in first_fit
+        press(0x1b)
+        press(ord('Z'))
+        press(0x0d)
+        assert draft.read_text() == whole
+
+        # Pull the existing straight twice, in a single reverse selection.
+        # The first drag creates M9. The next must use the new road at O7,
+        # while keeping M9 and O12. An interrupted drag preserves the fit.
+        press(0x1b)
+        send(0x000f)
+        drag_cells((15, 12), (15, 3))
+        drag_cells((15, 8), (12, 8))
+        select_cell(14, 11)
+        select_cell(14, 6)
+        drag_cells((15, 3), (10, 5))  # The join is fixed.
+        send(0x201, 1, cell_at(14, 6))
+        send(0x200, 1, cell_at(12, 6))
+        send(0x000f)
+        press(0x0d)  # Cannot apply a drag in progress.
+        send(0x202, 0, cell_at(12, 6))
+        send(0x000f)
+        send(0x201, 1, cell_at(12, 8))
+        send(0x200, 1, cell_at(11, 8))
+        send(0x215)  # WM_CAPTURECHANGED
+        send(0x202, 0, cell_at(11, 8))
+        send(0x000f)
+        # Drive the unapplied shape, then use its local history. The
+        # reverse selection must approach P4, not P13.
+        shape_trace = test_section(lambda: click(bounds.right - 340, 30))
+        press(ord('Z'))
+        drag_cells((14, 6), (12, 6))
+        press(0x0d)  # Apply all changes together.
+        assert draft.read_text() == whole
+        press(0x0d)
+        shaped = draft.read_text()
+        assert 'to-grid DDrRSrlSSlrSRSS\n' in shaped and '\nbank ' in shaped
+        press(0x1b)
+        assert test_section(lambda: press(ord('T'))) == shape_trace
+        press(ord('Z'))
+        press(0x0d)
+        assert draft.read_text() == whole
+        # Returning a point to its original square must reproduce the
+        # previous grade exactly, even after changing the number of pieces.
+        press(0x1b)
+        send(0x000f)
+        drag_cells((15, 8), (12, 8))
+        select_cell(14, 11)
+        drag_cells((14, 6), (12, 6))
+        drag_cells((12, 6), (14, 6))
+        press(0x0d)
+        press(0x0d)
+        assert draft.read_text() == first_fit
+        press(0x1b)
+        press(ord('Z'))
+        press(ord('V'))
+        send(0x000f)
+        drag_cells((15, 8), (12, 8))
+        select_cell(14, 11)
+        drag_cells((14, 6), (12, 6))
+        press(0x0d)
+        press(ord('Z'))
+        press(ord('Y'))
+        press(0x0d)
+        assert draft.read_text() == shaped
+
+        # Start from that saved road. With O12 pinned M8 cannot reach
+        # N8. Removing it makes N8 available. Undo and cancel are local.
+        press(0x1b)
+        press(ord('V'))
+        send(0x000f)
+        for point in ((14, 4), (14, 11), (12, 7)):
+            select_cell(*point)
+        drag_cells((12, 7), (13, 7))
+        press(0x0d)  # No valid reshape yet.
+        drag_cells((12, 7), (11, 7))
+        click(450, bounds.bottom - 50)  # Step back to all three points.
+        send(0x000f)
+        send(0x204, 0, cell_at(14, 11))
+        press(ord('Z'))  # Restore O12 and check it still blocks N8.
+        drag_cells((12, 7), (13, 7))
+        press(0x0d)
+        send(0x204, 0, cell_at(14, 11))
+        drag_cells((12, 7), (13, 7))
+        press(0x1b)
+        press(0x0d)
+        assert draft.read_text() == shaped
+        press(0x1b)
+        press(ord('V'))
+        send(0x000f)
+        select_cell(14, 4)
+        select_cell(14, 11)
+        send(0x204, 0, cell_at(14, 11))
+        drag_cells((12, 7), (13, 7))
+        drag_cells((13, 7), (6, 7))  # Invalid drop preserves N8.
+        press(0x0d)
+        assert draft.read_text() == shaped
+        press(0x0d)
+        assert 'to-grid DDrRSRLlrSSSSRSS\n' in draft.read_text()
+        press(0x1b)
+        press(ord('Z'))
+        press(ord('Z'))
+        press(0x0d)
+        assert draft.read_text() == whole
+
+        # Draw uses a larger grid. Drag P4-M7-M10-P13, including a
+        # backtrack and a pause halfway through the line.
+        draw_cell = min(bounds.right - 416, bounds.bottom - 176) // 16
+
+        def square(column, row):
+            return (44 + column * draw_cell + draw_cell // 2) | ((102 + row * draw_cell + draw_cell // 2) << 16)
+
+        def paint_line(*cells):
+            send(0x201, 1, square(*cells[0]))
+            for cell in cells[1:-1]:
+                send(0x200, 1, square(*cell))
+            send(0x202, 0, square(*cells[-1]))
+            send(0x000f)
+
+        press(0x1b)
+        send(0x000f)
+        click(580, bounds.bottom - 50)  # Draw road
+        send(0x000f)
+        paint_line((15, 3), (12, 6), (11, 6), (12, 6))
+        before = set(drives.glob('*-native.csv'))
+        press(ord('T'))  # No temporary drive from an unfinished stroke.
+        assert set(drives.glob('*-native.csv')) == before
+        press(0x0d)  # An unfinished line cannot be applied.
+        send(0x000f)
+        paint_line((12, 6), (12, 9), (15, 12))
+        assert draft.read_text() == whole
+        click(bounds.right - 170, 30)
+        send(0x000f)
+        press(0x0d)
+        drawn = draft.read_text()
+        assert 'to-grid DDrRSrlSSlrSRSS\n' in drawn
+        assert drawn.startswith('little-ramp-v13\n') and '\nbank ' in drawn
+        press(ord('R'))
+        press(0x1b)
+        press(ord('Z'))
+        press(0x0d)
+        assert draft.read_text() == whole
+        press(0x1b)
+        press(ord('Y'))
+        press(0x0d)
+        assert draft.read_text() == drawn
+        press(0x1b)
+        press(ord('Z'))
+        press(0x0d)  # Save the original route again before drawing.
+        assert draft.read_text() == whole
+        press(0x1b)
+        press(ord('D'))
+        send(0x000f)
+        # Pause at M10 and compare suggested finishes. Clicking P13 must
+        # produce the same road as dragging all the way to P13 above.
+        send(0x201, 1, square(15, 3))
+        for point in ((12, 6), (12, 9)):
+            send(0x200, 1, square(*point))
+            send(0x000f)
+        send(0x202, 0, square(12, 9))
+        for row in (11, 12):
+            send(0x200, 0, square(15, row))
+            send(0x000f)
+        press(0x0d)  # Hover alone cannot commit a suggested join.
+        send(0x201, 1, square(15, 12))
+        send(0x202, 0, square(15, 12))
+        send(0x000f)
+        assert draft.read_text() == whole
+        press(0x0d)
+        press(0x0d)
+        assert draft.read_text() == drawn
+        press(0x1b)
+        press(ord('Z'))
+        press(ord('D'))
+        send(0x000f)
+        # Add two fixed points on the preview and one movable point.
+        # With O12 held, M8 can move to L8 but cannot move to N8.
+        paint_line((15, 3), (12, 6), (12, 9), (15, 12))
+        for point in ((14, 4), (14, 11), (12, 7)):
+            paint_line(point, point)
+        test_section(lambda: press(ord('T')))  # Keep the drawing and all three controls.
+        paint_line((15, 3), (10, 5))  # The end square stays fixed.
+        paint_line((12, 7), (13, 7))  # Invalid drop leaves M8 in place.
+        send(0x201, 1, square(12, 7))
+        send(0x200, 1, square(11, 7))
+        send(0x000f)
+        press(0x0d)  # Cannot apply mid-drag.
+        send(0x202, 0, square(11, 7))
+        send(0x000f)
+        press(0x08)  # Restore M8, including all three control points.
+        send(0x204, 0, square(14, 11))  # Release O12 with a right-click.
+        send(0x000f)
+        paint_line((12, 7), (13, 7))
+        assert draft.read_text() == drawn
+        press(0x0d)  # Apply the whole refined drawing as one edit.
+        assert draft.read_text() == drawn
+        press(0x0d)
+        refined = draft.read_text()
+        assert 'to-grid DDrRSRLlrSSSSRSS\n' in refined and '\nbank ' in refined
+        press(0x1b)
+        press(ord('Z'))
+        press(0x0d)
+        assert draft.read_text() == whole
+        press(0x1b)
+        press(ord('D'))
+        send(0x000f)
+        paint_line((15, 12), (12, 9), (12, 6), (15, 3))
+        send(0x201, 1, square(12, 7))  # Pull the road directly, then cancel.
+        send(0x200, 1, square(11, 7))
+        send(0x000f)
+        press(0x1b)
+        send(0x202, 0, square(11, 7))
+        press(0x0d)
+        assert draft.read_text() == whole
+        press(0x1b)
+        press(ord('D'))
+        send(0x000f)
+        paint_line((15, 12), (12, 9), (12, 6), (15, 3))
+        press(0x08)  # Step back, clear, then cancel during a new stroke.
+        press(ord('C'))
+        send(0x000f)
+        send(0x201, 1, square(9, 15))
+        send(0x200, 1, square(6, 12))
+        press(0x1b)
+        send(0x202, 0, square(3, 15))
+        press(0x0d)
+        assert draft.read_text() == whole
+
+        # Cut at F16, then let the builder reconnect the four remaining
+        # straights to E10. Preview and Cancel must not write the draft.
+        press(0x1b)
+        send(0x000f)
+        select_cell(5, 15)
+        click(440, bounds.bottom - 65)
+        send(0x000f)
+        click(100, bounds.bottom - 50)  # Lay pieces
+        send(0x000f)
+        select_cell(5, 15)
+        press(0x1b)
+        press(0x0d)
+        assert draft.read_text() == whole
+        press(0x1b)
+        press(ord('B'))
+        send(0x000f)
+        select_cell(5, 15)
+        press(ord('J'))
+        send(0x000f)
+        press(0x0d)
+        assert draft.read_text() == whole
+        press(0x0d)
+        custom = draft.read_text()
+        assert custom.startswith('little-ramp-v13\n') and 'to-jump SSSSrrr\n' in custom and '\nbank ' in custom
+        press(ord('R'))
+        press(0x1b)
+        press(ord('Z'))
+        press(0x0d)
+        assert draft.read_text() == whole
+        press(0x1b)
+        press(ord('Y'))
+        previous = set(drives.glob('*-native.csv'))
+        press(ord('J'))
+        check_jump(previous)
+        assert draft.read_text() == custom
+
+        # Lay both types of straight and a bend in a second stretch.
+        press(0x1b)
+        press(ord('B'))
+        press(0x09)  # To grid
+        press(ord('C'))
+        press(ord('S'))  # Diagonal
+        press(0x27)      # Right 45
+        press(ord('S'))  # Straight
+        press(0x08)
+        send(0x000f)
+        press(ord('C'))
+        press(ord('S'))
+        press(ord('S'))
+        press(0x27)
+        send(0x000f)
+        click(bounds.right - 80, bounds.bottom - 160)  # Right 90
+        press(ord('S'))
+        press(ord('S'))
+        press(ord('J'))
+        send(0x000f)
+        click(bounds.right - 150, 30)  # Apply road
+        send(0x000f)
+        select_cell(9, 15)
+        press(0x27)  # Raise the middle of a newly laid straight.
+        press(0x0d)
+        combined = draft.read_text()
+        assert 'to-jump SSSSrrr\n' in combined and 'to-grid DDrRSS' in combined
+        assert 'to-grid DDrRSSSSSSSSSSSSRSS\n' not in combined and '\npoint 45 5 ' in combined
+        press(ord('R'))
+        press(0x1b)
+        press(ord('M'))
         press(0x0d)
         assert draft.read_text() == whole
         # Hidden windows receive no timed driving frames. Repeated key

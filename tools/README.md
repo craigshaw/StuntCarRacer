@@ -13,6 +13,11 @@ Run these from the repository root:
 | Fresh Practice | `.\scripts\start-native-race.ps1 -Track 0` | Local asset pack; no capture |
 | Recorded replay | `.\scripts\start-native-replay.ps1` | Retained capture and authored controls |
 
+For repeat Practice sessions, add `-QuickLaunch` to use the existing Release
+viewer and asset pack without building or running development checks. It works
+with `-TrackDraft`. Omit it to rebuild or import an ADF. `-SkipBuild` still
+runs the checks.
+
 The direct viewer starts paused. Drive with arrows/WASD, Space for boost, or
 XInput stick/D-pad, triggers and A/RB. Acceleration is latched until braking.
 Focus loss or controller disconnection pauses and requires explicit resume.
@@ -53,7 +58,7 @@ Copy-Item tools/replay/tracks/little-ramp-raised.txt analysis/little-ramp-protot
 .\scripts\start-native-race.ps1 -TrackDraft .\analysis\little-ramp-prototype\my-little-ramp.txt
 ```
 
-1. Click **Edit Draft** or press **E**. Click any of the 44 pieces on the
+1. Click **Edit Draft** or press **E**. Click a piece on the
    16×16 map or use **PgUp / PgDn** to follow the course. The lower panel
    shows the selected piece’s grid cell, type and elevation profile.
 2. Select a teal road piece. The graph follows the map from left
@@ -72,12 +77,151 @@ Copy-Item tools/replay/tracks/little-ramp-raised.txt analysis/little-ramp-protot
 5. Choose **Test Drive** (**Enter**) to drive the complete draft from the grid.
    **Test Jump** (**J**) gives you a rolling start about four seconds before takeoff.
    Both tests save all edits to a supplied `-TrackDraft` file.
-6. Press **R** to repeat the same test or **Esc** to return to the same
-   stretch and point. **Back** leaves the editor and discards edits since
-   the last test.
+6. **Test Section** (**T** or controller **Start**) tries the selected road
+   without saving. Press **R** to retry or **Esc** to return to the editor.
+   **Back** leaves the editor and discards edits since the last Test Drive
+   or Test Jump.
 
-For the whole road, click **J5** after the landing and **Shift-click F9**
+#### Test a section
+
+Select a piece or stretch, or finish a gold preview in **Reshape road** or
+**Draw road**. Press **T** before applying it. The car rolls towards the first
+piece in lap order, whichever way you made the selection. The runner aims
+two pieces back and uses the track's restart rules to find a safe approach.
+Tight bends can mean starting farther back. The jump gap is read-only.
+
+The header shows the starting square and your current position. Keep
+driving past the section or press **R** to retry from the same rolling
+start. **Esc**, **E** or controller **Y** returns to the same selection,
+preview, control points and undo history. Testing a section never applies
+the preview or writes to the draft.
+
+#### Draw a section
+
+In **Edit Draft**, choose **Draw road** (**D**). You can start without a
+selection. Drag from a teal road square through the grid and finish on
+another road square. On the original layout, try **P4 → M7 → M10 → P13**
+in either direction.
+
+- Watch the map and 3D preview as you drag. Gold shows the fitted road so
+  far, green shows a suggested finish and grey shows the old road. Green
+  dots mark possible joins. Release on one to finish.
+- To compare endings, release on an empty square. Hover over green dots
+  to preview each route, then click one to finish. You can also drag from
+  the white square to continue. Drag back over your line to erase it.
+  While drawing, **Backspace** or right-click removes one square. **C** clears the line.
+- **Exact match** follows every painted square. **Rounded corners** stays
+  within one square of your line. **Wider turns** allows up to two squares,
+  including where you join a fixed bend. Small blue squares show your line
+  when the fit changes it.
+- Once the road reconnects, click the gold road between the two fixed
+  squares to add a white control point. You can also drag directly from
+  the gold road. Blue dots show available destinations while you hold the
+  mouse down. The other points stay fixed as the map and 3D preview update.
+- Release on a blue dot to keep the new shape. An invalid drop leaves the
+  previous shape intact. Right-click a point to remove it without moving
+  the road. **Step back** (**Backspace** or **Z**) undoes each refinement
+  before removing squares from the original stroke.
+- Press **Enter** to apply or **Esc** to cancel. The new section stays
+  selected for elevation edits. **Z** undoes the edit and **Y** redoes it.
+  **Test Drive** drives the new route and saves it to your open draft.
+
+Keep both ends on the same side of the start line and jump. Leave room for
+turns and avoid crossing other road. The rest of the circuit stays fixed.
+The new road follows the old elevation profile stretched to fit. New bends
+bank automatically. **Test Jump** uses the underlying corner layout.
+
+Draw road, Reshape and Lay pieces raise the outside edge and lower the
+inside edge by up to 19 height units each, matching Little Ramp. The road
+rolls into and out of a bend by at most two units per sample. Short approaches
+and quick changes of direction can give a gentler bank. **Flatten** changes
+the centre height profile and keeps the bank.
+
+#### Reshape a stretch
+
+1. Select a stretch. On the original layout, try **P4** to **P13**.
+   Choose **Reshape road** (**V**) or drag **P9** straight out to **M9**.
+2. Click anywhere between the gold squares to add a white control point,
+   or drag directly from the gold road. Blue dots show possible destinations.
+   Drag **O7** to **M7** after the first move. **M9** and both ends stay put.
+   The map and 3D preview update together. Grey shows the original route.
+3. Right-click a point to release it without changing the road. **Step back**
+   (**Z** or **Backspace**) undoes one change. Dropping on red leaves the
+   last shape intact. **Esc** cancels the entire reshape.
+4. **Apply shape** (**Enter**) keeps all changes as one edit. The white
+   points disappear and the stretch stays selected. **Z** undoes the
+   whole reshape and **Y** redoes it. **Test Drive** saves and drives it.
+
+You can also click a point and then a blue dot. The road may swing past
+a point to line up with the next turn. The grid, jump, partly selected
+banked bends and drops, and all road outside the selection stay fixed.
+Try including a whole bend or releasing a nearby point for more room.
+The grade stretches between controls and new bends bank automatically.
+**Test Jump** still uses the underlying corner layout.
+
+To slide an entire section instead, choose **Move stretch** inside **Reshape
+road** before previewing a shape. This allows the surrounding road to move to
+reconnect the section, including the grid when sliding a whole side.
+
+#### Move a corner
+
+Drag a **gold handle** outside a bend to a gold outline. The map and 3D
+preview show the new road before you release. Try these moves from the
+original layout.
+
+- Drag the bottom left from **A16** to **B15** or **C14** to raise the bottom straight.
+- Drag the top right from **P1** to **O2** or **N3** to bring the right straight in.
+- Drag the bottom right from **P16** to **O15** to move both sides at once.
+  This handle can reach all six layouts.
+
+The bends reconnect automatically. The two sides can move in by at most
+two squares in total, keeping the jump fixed. Only movable handles appear.
+Road cells still select elevations. **Esc**, right-click or dropping outside
+the outlines cancels a drag. **Z** undoes the entire move and **Y** redoes it.
+**Test Drive** and **Test Jump** save the layout with the draft.
+
+**Move straight ↑** (**M** or left stick) still moves **K16** to **K15**.
+This leaves out P11, D16 and C12. The draft keeps the original piece numbers
+and all edits on omitted pieces. Each new join takes the next piece's entry
+height. Use **Restore layout** (**M** or left stick) to bring back the
+original circuit with your edits.
+
+#### Build road
+
+Press **B** or choose **Lay pieces** in **Reshape road** before previewing
+a move. Choose **To jump** to rebuild the road from
+the start line to E10, or **To grid** to rebuild from the landing ramp's
+exit back to the grid. **Tab** switches runs and discards the preview.
+The grid and the jump stay fixed.
+
+1. Click a gold piece to cut from there, **Remove last** (Backspace) to
+   remove one piece, or **Clear stretch** (**C**) to start at the first cell.
+   For a quick example on the original layout, choose **To jump** and click
+   **F16**. The suggested shortcut leaves out four pieces.
+2. The white square shows the next cell. Add a **Straight** (**↑** or **S**)
+   or turn **45°** (**← / →**). On diagonal headings the straight button
+   becomes **Diagonal**. Square-on approaches also allow **90°** bends
+   (**Shift + ← / →**). Both halves of a bend move together.
+3. Teal shows a suggested way to reconnect. Click a teal piece to accept
+   through it, or **Join road** (**J**) for the whole suggestion. Try another
+   turn if the builder cannot find a route. The circuit must fit the 16×16
+   grid and 100-piece limit, avoid overlaps and meet the exit heading.
+4. **Apply road** (**Enter**) accepts the complete preview, including any
+   teal suggestion. **Esc** cancels. The new stretch starts with a constant
+   gradient between the ends and automatically banked bends. Use the elevation tools to
+   shape it. **Undo** (**Z**) restores the previous run and its heights.
+
+Use **Test Drive** for the new circuit. **Test Jump** saves the whole draft
+but uses the underlying corner layout for its recorded drive. Its steering
+only fits those layouts. Custom roads show piece numbers in lap order.
+**Restore layout** brings back the original pieces, stored height edits
+and draggable corner handles.
+
+#### Select a stretch
+
+On the original layout, click **J5** after the landing and **Shift-click F9**
 before takeoff. All 41 road pieces share one graph with 366 points.
+The same selection on row 15 spans 38 road pieces and 339 points.
 Selections follow the road around the jump. Try **L3** to **P6** to include
 the top bend and the join between **P3** (piece 44) and **P4** (piece 1).
 Moving either end of that join moves the other. **Apply Gradient** keeps
@@ -166,12 +310,13 @@ without moving the lips. The gap at H7 stays read-only.
 On a controller, **Y** opens the editor and **LB / RB** cycle through pieces.
 Hold **Y** while pressing **LB / RB** to extend or shrink the selection.
 D-pad up/down selects points on teal pieces or the ramps elsewhere. Left/right
-adjusts height. **X** tests the jump, **A** starts a full drive and **B** goes
-back. In the cockpit, **P** pauses. Restarting with **R** reloads the draft
-file if one was supplied.
+adjusts height. **X** tests the jump, **A** starts a full drive, **Start**
+tests the section and **B** goes back. In the cockpit, **P** pauses.
+**R** retries a section from its in-memory copy. For other drives it
+reloads the draft file if one was supplied.
 
-Test Jump uses the original run-up from the grid at L16 through the join into
-E10 so the recorded steering still reaches the handoff. Later edits, including
+Test Jump follows the current layout with the original heights from the grid
+through the join into E10 so the recorded steering reaches the handoff. Later edits, including
 points inside E10 and the jump, remain active. The lap clock and recording
 include the approach.
 
@@ -190,18 +335,37 @@ decimal offsets, for example `point 27 1 18.1875`. Edits stored on pieces
 height at that point on the descent. Edits on pieces 1–6, 33, 37 and 40–44
 use `little-ramp-v8`. The 44 / 1 join saves as the entry to piece 1. Existing
 exit records at E10 and L3 keep their old numbering for compatibility.
-The runner reads v1–v8 and restores the rounded samples behind old `auto`
-rows. Earlier runners cannot open v8 drafts.
+The one-square bottom move uses `little-ramp-v9` with `bottom-row 15` after
+the two ramp settings. Other moved layouts use `little-ramp-v10` with
+`bottom-row` (14–16) and `right-column` (N–P). Restoring the original layout
+saves the earliest format that supports the remaining edits. The runner reads
+v1–v13 and restores the rounded samples behind old `auto` rows.
+Custom roads from `little-ramp-v11` onwards use `to-jump` and `to-grid` directions.
+`S` and `D` advance a straight or diagonal, `l` and `r` turn 45° and `L`
+and `R` turn 90°. Internal height keys keep the original 44 pieces separate
+from new road. These keys can differ from the displayed lap numbers.
+From `little-ramp-v12`, the `road-details` flags identify the reshaped runs
+and retained banked turns and drop. Drafts with generated banks use
+`little-ramp-v13`. Each `bank` row stores a piece key and the signed offset
+of the left edge from the centre at each sample in lap order. Old drafts
+keep their original geometry, including flat bends outside a local edit.
 With `-TrackDraft`, drive recordings go under `analysis/little-ramp-prototype/drives/`.
 Practice runner drives cannot submit player records.
 
+Each square moved shortens both repeated straights and removes one flat
+diagonal from the private Little Ramp record. The native parser rebuilds
+the grid, distances and geometry for 44, 41 or 38 pieces. Draft keys use
+the original 44 piece identities across all layouts. Test Jump trims eight
+straight-ahead inputs per square before steering into the first bend.
+
 The draft adjusts the compact height profiles used by both road edges of
-segments 33 and 35 (profiles `0x29` and `0x2a`, runtime addresses `0x1f557`
+the ramps (profiles `0x29` and `0x2a`, runtime addresses `0x1f557`
 and `0x1f563` for the supported pack). The native track builder constructs
 the road from that private copy, including the geometry for the preview.
 For elevation edits, the runner packs the active lap's profiles into the
-private native height table before race initialization. This leaves space for
-both edges of every bank even on a full-length gradient. If either edge
+private native height table before race initialization. Once the track has
+been decoded, extra edge profiles can use the packed track records in that
+private copy, stopping before the difficulty tables. If either edge
 spans more than 127 units or has fractional differences between samples,
 both use the native 16-bit height format. The editor keeps the original
 sample count. On fractional strips, wheel contact interpolates the same
@@ -211,16 +375,21 @@ ramp, the shared change tapers to zero at the lip. Both
 edges move equally to preserve banking. The distant mesh retains pins and
 shaped profiles so shallow hills and dips survive simplification. A long
 grade can use more than the original 29 distant sections. Drafts with
-elevation edits use larger drawing buffers in the same cockpit view.
+edits use larger drawing buffers in the same cockpit view. The distant road
+can leave the screen and come back into view on a later bend. Where distant
+panels overlap, the nearer road or wall hides the farther one. The driver
+and interpolated camera both check the adjoining road when a bend runs
+through the corner of a cell occupied by a different part of the lap.
 
 Build `native_replay_viewer` and `little_ramp_draft_tests` with the Windows
 Release preset and run `ctest --preset windows-release -R little_ramp -V`.
 The native test covers J5–F9 gradients, wheel contact, long climb visibility,
-the 44 / 1 join, all three bends, the jump, timed laps and crane recovery, with previews,
+the 44 / 1 join, the jump, timed laps and crane recovery across all six layouts, with previews,
 cockpit images and traces under `build/windows/test-output/Release/little_ramp_draft_tests/`.
 The Python UI test uses a disposable draft in a hidden viewer. It checks
-single pieces and stretches, shared joins, both terrain tools, dragging, undo/redo, reset, saved
-edits, the recorded approach, retry and returning to the same selection.
+single pieces and stretches, shared joins, terrain tools, corner drags, drawing,
+reshaping, road building, undo/redo, reset, saved edits, the recorded jump
+approach, temporary section drives, retries and returning to the same preview.
 
 ## Crossing estimation proof
 

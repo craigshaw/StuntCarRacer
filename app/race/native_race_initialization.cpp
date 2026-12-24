@@ -187,6 +187,7 @@ void initializeNativeRace(NativeMemory& memory,TrackProfileMode mode) {
     scr::state::opponent::initializeCoordinates(memory,scr::state::opponent::readData(memory));
     scr::state::replay::NativeReplay state(memory);
     state.physicsData.track.profileMode=mode;
+    state.progressData.track.profileMode=mode;
     NativeCockpitPresentation cockpit(memory,true);
     state.presentation=[&](auto stage,const auto& ram,const auto& events){cockpit.update(stage,ram,events);};
     state.restartStage(memory[0x1ca1b]);

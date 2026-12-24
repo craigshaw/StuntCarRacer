@@ -166,7 +166,7 @@ std::vector<AngularDepthTriangle> depthTriangles(const NearTrackDrawCommand& com
 void nearPolygon(const NearTrackDrawCommand& command,std::uint32_t color,
     std::vector<std::uint32_t>& pixels,std::vector<std::uint8_t>& coverage,
     std::vector<std::uint8_t>& highlights,const RenderCanvas& canvas,std::vector<float>* depth,
-    const std::vector<float>* depthMask,const RenderProjectionCamera& camera) {
+    const std::vector<float>* depthMask,const RenderProjectionCamera& camera,float* farDepth) {
     std::optional<std::vector<AngularDepthTriangle>> triangles;
     struct Crossing {double x{},inverseDepth{};};
     std::vector<Crossing> crossings;crossings.reserve(command.edges.size());
@@ -185,8 +185,18 @@ void nearPolygon(const NearTrackDrawCommand& command,std::uint32_t color,
             const auto& left=crossings[n];const auto& right=crossings[n+1];
             const int first=std::max(0,int(std::ceil(left.x-0.5)));
             const int last=std::min(canvas.viewportWidth()-1,int(std::ceil(right.x-0.5))-1);
+            if(first>last)continue;
+            const auto step=farDepth?(right.inverseDepth-left.inverseDepth)/(right.x-left.x):0;
             for(int x=first;x<=last;++x){
-                const auto index=canvas.viewIndex(x,y);pixels[canvas.pixelIndex(x,y)]=color;
+                const auto index=canvas.viewIndex(x,y);
+                if(farDepth){
+                    // Distant panels are single quads with depth on both
+                    // edges. Keep the native painter order at equal depth.
+                    const auto inverse=float(left.inverseDepth+(x+0.5-left.x)*step);
+                    if(inverse<farDepth[index])continue;
+                    farDepth[index]=inverse;
+                }
+                pixels[canvas.pixelIndex(x,y)]=color;
                 coverage[index]=command.surface==NearTrackSurface::opponent?4:command.surface==NearTrackSurface::road?1:2;highlights[index]=0;
                 if(depth&&(!depthMask||(*depthMask)[index]>0)){
                     const auto fraction=right.x==left.x?0:(x+0.5-left.x)/(right.x-left.x);
@@ -312,16 +322,23 @@ RenderStatistics SoftwareRenderer::drawFrame(const TrackMesh& mesh,const std::ve
     }
     if(nearTrack){
         stats.nearQueueEntries=nearTrack->queueEntries;
+        // Ghost depth can be masked and refined. Keep visibility independent
+        // of that optional pass and leave the dense foreground painter alone.
+        if(nearTrack->depthTestedFarCommands)farDepth_.assign(viewportPixels,0);
+        bool testFar=false;
         const auto drawEdge=[&](const NearTrackEdge& edge,std::uint32_t color,bool highlight){
             if(!edge.present)return;
-            line({double(edge.from.x+padding),double(edge.from.y+canvas.topPadding()),0},{double(edge.to.x+padding),double(edge.to.y+canvas.topPadding()),0},
-                color,pixels,inverseDepth_,canvas,false,highlight?&highlights_:nullptr);
+            line({double(edge.from.x+padding),double(edge.from.y+canvas.topPadding()),edge.from.inverseDepth},
+                {double(edge.to.x+padding),double(edge.to.y+canvas.topPadding()),edge.to.inverseDepth},
+                color,pixels,farDepth_,canvas,testFar,highlight?&highlights_:nullptr);
         };
-        for(const auto& command:nearTrack->commands){
+        for(std::size_t i=0;i<nearTrack->commands.size();++i){
+            const auto& command=nearTrack->commands[i];
+            testFar=i<nearTrack->depthTestedFarCommands;
             if(command.color>=palette.size())throw std::invalid_argument("Near command palette index outside range");
             if(command.kind==NearTrackCommandKind::fill){
                 nearPolygon(command,palette[command.color],pixels,coverage_,highlights_,canvas,
-                    captureTrackDepth?&inverseDepth_:nullptr,depthMask,camera);++stats.nearFillCommands;
+                    captureTrackDepth?&inverseDepth_:nullptr,depthMask,camera,testFar?farDepth_.data():nullptr);++stats.nearFillCommands;
                 stats.opponentPolygons+=command.surface==NearTrackSurface::opponent;
                 if(wireframe)for(const auto& edge:command.edges)drawEdge(edge,palette[3],false);
             }else{

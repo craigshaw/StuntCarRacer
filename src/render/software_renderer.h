@@ -36,6 +36,7 @@ public:
     const std::vector<float>& worldInverseDepth()const noexcept{return inverseDepth_;}
 private:
     std::vector<float> inverseDepth_;
+    std::vector<float> farDepth_;
     std::vector<std::uint8_t> coverage_;
     std::vector<std::uint8_t> highlights_;
 };

@@ -299,6 +299,8 @@ void RaceScene::loadNativeState(const std::array<std::uint8_t,0x80000>& memory,
         const std::vector<std::uint8_t>& payload,const std::filesystem::path& directory,TrackProfileMode mode){
     initialiseMemory(memory,payload);nativePackPath_.clear();chipPath_.clear();payloadPath_.clear();
     simulation_->native.physicsData.track.profileMode=mode;
+    simulation_->native.progressData.track.profileMode=mode;
+    presentationTrack_.track.profileMode=mode;
     if(mode==TrackProfileMode::Edited)simulation_->geometry.capacity=TrackRenderCapacity::Detailed;
     beginLiveRecording(directory);
 }

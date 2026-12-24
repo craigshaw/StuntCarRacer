@@ -125,6 +125,31 @@ def run(viewer, pack, folder):
             send(0x202, 0, cell_at(*end))
             send(0x000f)
 
+        def test_section(launch, segment=None, return_key=0x1b):
+            saved = draft.read_bytes()
+            before = set(drives.glob('*-native.csv'))
+            launch()
+            send(0x000f)
+            traces = set(drives.glob('*-native.csv')) - before
+            assert len(traces) == 1, 'Expected a single section run'
+            trace = traces.pop()
+            with trace.open(newline='') as stream:
+                rows = list(csv.DictReader(stream))
+            handoff = rows[-1]
+            if segment is not None:
+                assert int(handoff['segment']) == segment, handoff
+            assert 0 < int(handoff['speed']) < 32768 and handoff['off_track'] == '0'
+            assert handoff['restarts'] == '0' and handoff['damage'] == '0'
+            assert draft.read_bytes() == saved
+            before.add(trace)
+            press(ord('R'))
+            retry = set(drives.glob('*-native.csv')) - before
+            assert len(retry) == 1 and retry.pop().read_bytes() == trace.read_bytes()
+            press(return_key)
+            send(0x000f)
+            assert draft.read_bytes() == saved, 'Test Section saved the draft'
+            return rows
+
         # Hover and click at both ends of the ramp profiles. The marker
         # must stay on solid road and these graphs must remain read-only.
         for ramp in ((6, 7), (8, 5)):
@@ -166,6 +191,9 @@ def run(viewer, pack, folder):
         select_cell(0, 0)  # Empty cell preserves the selection.
         press(0x27)
         select_cell(7, 6)  # H7 jump gap, read-only
+        before = set(drives.glob('*-native.csv'))
+        press(ord('T'))
+        assert set(drives.glob('*-native.csv')) == before
         press(0x27)
         click(360, bounds.bottom - 157)
         previous = set(drives.glob('*-native.csv'))
@@ -325,6 +353,7 @@ def run(viewer, pack, folder):
         press(ord('R'))  # Clear the stretch, keeping both diagonals
         outside = ['point 32 1 -20', 'point 38 10 -12']
         drag_profile(20, 0, -10, 6, 15, last=40, shift=True)  # One hill across all five pieces
+        test_section(lambda: click(320, bounds.bottom - 50), segment=15)
         press(0x0d)
         assert draft.read_text().splitlines() == diagonal[:3] + [
             'point 19 1 6', 'point 20 1 12', 'point 20 5 15', 'point 21 1 12', 'point 22 1 6'] + outside
@@ -335,6 +364,7 @@ def run(viewer, pack, folder):
         drag_profile(24, 0, 10, last=40)
         drag_profile(21, 6, 11, 13, last=40)  # Move by 7 from 6.25, keeping the fractional part
         drag_profile(16, 0, 4, 7, last=40)
+        test_section(lambda: press(ord('T')), segment=15, return_key=ord('E'))
         press(0x0d)
         precise = ['little-ramp-v6'] + diagonal[1:3]
         climb = ['point 19 1 5', 'point 20 1 10', 'point 20 4 13.25', 'point 21 1 7']
@@ -925,12 +955,19 @@ def run(viewer, pack, folder):
         send(0x200, 1, cell_at(11, 8))
         send(0x215)  # WM_CAPTURECHANGED
         send(0x202, 0, cell_at(11, 8))
+        send(0x000f)
+        # Drive the unapplied shape, then use its local history. The
+        # reverse selection must approach P4, not P13.
+        shape_trace = test_section(lambda: click(bounds.right - 340, 30))
+        press(ord('Z'))
+        drag_cells((14, 6), (12, 6))
         press(0x0d)  # Apply all changes together.
         assert draft.read_text() == whole
         press(0x0d)
         shaped = draft.read_text()
         assert 'to-grid DDrRSrlSSlrSRSS\n' in shaped and '\nbank ' in shaped
         press(0x1b)
+        assert test_section(lambda: press(ord('T'))) == shape_trace
         press(ord('Z'))
         press(0x0d)
         assert draft.read_text() == whole
@@ -1016,6 +1053,9 @@ def run(viewer, pack, folder):
         click(580, bounds.bottom - 50)  # Draw road
         send(0x000f)
         paint_line((15, 3), (12, 6), (11, 6), (12, 6))
+        before = set(drives.glob('*-native.csv'))
+        press(ord('T'))  # No temporary drive from an unfinished stroke.
+        assert set(drives.glob('*-native.csv')) == before
         press(0x0d)  # An unfinished line cannot be applied.
         send(0x000f)
         paint_line((12, 6), (12, 9), (15, 12))
@@ -1069,6 +1109,7 @@ def run(viewer, pack, folder):
         paint_line((15, 3), (12, 6), (12, 9), (15, 12))
         for point in ((14, 4), (14, 11), (12, 7)):
             paint_line(point, point)
+        test_section(lambda: press(ord('T')))  # Keep the drawing and all three controls.
         paint_line((15, 3), (10, 5))  # The end square stays fixed.
         paint_line((12, 7), (13, 7))  # Invalid drop leaves M8 in place.
         send(0x201, 1, square(12, 7))

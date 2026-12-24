@@ -6,7 +6,9 @@
 #include "persistence/windows_file_path.h"
 #include "presentation/native_track_preview.h"
 #include "race/native_race_initialization.h"
+#include "race/race_scene.h"
 #include "state/draw_bridge_adapter.h"
+#include "state/race_restart_adapter.h"
 #include "state/track_progress_adapter.h"
 #include "render/near_track_geometry.h"
 #include <algorithm>
@@ -713,8 +715,7 @@ void saveLittleRampDraft(const std::filesystem::path& path,LittleRampDraft expec
         throw std::runtime_error(error);
 }
 
-runtime::NativeStartupData buildLittleRampDraft(const std::filesystem::path& pack,const LittleRampDraft& draft,
-                                               runtime::NativeTrackPreview* preview){
+static runtime::NativeStartupData prepareLittleRamp(const std::filesystem::path& pack,const LittleRampDraft& draft){
     validate(draft);
     auto data=runtime::startNativeGame(pack);
     const auto crest=profileStart(*data.memory,0x29);
@@ -727,6 +728,11 @@ runtime::NativeStartupData buildLittleRampDraft(const std::filesystem::path& pac
     initializeNativeTrack(*data.memory,0);
     if(!draft.points.empty()||!draft.samples.empty()||!draft.banks.empty()||(draft.layout.road&&draft.layout.road->details))
         shapeElevations(*data.memory,draft);
+    return data;
+}
+runtime::NativeStartupData buildLittleRampDraft(const std::filesystem::path& pack,const LittleRampDraft& draft,
+                                               runtime::NativeTrackPreview* preview){
+    auto data=prepareLittleRamp(pack,draft);
     // As in the Practice menu, render before car placement. The overview
     // retains the low position bits, so a grid start would skip column A.
     if(preview)preview->load(*data.memory);
@@ -735,6 +741,68 @@ runtime::NativeStartupData buildLittleRampDraft(const std::filesystem::path& pac
 }
 runtime::NativeStartupData loadLittleRampDraft(const std::filesystem::path& pack,const std::filesystem::path& path){
     return buildLittleRampDraft(pack,readLittleRampDraft(path));
+}
+
+namespace {
+constexpr unsigned throttle=1;
+// Keep the car on the approach piece until handoff. The initial crane
+// drop and the acceleration needed to roll vary with the edited grade.
+unsigned rollingTicks(const runtime::NativeStartupData& race,TrackProfileMode mode,unsigned segment,unsigned speed){
+    auto trial=std::make_unique<runtime::RaceScene>();
+    trial->loadNativeState(*race.memory,race.payload,{},mode);
+    unsigned best=0;
+    for(unsigned tick=0;tick<180;++tick){
+        if(!trial->stepLive(throttle)||trial->liveTerminal())break;
+        const auto& frame=trial->frames().back();
+        const auto& progress=frame.nearInputs.progress;
+        if(frame.restarts||frame.damage||progress.playerSegment!=segment)break;
+        if(frame.nearInputs.drawing.raceStartTimer||(progress.offTrackFlags&0x80)||progress.offRoadSide||
+           !frame.pose.averageWheelVelocity||frame.forwardSpeed<0x900||frame.forwardSpeed>=0x8000)continue;
+        best=trial->liveTicks();
+        if(frame.forwardSpeed>=speed)break;
+    }
+    return best;
+}
+}
+SectionStart prepareSectionStart(const std::filesystem::path& pack,const LittleRampDraft& draft,
+                                 const ElevationStretch& stretch){
+    const auto& layout=draft.layout;
+    const auto first=stretch.first();
+    if(!layout.active(first)||first==gapSegment)throw std::invalid_argument("Select a road section first.");
+    auto track=prepareLittleRamp(pack,draft);
+    const auto restart=state::restart::readData(*track.memory);
+    const auto mode=draft.profileMode();
+    // Aim two pieces upstream in lap order, even for reversed selections.
+    // Prefer a shorter run-up to backing through a string of tight bends.
+    // Stay on this side of the jump except when testing the jump itself.
+    const auto entry=layout.nativeIndex(first);
+    const auto available=first==landingSegment?layout.count()-1:
+        (entry+layout.count()-layout.nativeIndex(landingSegment))%layout.count();
+    for(unsigned i=1;i<=available;++i){
+        const auto distance=available>1&&i<=2?3-i:i;
+        const auto segment=(entry+layout.count()-distance)%layout.count();
+        const auto piece=layout.pieceAt(segment);
+        if(stretch.contains(piece)||piece==takeoffSegment||piece==gapSegment)continue;
+        RaceRestartState placement{};
+        preparePlayerRestart(restart,std::uint8_t(segment),placement);
+        if(placement.playerSegment!=segment)continue;
+        // Override only the initial spawn. Leave the lap gate and normal
+        // crane recovery on the actual edited circuit.
+        auto memory=std::make_unique<runtime::NativeMemory>(*track.memory);
+        (*memory)[0x1ca1b]=std::uint8_t(segment);
+        runtime::initializeNativeRace(*memory,mode);
+        track.memory.swap(memory);
+        const auto ticks=rollingTicks(track,mode,segment,distance==1?0xc00:0x1000);
+        if(ticks)return {std::move(track),mode,ticks};
+        track.memory.swap(memory);
+    }
+    throw std::runtime_error("No safe rolling start before this section. Try a different start or use Test Drive.");
+}
+void SectionStart::load(runtime::RaceScene& scene,const std::filesystem::path& recordings)const{
+    scene.loadNativeState(*race.memory,race.payload,recordings,mode);
+    for(unsigned tick=0;tick<ticks;++tick)
+        if(!scene.stepLive(throttle)||scene.liveTerminal())
+            throw std::runtime_error("The section approach ended before the rolling start.");
 }
 
 LittleRampMap::LittleRampMap(const runtime::NativeMemory& memory,LittleRampLayout source):layout(source){

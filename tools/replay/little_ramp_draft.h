@@ -9,7 +9,7 @@
 #include <utility>
 #include <vector>
 
-namespace scr::runtime {class NativeTrackPreview;}
+namespace scr::runtime {class NativeTrackPreview;class RaceScene;}
 
 namespace scr::replay {
 inline constexpr unsigned jumpApproachSegment=31,takeoffSegment=33,gapSegment=34,landingSegment=35;
@@ -172,6 +172,14 @@ private:
     LittleRampLayout layout_;
     unsigned anchor_,tip_;
 };
+// A retry replays the same short throttle run on a private Practice world.
+struct SectionStart {
+    runtime::NativeStartupData race;
+    TrackProfileMode mode;
+    unsigned ticks;
+    void load(runtime::RaceScene&,const std::filesystem::path& recordings)const;
+};
+SectionStart prepareSectionStart(const std::filesystem::path& pack,const LittleRampDraft&,const ElevationStretch&);
 // The draft contains layout and elevation adjustments. All geometry comes from the
 // user's validated pack and is changed only in this direct Practice world.
 runtime::NativeStartupData loadLittleRampDraft(const std::filesystem::path& pack,

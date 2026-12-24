@@ -77,9 +77,24 @@ Copy-Item tools/replay/tracks/little-ramp-raised.txt analysis/little-ramp-protot
 5. Choose **Test Drive** (**Enter**) to drive the complete draft from the grid.
    **Test Jump** (**J**) gives you a rolling start about four seconds before takeoff.
    Both tests save all edits to a supplied `-TrackDraft` file.
-6. Press **R** to repeat the same test or **Esc** to return to the same
-   stretch and point. **Back** leaves the editor and discards edits since
-   the last test.
+6. **Test Section** (**T** or controller **Start**) tries the selected road
+   without saving. Press **R** to retry or **Esc** to return to the editor.
+   **Back** leaves the editor and discards edits since the last Test Drive
+   or Test Jump.
+
+#### Test a section
+
+Select a piece or stretch, or finish a gold preview in **Reshape road** or
+**Draw road**. Press **T** before applying it. The car rolls towards the first
+piece in lap order, whichever way you made the selection. The runner aims
+two pieces back and uses the track's restart rules to find a safe approach.
+Tight bends can mean starting farther back. The jump gap is read-only.
+
+The header shows the starting square and your current position. Keep
+driving past the section or press **R** to retry from the same rolling
+start. **Esc**, **E** or controller **Y** returns to the same selection,
+preview, control points and undo history. Testing a section never applies
+the preview or writes to the draft.
 
 #### Draw a section
 
@@ -295,9 +310,10 @@ without moving the lips. The gap at H7 stays read-only.
 On a controller, **Y** opens the editor and **LB / RB** cycle through pieces.
 Hold **Y** while pressing **LB / RB** to extend or shrink the selection.
 D-pad up/down selects points on teal pieces or the ramps elsewhere. Left/right
-adjusts height. **X** tests the jump, **A** starts a full drive and **B** goes
-back. In the cockpit, **P** pauses. Restarting with **R** reloads the draft
-file if one was supplied.
+adjusts height. **X** tests the jump, **A** starts a full drive, **Start**
+tests the section and **B** goes back. In the cockpit, **P** pauses.
+**R** retries a section from its in-memory copy. For other drives it
+reloads the draft file if one was supplied.
 
 Test Jump follows the current layout with the original heights from the grid
 through the join into E10 so the recorded steering reaches the handoff. Later edits, including
@@ -372,8 +388,8 @@ the 44 / 1 join, the jump, timed laps and crane recovery across all six layouts,
 cockpit images and traces under `build/windows/test-output/Release/little_ramp_draft_tests/`.
 The Python UI test uses a disposable draft in a hidden viewer. It checks
 single pieces and stretches, shared joins, terrain tools, corner drags, drawing,
-reshaping, road building, undo/redo, reset, saved edits, the recorded approach, retry and
-returning to the same selection.
+reshaping, road building, undo/redo, reset, saved edits, the recorded jump
+approach, temporary section drives, retries and returning to the same preview.
 
 ## Crossing estimation proof
 

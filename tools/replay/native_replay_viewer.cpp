@@ -267,10 +267,23 @@ struct RoadEdit {
 };
 enum class EditAction {Draw,Reshape,MoveStretch,BuildRoad,ToJump,ToGrid,Left90,Left45,Straight,Right45,Right90,ClearRoad,RemovePiece,JoinRoad,
                        Takeoff,Landing,Previous,Next,PreviousPoint,NextPoint,Lower,Raise,Release,UnpinAll,
-                       Smooth,Flatten,MoveStraight,Reset,Undo,Redo,TestDrive,TestJump,Back,
+                       Smooth,Flatten,MoveStraight,Reset,Undo,Redo,TestDrive,TestJump,TestSection,Back,
                        GradientTool,Constant,Eased,StartDown,StartUp,EndDown,EndUp,Apply,Cancel,Count};
 struct DraftEdit {ElevationStretch stretch;unsigned segment,point;LittleRampDraft values;};
 enum class DriveMode {Practice,TestDrive,TestJump};
+// A section is a temporary drive. Keep the paused Practice scene and the
+// complete edit session, including any uncommitted points and local undo.
+struct SectionDrive {
+    scr::replay::SectionStart start;
+    std::wstring label,approach;
+    std::vector<std::wstring> locations;
+    std::unique_ptr<Scene> paused;
+    scr::runtime::FixedDriveClock clock;
+    FrameTiming timing;
+    std::unique_ptr<DraftView> editor;
+    std::optional<DrawEdit> drawing;
+    std::optional<ReshapeEdit> reshape;
+};
 
 // The two native edit controls follow driving order even when the graph
 // runs right to left. Each preview starts from the same uncommitted draft.
@@ -454,6 +467,7 @@ private:
     double dragCorrection_{};
     bool shapeStretch_{};
     DriveMode driveMode_=DriveMode::Practice;
+    std::unique_ptr<SectionDrive> section_;
     bool releasePad_{};
     scr::runtime::WindowsDriveInput driveInput_;
     scr::runtime::PolledDrivePad drivePad_;
@@ -479,7 +493,8 @@ private:
         auto fresh=std::make_unique<Scene>();
         auto values=applied_;
         try{
-            loadLiveScene(*fresh,options_,values,driveMode_);
+            if(section_)section_->start.load(*fresh,options_.recordingsDirectory);
+            else loadLiveScene(*fresh,options_,values,driveMode_);
         }
         catch(const std::exception& e){MessageBoxA(window,e.what(),"Cannot reset Practice",MB_ICONWARNING|MB_OK);return;}
         if(!(values==applied_)){undo_.clear();redo_.clear();}
@@ -491,13 +506,71 @@ private:
         driveClock_.reset();driveLatch_.clear();keys_.fill(false);
         last_=std::chrono::steady_clock::now();timing_={};
         audio_->reset(scene_->audioSeed());
-        if(driveMode_==DriveMode::TestJump)audio_->submit(scene_->frames().back().audio);
+        if(section_||driveMode_==DriveMode::TestJump)audio_->submit(scene_->frames().back().audio);
         paused_=false;audio_->setPlaying(true);
+    }
+    bool canTestSection()const{
+        if(!editor_||gradient_||roadEdit_||dragStart_||selecting_||draggingCorner_)return false;
+        if(drawing_)return drawing_->ready();
+        if(reshape_)return !reshape_->busy()&&!reshape_->invalid&&reshape_->shown.first()!=scr::replay::gapSegment;
+        return stretch_.first()!=scr::replay::gapSegment;
+    }
+    void testSection(){
+        if(!canTestSection())return;
+        const PointEdit* preview=nullptr;
+        if(drawing_)preview=&*drawing_;
+        else if(reshape_)preview=&*reshape_;
+        const auto& draft=preview?preview->current(*editor_):*editor_;
+        const auto& span=preview?preview->shown:stretch_;
+        const auto name=[&](unsigned s){return scr::replay::cellName(draft.map.pieces.at(s));};
+        auto test=std::make_unique<SectionDrive>();
+        test->start=scr::replay::prepareSectionStart(options_.assetPack,draft.values,span);
+        auto fresh=std::make_unique<Scene>();
+        test->start.load(*fresh,options_.recordingsDirectory);
+        test->label=L"Test Section   ·   "+name(span.first());
+        if(span.size()>1)test->label+=L" → "+name(span.last());
+        const auto& layout=draft.values.layout;
+        const auto start=fresh->frames().back().nearInputs.progress.playerSegment;
+        test->approach=L"Rolling start at "+name(layout.pieceAt(start))+L"    ·    R  retry    ·    Esc  editor";
+        // The lap clock has no meaningful start until the first crossing.
+        // Label the live grid square instead, including across the lap seam.
+        const auto runUp=(layout.nativeIndex(span.first())+layout.count()-start)%layout.count();
+        for(unsigned i=0;i<layout.count();++i){
+            const auto piece=layout.pieceAt(i);
+            const auto stage=span.contains(piece)?L"In section":(i+layout.count()-start)%layout.count()<runUp?
+                L"Approach":L"Past section";
+            test->locations.push_back(std::wstring(stage)+L"   ·   "+name(piece));
+        }
+        test->paused=std::move(scene_);
+        test->clock=driveClock_;
+        test->timing=timing_;
+        test->editor=std::move(editor_);
+        test->drawing.swap(drawing_);
+        test->reshape.swap(reshape_);
+        section_=std::move(test);
+        scene_=std::move(fresh);
+        releasePad_=true;
+        startDrive();
     }
     void editDraft(HWND window){
         if(!canEditDraft(options_))return;
         hoveredSegment_.reset();hoveredPoint_.reset();hoveredTool_.reset();hillGraph_={};blockedExtension_=false;
         paused_=true;driveLatch_.clear();keys_.fill(false);audio_->setPlaying(false);
+        if(section_){
+            scene_=std::move(section_->paused);
+            editor_=std::move(section_->editor);
+            drawing_.swap(section_->drawing);
+            reshape_.swap(section_->reshape);
+            driveClock_=section_->clock;
+            timing_=section_->timing;
+            timing_.interrupt();
+            section_.reset();
+            audio_->reset(scene_->audioSeed());
+            audio_->submit(scene_->frames().back().audio);
+            editButtons_.fill({});
+            InvalidateRect(window,nullptr,FALSE);
+            return;
+        }
         try{editor_=std::make_unique<DraftView>(options_.assetPack,applied_);followLayout();}
         catch(const std::exception& e){MessageBoxA(window,e.what(),"Cannot open draft editor",MB_OK|MB_ICONWARNING);}
         InvalidateRect(window,nullptr,FALSE);
@@ -547,7 +620,7 @@ private:
         const auto hit=mapView_.hit(editor_->map,mouse);
         const auto corner=mapView_.cornerAt(editor_->values.layout,mouse);
         std::optional<EditAction> tool;
-        for(auto action:{EditAction::Smooth,EditAction::Flatten,EditAction::GradientTool,EditAction::MoveStraight,EditAction::Reshape})
+        for(auto action:{EditAction::Smooth,EditAction::Flatten,EditAction::GradientTool,EditAction::MoveStraight,EditAction::Reshape,EditAction::TestSection})
             if(PtInRect(&editButtons_[unsigned(action)],mouse))tool=action;
         if(point!=hoveredPoint_||hit!=hoveredSegment_||tool!=hoveredTool_||corner!=hoveredCorner_){
             hoveredCorner_=corner;
@@ -1110,6 +1183,7 @@ private:
         if(dragStart_||selecting_||draggingCorner_)return;
         blockedExtension_=false;
         try{
+            if(action==EditAction::TestSection){testSection();return;}
             if(drawing_){drawAction(window,action);return;}
             if(reshape_){
                 if(action==EditAction::Apply||action==EditAction::Cancel){finishReshape(window,action==EditAction::Apply);return;}
@@ -1263,6 +1337,10 @@ private:
         if(releasePad_&&!scr::runtime::mapDriveControls({},drivePad_.pad))releasePad_=false;
         if(drivePad_.disconnected){paused_=true;driveLatch_.clear();keys_.fill(false);}
         if(editor_){
+            if(focused&&(pressed&XINPUT_GAMEPAD_START)&&canTestSection()){
+                editAction(window,EditAction::TestSection);
+                return;
+            }
             if(drawing_){
                 if(focused&&(pressed&XINPUT_GAMEPAD_B))drawAction(window,EditAction::Cancel);
                 else if(focused&&(pressed&XINPUT_GAMEPAD_A))drawAction(window,EditAction::Apply);
@@ -1350,12 +1428,16 @@ private:
         SelectObject(dc,oldBitmap);DeleteObject(bitmap);DeleteDC(dc);EndPaint(window,&ps);
     }
     void paintRace(HDC dc,RECT client){
-        const bool jump=driveMode_==DriveMode::TestJump;
-        text(dc,{30,9,client.right-30,39},jump?L"Little Ramp  /  Test Jump":L"STUNT CAR RACER",titleFont_,rgb(244,232,213));
+        const bool jump=!section_&&driveMode_==DriveMode::TestJump;
+        const auto title=jump?L"Little Ramp  /  Test Jump":L"STUNT CAR RACER";
+        text(dc,{30,9,client.right-320,39},section_?section_->label:title,titleFont_,rgb(244,232,213));
         const auto subtitle=live_?(interpolate_?L"Live driving  ·  60 Hz target  ·  Physics 8.33 Hz":L"Live driving  ·  Exact ticks  ·  Physics 8.33 Hz"):(interpolate_?L"60 Hz target  ·  Verified physics 8.33 Hz":L"Exact ticks  ·  Verified physics 8.33 Hz");
-        text(dc,{31,37,client.right-322,58},jump?L"Rolling start at E10    ·    R  retry jump    ·    Esc  editor":subtitle,smallFont_,rgb(158,175,186));
+        const auto status=jump?L"Rolling start at E10    ·    R  retry jump    ·    Esc  editor":subtitle;
+        text(dc,{31,37,client.right-322,58},section_?section_->approach:status,smallFont_,rgb(158,175,186));
         const auto& frame=scene_->frames()[index()];std::wostringstream right;
-        right<<L"Lap "<<std::max(1u,std::min(3u,unsigned(frame.lapCounter)))<<L" / 3     "<<time(frame);
+        const auto segment=frame.nearInputs.progress.playerSegment;
+        if(section_&&segment<section_->locations.size())right<<section_->locations[segment];
+        else right<<L"Lap "<<std::max(1u,std::min(3u,unsigned(frame.lapCounter)))<<L" / 3     "<<time(frame);
         text(dc,{client.right-320,10,client.right-30,43},right.str(),bodyFont_,rgb(214,224,229),DT_RIGHT|DT_SINGLELINE|DT_VCENTER);
         std::wostringstream performance;
         const auto& gaps=timing_.recent();
@@ -1380,7 +1462,7 @@ private:
             fill(dc,timeline_,rgb(47,57,68));RECT progress=timeline_;progress.right=progress.left+int((progress.right-progress.left)*position_/double(scene_->frames().size()-1));fill(dc,progress,rgb(187,84,61));
             const int marker=progress.right;fill(dc,{marker-2,timeline_.top-3,marker+3,timeline_.bottom+3},rgb(247,225,196));
         }
-        const auto resetLabel=jump?L"Retry Jump":live_?L"Reset":L"Restart";
+        const auto resetLabel=section_?L"Retry":jump?L"Retry Jump":live_?L"Reset":L"Restart";
         const std::array<std::wstring,4> labels{paused_?(live_?L"Drive":L"Play"):L"Pause",resetLabel,live_?(interpolate_?L"Smooth":L"Exact ticks"):L"Step",live_?L"Edit Draft":std::array<std::wstring,4>{L"0.5×",L"1×",L"2×",L"4×"}[speedIndex_]};
         for(unsigned n=0;n<(live_&&!canEditDraft(options_)?3u:4u);++n){fill(dc,buttons_[n],n==0?rgb(150,62,46):rgb(38,47,57));text(dc,buttons_[n],labels[n],buttonFont_,rgb(237,234,226),DT_CENTER|DT_SINGLELINE|DT_VCENTER);}
         std::wostringstream details;if(live_){
@@ -1388,7 +1470,8 @@ private:
             details<<L"Update "<<scene_->liveTicks()<<L"   ·   "<<(error.empty()?(muted_?L"Muted":L"Sound on"):L"Audio unavailable");
         }else details<<L"Update "<<index()+1<<L" / "<<scene_->frames().size()<<L"   ·   "<<frame.restarts<<L" restarts";
         text(dc,{480,buttons_[0].top,client.right-32,buttons_[0].bottom},details.str(),smallFont_,rgb(157,175,188),DT_RIGHT|DT_SINGLELINE|DT_VCENTER);
-        const auto hints=jump?L"ESC / E / controller Y   return to editor     P   pause     R   retry jump":
+        const auto hints=section_?L"Temporary drive   ·   ESC / E / controller Y   return to editor     P   pause     R   retry section":
+            jump?L"ESC / E / controller Y   return to editor     P   pause     R   retry jump":
             driveMode_==DriveMode::TestDrive?L"ESC / E / controller Y   return to editor     P   pause     R   reset":
             canEditDraft(options_)?L"E / controller Y   edit draft     P   pause     R   reset     M   mute     I   smooth     F2   wireframe":
             live_?L"ARROWS / WASD drive    SPACE boost    P pause    R reset    M mute    I smooth    F2 wireframe":L"SPACE play / pause     ← → step     HOME restart     I interpolation     W wireframe";
@@ -1469,7 +1552,8 @@ private:
             if(count)status+=std::to_wstring(count)+(count==1?L" control point":L" control points");
             else status+=std::to_wstring(edit.stroke.size())+L" squares";
         }
-        text(dc,{32,35,right-252,60},status,smallFont_,muted);
+        text(dc,{32,35,right-399,60},status,smallFont_,muted,DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS);
+        editButton(dc,EditAction::TestSection,{right-388,14,right-246,51},L"Test Section  (T)",false,canTestSection());
         editButton(dc,EditAction::Apply,{right-238,14,right-104,51},L"Apply road",ready,ready);
         editButton(dc,EditAction::Cancel,{right-96,14,right,51},L"Cancel");
 
@@ -1553,7 +1637,8 @@ private:
         const auto ink=rgb(237,234,226),muted=rgb(167,184,196),gold=rgb(255,186,96),blue=rgb(164,223,255);
         const int right=client.right-32,panel=client.bottom-224;
         text(dc,{30,7,client.right-275,40},edit.whole?L"Move stretch":L"Reshape road",titleFont_,ink);
-        text(dc,{32,35,client.right-275,60},L"Little Ramp   ·   Edit Draft",smallFont_,muted);
+        text(dc,{32,35,right-399,60},L"Little Ramp   ·   Edit Draft",smallFont_,muted);
+        editButton(dc,EditAction::TestSection,{right-388,14,right-246,51},L"Test Section  (T)",false,canTestSection());
         editButton(dc,EditAction::Apply,{right-238,14,right-104,51},edit.whole?L"Apply move":L"Apply shape",ready,ready);
         editButton(dc,EditAction::Cancel,{right-96,14,right,51},L"Cancel");
         const auto location=[](const DraftView& view,const ElevationStretch& range){
@@ -1819,6 +1904,7 @@ private:
         if(cornerPreview_)tip=L"Release to place the bend  ·  Esc to cancel";
         else if(corner)tip=L"Drag to a gold outline to move the bend";
         else if(blockedExtension_)tip=L"Choose adjoining teal road pieces";
+        else if(hoveredTool_==EditAction::TestSection)tip=L"Rolling start before the selection  ·  No save";
         else if(hoveredTool_==EditAction::Reshape)tip=L"V  ·  Reshape between two fixed ends";
         else if(hoveredTool_==EditAction::MoveStraight)tip=draft.layout.moved()?
             L"Restore the original road and its omitted pieces":L"Move the bottom straight to row 15";
@@ -1890,8 +1976,8 @@ private:
                 const auto before=selectedPoint_==0?map.layout.previous(selectedSegment_):selectedSegment_;
                 auto label=join?L"Join "+std::to_wstring(map.layout.number(before))+L" / "+std::to_wstring(map.layout.number(map.layout.next(before))):
                     L"#"+std::to_wstring(map.layout.number(selectedSegment_))+L"  ·  Point "+std::to_wstring(selectedPoint_+1);
-                if(right>=930)label+=L"   ·   "+std::wstring(state)+L"   ·   Height";
-                if(right>=800)text(dc,{530,actions,right-160,actions+38},label,buttonFont_,ink,DT_RIGHT|DT_SINGLELINE|DT_VCENTER);
+                if(right>=1120)label+=L"   ·   "+std::wstring(state)+L"   ·   Height";
+                if(right>=980)text(dc,{718,actions,right-160,actions+38},label,smallFont_,ink,DT_RIGHT|DT_SINGLELINE|DT_VCENTER);
             }else{
                 const auto pointLabel=selectedPoint_==0?L"Entry from "+scr::replay::cellName(map.pieces[map.layout.previous(selectedSegment_)]):
                     selectedPoint_==last?L"Exit to "+scr::replay::cellName(map.pieces[map.layout.next(selectedSegment_)]):
@@ -1901,14 +1987,19 @@ private:
             }
         }
         if(piece.profile.empty())text(dc,profile,L"Gap",bodyFont_,muted,DT_CENTER|DT_SINGLELINE|DT_VCENTER);
-        button(EditAction::TestDrive,{32,actions,156,actions+36},L"Test Drive",true);
-        button(EditAction::TestJump,{166,actions,290,actions+36},L"Test Jump",true);
-        button(EditAction::Back,{300,actions,382,actions+36},L"Back");
-        const bool narrow=right<690;
-        button(EditAction::Reshape,{392,actions,narrow?480:516,actions+36},narrow?L"Reshape":L"Reshape road");
-        button(EditAction::Draw,{narrow?490:526,actions,narrow?594:654,actions+36},narrow?L"Draw road":L"Draw road  (D)");
+        const bool narrow=right-(multiple?162:0)<714;
+        const auto actionSlot=[&](int left,int end){
+            const auto x=[&](int n){return narrow?32+(n-32)*(right-32-(multiple?162:0))/682:n;};
+            return RECT{x(left),actions,x(end),actions+36};
+        };
+        button(EditAction::TestDrive,actionSlot(32,138),narrow?L"Drive":L"Test Drive",true);
+        button(EditAction::TestJump,actionSlot(146,250),narrow?L"Jump":L"Test Jump",true);
+        button(EditAction::TestSection,actionSlot(258,398),narrow?L"Section":L"Test Section (T)",true,canTestSection());
+        button(EditAction::Reshape,actionSlot(406,524),narrow?L"Reshape":L"Reshape road");
+        button(EditAction::Draw,actionSlot(532,636),narrow?L"Draw":L"Draw road");
+        button(EditAction::Back,actionSlot(644,714),L"Back");
         const bool originalRunUp=draft.layout.road||!(draft.forJumpTest()==draft);
-        const auto save=options_.trackDraft.empty()?L"Edits apply to this session.":L"Both tests save your draft.";
+        const auto save=options_.trackDraft.empty()?L"Session only.":L"Drive and Jump save. Section is temporary.";
         const bool compact=client.right<900;
         if(multiple){
             const auto controls=drivePad_.pad.connected?L"Y + LB / RB  range     ↑ ↓  point":
@@ -1916,17 +2007,17 @@ private:
             const std::wstring note=draft.layout.road?L"     Test Jump uses the base layout.":originalRunUp?L"     Test Jump uses the original run-up.":L"";
             text(dc,{32,actions+39,right,client.bottom-3},std::wstring(controls)+L"     "+save+note,smallFont_,muted);
         }else{
-            if(right>=782)text(dc,{668,actions,right,actions+(originalRunUp?18:36)},right<880?L"Test to apply.":save,smallFont_,muted);
-            if(originalRunUp&&right>=885)text(dc,{668,actions+18,right,actions+36},draft.layout.road?L"Test Jump uses the base layout.":L"Test Jump uses the original run-up.",smallFont_,muted);
+            if(right>=900)text(dc,{728,actions,right,actions+(originalRunUp?18:36)},right<980?L"Section is temporary.":save,smallFont_,muted);
+            if(originalRunUp&&right>=960)text(dc,{728,actions+18,right,actions+36},draft.layout.road?L"Test Jump uses the base layout.":L"Test Jump uses the original run-up.",smallFont_,muted);
             std::wstring hints;
             if(drivePad_.pad.connected){
                 hints=hill?L"LB / RB  piece     ↑ ↓  point":L"LB / RB  piece     ↑ ↓  ramps";
-                hints+=L"     ← →  height     A  test drive     X  test jump     B  back";
+                hints+=L"     ← →  height     A  drive     X  jump     Start  section     B  back";
             }else{
                 hints=hill?L"PgUp / PgDn  piece     [ ]  point":L"PgUp / PgDn  piece     ↑ ↓  ramps";
                 hints+=L"     ← →  height";
                 if(hill)hints+=L"     Ctrl + ← / →  fine height     U  unpin all";
-                if(!hill||!compact)hints+=L"     ENTER  test drive     J  test jump     ESC  back";
+                if(!hill||!compact)hints+=L"     ENTER  drive     J  jump     T  section     ESC  back";
             }
             text(dc,{32,client.bottom-33,right,client.bottom-8},hints,smallFont_,muted);
         }
@@ -1965,6 +2056,10 @@ private:
         case WM_KEYUP:if(live_&&w<keys_.size()){keys_[w]=false;if(!paused_)driveLatch_.sample(driveMask());}return 0;
         case WM_KEYDOWN:
             if(draggingCorner_){if(w==VK_ESCAPE)finishCornerDrag(window);return 0;}
+            if(editor_&&w=='T'&&!(l&0x40000000)&&canTestSection()){
+                editAction(window,EditAction::TestSection);
+                return 0;
+            }
             if(drawing_){
                 if(w==VK_ESCAPE)drawAction(window,EditAction::Cancel);
                 else if(w==VK_BACK||w=='Z')drawAction(window,EditAction::RemovePiece);
@@ -2017,7 +2112,7 @@ private:
                 if(w<keys_.size()&&(l&0x40000000)&&!keys_[w])return 0;
                 if(w<keys_.size())keys_[w]=true;
                 if(!(l&0x40000000)){
-                    if(canEditDraft(options_)&&(w=='E'||(w==VK_ESCAPE&&driveMode_!=DriveMode::Practice)))editDraft(window);
+                    if(canEditDraft(options_)&&(w=='E'||(w==VK_ESCAPE&&(section_||driveMode_!=DriveMode::Practice))))editDraft(window);
                     else if(w=='P'||w==VK_ESCAPE)toggle();else if(w=='R')resetLive(window);else if(w=='I')interpolate_=!interpolate_;else if(w==VK_F2)wireframe_=!wireframe_;
                     else if(w=='M'){muted_=!muted_;audio_->setMuted(muted_);}
                 }

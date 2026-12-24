@@ -758,6 +758,62 @@ void cornerLayouts(const fs::path& pack,const std::vector<ReplayInput>& inputs,c
         check(rejected,"Accepted an invalid layout or a duplicate join");
     }
 }
+void sectionStarts(const fs::path& pack){
+    using namespace scr::replay;
+    const auto exercise=[&](const LittleRampDraft& draft,const ElevationStretch& span,unsigned approach,bool reach){
+        const auto start=prepareSectionStart(pack,draft,span);
+        const auto& layout=draft.layout;
+        check(start.mode==draft.profileMode()&&(*start.race.memory)[0x1ca1a]==layout.count(),
+              "Section test substituted a different track");
+        auto scene=std::make_unique<RaceScene>();
+        start.load(*scene,{});
+        const auto& frame=scene->frames().back();
+        const auto position=frame.pose.worldPosition;
+        const auto speed=frame.forwardSpeed;
+        check(segment(frame)==layout.nativeIndex(approach)&&!span.contains(approach)&&
+              onRoad(frame)&&!frame.nearInputs.drawing.raceStartTimer&&!(frame.nearInputs.progress.offTrackFlags&0x80)&&
+              speed>=0x900&&speed<0x8000&&!frame.restarts&&!frame.damage,"Unsafe section start");
+        scene->renderLive(0.5,false,true);
+        if(reach){
+            const auto target=layout.nativeIndex(span.first());
+            for(unsigned tick=0;tick<60&&segment(scene->frames().back())!=target;++tick){
+                check(scene->stepLive(1)&&!scene->frames().back().restarts,"Section approach failed");
+                check(!scene->frames().back().nearInputs.progress.offRoadSide,"Approach left the road");
+            }
+            check(segment(scene->frames().back())==target,"Missed the start of the selection");
+        }
+        check(!scene->timingStatistics()->completions,"Section test fabricated a timed lap");
+        auto retry=std::make_unique<RaceScene>();
+        start.load(*retry,{});
+        const auto& again=retry->frames().back();
+        check(again.pose.worldPosition==position&&again.forwardSpeed==speed&&retry->liveTicks()==start.ticks,
+              "Retry changed the section handoff");
+    };
+    LittleRampDraft stock;
+    for(bool reverse:{false,true}){
+        ElevationStretch straight(reverse?21:17);
+        straight.extend(reverse?17:21);
+        exercise(stock,straight,15,true); // Through the lap gate on the way to J16.
+    }
+    exercise(stock,ElevationStretch(1),43,true);   // Cross the 44 / 1 seam.
+    exercise(stock,ElevationStretch(0),43,true);   // The second preceding piece is a bend.
+    exercise(stock,ElevationStretch(27),24,false); // Back up past the entire bank.
+    ElevationStretch full(32);full.extend(36);
+    exercise(stock,full,35,true);                  // Only the landing is available.
+    bool rejected=false;
+    try{(void)prepareSectionStart(pack,stock,ElevationStretch(gapSegment));}
+    catch(const std::invalid_argument&){rejected=true;}
+    check(rejected,"Section test accepted the jump gap");
+
+    auto custom=replaceRoad(stock,RoadRun::ToGrid,"DDrRSrlSSlrSRSS");
+    const auto world=buildLittleRampDraft(pack,custom);
+    const LittleRampMap map(*world.memory,custom.layout);
+    // M7 is part of the turn. M8 is the restartable straight before M9.
+    const auto approach=map.at(12,7).value();
+    ElevationStretch bend(map.at(15,12).value(),custom.layout);
+    bend.extend(map.at(12,8).value());
+    exercise(custom,bend,approach,true);
+}
 void localRoadEdits(const fs::path& pack,const fs::path& out){
     using namespace scr::replay;
     const auto verify=[&](const NativeStartupData& before,const LittleRampMap& map,const ElevationStretch& selection,
@@ -1720,6 +1776,7 @@ int main(int argc,char** argv)try{
     automaticBanks(argv[1]);
     buildRoads(argv[1],inputs,out);
     reshapeRoad(argv[1],out);
+    sectionStarts(argv[1]);
     localRoadEdits(argv[1],out);
     drawnBend(argv[1]);
     writeDraft(local,2,1);

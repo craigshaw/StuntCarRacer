@@ -44,6 +44,26 @@ and Back need fresh presses; held navigation must be released after a transition
 Original navigation retains recovered release waits, fades and cancellation.
 This choice is independent of the driving preset.
 
+## Single Race
+
+Choose **Single Race** on the opening menu for a three-lap race against the
+computer. The driver name defaults to **Player**. Select **Driver** to type a
+different name for the Hall of Fame. The game remembers it until you close it.
+
+1. Choose Normal League or Super League, then a division and circuit.
+2. On the matchup screen, use Left/Right to cycle through all eleven opponents.
+   Press Enter, Space or A to confirm.
+3. Use Left/Right to rotate the circuit preview. Confirm to start the race.
+
+After the result and any record notice, **Race Again** returns to the preview
+with the same opponent and a fresh car. **Change Opponent** keeps the circuit.
+**Change Circuit** keeps the league and opponent. Back from the division list
+lets you change league. **Main Menu** returns to the opening choices.
+
+Completed laps and three-lap races count towards the Hall of Fame. Single Race
+leaves career bests, damage, standings and suspended seasons and championships
+untouched. Closing the game ends the race.
+
 ## Careers and records
 
 Single Player League opens career selection:
@@ -73,7 +93,7 @@ There is no single-player manual save/load/Replay route or legacy HALL import.
 
 Open **Hall of Fame** from an active career's main menu to browse **All players**.
 **Driving as** identifies the open career. Completed human laps from
-Practice, career races and local multiplayer save into separate Original and
+Practice, Single Race, career races and local multiplayer save into separate Original and
 Enhanced installation-wide archives, together with completed competitive
 three-lap races. Each track/league/timing/type board retains up to 20 attempts,
 including ties and multiple attempts by one

@@ -35,6 +35,8 @@ void encodeNativeSeason(NativeMemory& memory);
 void transferNativeLapRecords(NativeMemory& memory,bool load);
 void prepareNativeHallOfFame(NativeMemory& memory);
 void initializeNativeSeason(NativeMemory& memory);
+// Standalone fixture, with the same timing banks and local AI as a league race.
+void prepareNativeSingleRace(NativeMemory&,unsigned division,unsigned slot,unsigned league,unsigned opponent);
 // Skips original computer-only fixtures. False means all six rounds ended.
 [[nodiscard]] bool seekNativeSeasonRace(NativeMemory& memory);
 // Original F1 branch: score all remaining fixtures, then leave promotion to

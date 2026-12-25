@@ -72,14 +72,18 @@ void NativeOpeningFlow::openMenu(NativeOpeningPage page,unsigned offset,unsigned
 void NativeOpeningFlow::returnToMode(){
     multiplayer_=false;
     memory_[0x5eb75]=0x80;memory_[0x5eb76]=0;
-    openMenu(NativeOpeningPage::Mode,0x10,2);
+    openMenu(NativeOpeningPage::Mode,0x10,singleRaceEnabled_?3:2);
+}
+void NativeOpeningFlow::enableSingleRace(){
+    singleRaceEnabled_=true;
+    if(page_==NativeOpeningPage::Mode)memory_[maximum]=2;
 }
 NativeMenuRenderState NativeOpeningFlow::renderState()const{
     NativeMenuRenderState state;
     state.menuOffset=memory_[0x1bb8b];state.count=unsigned(memory_[maximum])+1;
     state.selected=memory_[selected];state.division=memory_[0x1c9ce];
     state.selectedDivision=memory_[0x5eb7c];state.menuStrings=true;state.confirmed=memory_[highlight]!=0;
-    if(page_==NativeOpeningPage::Mode)state.disabledRows=1u<<2;
+    if(page_==NativeOpeningPage::Mode)state.disabledRows=1u<<(singleRaceEnabled_?3:2);
     return state;
 }
 NativeOpeningAction NativeOpeningFlow::showRoster(){
@@ -100,11 +104,15 @@ NativeOpeningAction NativeOpeningFlow::nameCompleted(){
 NativeOpeningAction NativeOpeningFlow::confirm(){
     const auto choice=memory_[selected];
     if(page_==NativeOpeningPage::Mode){
-        if(choice>=2){memory_[highlight]=0;phase_=Phase::Input;return NativeOpeningAction::None;}
+        if(choice>=(singleRaceEnabled_?3:2)){memory_[highlight]=0;phase_=Phase::Input;return NativeOpeningAction::None;}
         modeSelection_=choice;completedPlayers_=0;
+        if(singleRaceEnabled_&&choice==1){
+            phase_=Phase::Input;memory_[highlight]=0;
+            return NativeOpeningAction::SingleRace;
+        }
         // Private native choice bit, retained in the object rather than game
         // RAM: single mode and multiplayer's first name both have count zero.
-        multiplayer_=choice==1;
+        multiplayer_=choice!=0;
         page_=NativeOpeningPage::Name;return NativeOpeningAction::BeginName;
     }
     addSelection_=choice;

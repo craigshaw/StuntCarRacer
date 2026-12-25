@@ -93,7 +93,7 @@ void states(const fs::path& pack,const fs::path& root){
 }
 void multiplayer(const fs::path& pack,const fs::path& root){
     NativeGameSession g(pack,{});g.enableCareers(root);g.setNavigation(NativeMenuNavigation::Responsive);update(g);
-    tap(g,0,2);tap(g);
+    tap(g,0,4);tap(g);
     const auto name=[&](const std::string& value){for(unsigned char c:value){NativeGameInput in;in.rawKeys.push_back({*nativeAmigaRawKey(c,0,false),true});g.update(0,in);in.rawKeys[0].pressed=false;g.update(0,in);}};
     name("FIRST");tap(g);tap(g);name("SECOND");tap(g);tap(g,0,2);tap(g);tap(g);
     require(g.multiplayer()&&g.page()==NativeMenuPage::Main,"Local menu fixture missing");

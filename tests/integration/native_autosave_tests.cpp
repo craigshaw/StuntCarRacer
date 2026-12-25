@@ -272,7 +272,7 @@ void legacyRecordsNotImported(const std::filesystem::path& pack,const std::files
     namespace timing=scr::state::timing;
     for(unsigned league:{0u,11u})for(bool multiplayer:{false,true}){
         const auto folder=root/(std::to_string(league)+(multiplayer?"-multi":"-single"));auto game=start(pack,folder);
-        if(multiplayer){choose(*game,1);tap(*game);text(*game,"FIRST");tap(*game);tap(*game);text(*game,"SECOND");tap(*game);choose(*game,1);tap(*game);tap(*game);}
+        if(multiplayer){choose(*game,2);tap(*game);text(*game,"FIRST");tap(*game);tap(*game);text(*game,"SECOND");tap(*game);choose(*game,1);tap(*game);tap(*game);}
         else create(*game,"RECORD");
         require(game->page()==NativeMenuPage::Main,"Record fixture missed main menu");
         const_cast<NativeMemory&>(game->memory())[0x1c9d0]=std::uint8_t(league);choose(*game,2);tap(*game);tap(*game);tap(*game);

@@ -67,6 +67,17 @@ NativeMenuImage NativeGameSession::menuImage()const{
     }
     if(page()==NativeMenuPage::Records&&effectiveTimingCategory()==TimingCategory::Enhanced)
         return makeEnhancedRecordNoticeImage(*data_.memory,menu_->competitionDivision(),enhancedRecordNotice_.value_or(EnhancedRecordNotice{}));
+    if(singleRace()){
+        if(page()==NativeMenuPage::SingleName)return nameScreen_->image();
+        if(page()==NativeMenuPage::Matchup)return makeSingleRaceMatchupImage(*data_.memory,menu_->competitionDivision());
+        if(page()==NativeMenuPage::SingleLeague||page()==NativeMenuPage::SingleFinish){
+            const auto state=menu_->renderState();
+            const std::vector<std::string> choices=page()==NativeMenuPage::SingleLeague?
+                std::vector<std::string>{"Normal League","Super League","Driver  "+singleRaceDriver_,"Main Menu"}:
+                std::vector<std::string>{"Race Again","Change Opponent","Change Circuit","Main Menu"};
+            return makeNativeChoiceImage(*data_.memory,"Single Race",choices,state.selected,{},{},state.confirmed);
+        }
+    }
     if(menu_->multiplayer())if(const auto screen=multiplayerScreen(page()))
         return makeNativeMultiplayerImage(*data_.memory,*screen,menu_->competitionDivision(),menu_->competitionContext());
     if(page()!=NativeMenuPage::LoadSave&&page()>=NativeMenuPage::Matchup)return makeNativeCompetitionImage(*data_.memory,page(),menu_->competitionDivision(),menu_->competitionContext());
@@ -117,7 +128,7 @@ void NativeGameSession::startRaceAttempt(){
     // starting grid, RNG and bridge state for another attempt at this fixture.
     race_.loadNativeState(*data_.memory,data_.payload,recordings_);
     lapKey_.reset();lapImprovements_=lapOverflows_=0;ghostConditionsDiffer_=false;ghostNotice_.clear();ghostNoticeSeconds_=0;
-    if(activeCareer_&&!multiplayer()){
+    if(activeCareer_&&!multiplayer()&&!singleRace()){
         lapKey_=GhostLapKey{activeCareer_->id,menu_->trackId(),state::raceSelection::superLeague(*data_.memory)};
         const auto content=ghostTrackContentIdentity(data_.payload);const auto saved=careerStore_->readGhost(*lapKey_,content);ghostFileState_=saved.state;
         unsigned diskTime=~0u;
@@ -303,9 +314,12 @@ NativeGameUpdate NativeGameSession::update(double elapsed,const NativeGameInput&
     const auto oldPage=page();
     if(navigation_==NativeMenuNavigation::Original){
         const auto screen=navigationScreen();
-        auto result=updateImpl(elapsed,held);
+        auto input=held;
+        if(singleRace())input.menu.back=navigationClock_.sample(held.menu,elapsed).back;
+        auto result=updateImpl(elapsed,input);
         observeCareerState(oldPage);
         if(screen!=navigationScreen()){
+            navigationClock_.enterScreen(held.menu);
             careerClock_.enterScreen(held.menu);
             multiplayerClock_.enterScreen(held.menu);
         }
@@ -334,6 +348,7 @@ NativeGameUpdate NativeGameSession::updateImpl(double elapsed,const NativeGameIn
     for(const auto& key:input.rawKeys)setNativeRawKey(*data_.memory,key.code,key.pressed);
     if(transitioning()){advanceTransition(elapsed,result);return result;}
     if(openingActive()){updateOpening(input,elapsed,result);return result;}
+    if(page()==NativeMenuPage::SingleName){updateSingleName(input.menu);return result;}
     if(saveMenu_){
         if(navigation_==NativeMenuNavigation::Responsive&&input.menu.back){
             handleSaveAction(saveMenu_->back());return result;
@@ -400,6 +415,13 @@ NativeGameUpdate NativeGameSession::updateImpl(double elapsed,const NativeGameIn
     menu_->setRecordNotice(effectiveTimingCategory()==TimingCategory::Enhanced?
         std::optional<bool>{enhancedRecordNotice_&&enhancedRecordNotice_->any()}:std::nullopt);
     const auto action=menu_->update(input.menu,elapsed);
+    if(action==NativeMenuAction::ReturnToMode){(void)depart(Departure::Mode);return result;}
+    if(action==NativeMenuAction::EditDriver){
+        std::fill_n(data_.memory->begin()+0xead6,128,std::uint8_t{});
+        nameScreen_=std::make_unique<NativeOpeningNameScreen>(*data_.memory);
+        (void)nameEntry_.begin();return result;
+    }
+    if(singleRace()&&oldPage==NativeMenuPage::Preview&&page()==NativeMenuPage::Matchup)previewPrepared_=false;
     if(oldPage==NativeMenuPage::Main&&menu_->competitive())previewPrepared_=false;
     if(menu_->multiplayer()&&(action==NativeMenuAction::Changed||action==NativeMenuAction::ShowCompetitionPage))
         if(const auto screen=multiplayerScreen(page()))applyNativeMultiplayerScreenState(*data_.memory,*screen);
@@ -516,6 +538,7 @@ void NativeGameSession::replayGame(const NativeMenuImage& previous){
     fade_.fadeToColor(readNativePalette(memory,0x23c32)[0]);transition_=Transition::OutReplayFrame;
 }
 void NativeGameSession::handleOpeningAction(NativeOpeningAction action,const NativeMenuImage& previous,NativeGameUpdate& result){
+    if(action==NativeOpeningAction::SingleRace){(void)depart(Departure::SingleRace);return;}
     if(action==NativeOpeningAction::BeginName){
         if(multiplayerStore_&&opening_->multiplayer()&&!multiplayerDraft_){(void)depart(Departure::MultiplayerSelect);return;}
         if(careerStore_&&opening_->multiplayer()&&!multiplayerSetup_){(void)depart(Departure::Multiplayer);return;}
@@ -548,6 +571,18 @@ void NativeGameSession::handleOpeningAction(NativeOpeningAction action,const Nat
         if(careerStore_&&creatingCareer_&&single)registerCareer();
         if(multiplayerStore_&&multiplayerDraft_&&!single)registerMultiplayer();
     }
+}
+void NativeGameSession::updateSingleName(const NativeMenuInput& input){
+    if(!input.back){
+        const auto change=nameEntry_.update(input.controls);
+        if(change.beganAttempt)nameScreen_->beginAttempt();
+        for(const auto ch:change.characters)nameScreen_->drawCharacter(ch);
+        if(!change.complete)return;
+        const auto name=data_.memory->begin()+0x1ecab+11*16;
+        singleRaceDriver_.assign(name,name+12);
+        while(!singleRaceDriver_.empty()&&singleRaceDriver_.back()==' ')singleRaceDriver_.pop_back();
+    }
+    nameScreen_.reset();menu_->finishDriverEntry(singleRaceDriver_);
 }
 void NativeGameSession::updateOpening(const NativeGameInput& input,double elapsed,NativeGameUpdate& result){
     const auto previous=menuImage();

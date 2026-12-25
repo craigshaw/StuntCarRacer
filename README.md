@@ -9,6 +9,8 @@
 
 - **Original racing.** All eight tracks, including Draw Bridge, both leagues,
   Practice and championships, retaining the original physics, AI and race rules.
+- **[Single Race](docs/playing.md#single-race).** Pick any circuit, league and
+  opponent for a three-lap race, then challenge them to a rematch.
 - **[Careers](#careers) and [records](#hall-of-fame).** Multiple single-player
   careers, autosave, Resume Season and an installation-wide top-20 Hall of Fame,
   with track/league filters and ghost availability.
@@ -95,7 +97,8 @@ follows the recorded lap.
 1. Open **Stunt Car Racer.exe** (source builds: `dist/`).
 2. Choose your own [supported Amiga ADF](docs/components/assets.md#import).
    It is imported once; the original file stays unchanged.
-3. Choose your settings, press **Play**, then start a career or local championship.
+3. Choose your settings, press **Play**, then choose Single Player League,
+   Single Race or Multiplayer.
 
 Drive with **arrows/WASD** and **Space** for boost, or an XInput controller.
 Original controls latch acceleration; Modern uses held gas. **Esc / controller

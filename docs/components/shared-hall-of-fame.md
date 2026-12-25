@@ -111,8 +111,8 @@ before clearing the running clock. `state/human_record_adapter.h` reads the curr
 human name and cumulative time through a const recovered-layout boundary. Only
 three consecutively observed full laps ending at counter 4 can produce a race
 entry, and only in competitive play. Winning is not an extra condition. Practice,
-league and local multiplayer all deliver individual laps; multiplayer has no
-private career PB owner.
+Single Race, league and local multiplayer all deliver individual laps.
+Single Race and multiplayer have no private career PB owner.
 
 The session drains completions after each live step, before terminal checkpoint
 handling. Restored PBs, native winning banks, checkpoints, finish acknowledgements

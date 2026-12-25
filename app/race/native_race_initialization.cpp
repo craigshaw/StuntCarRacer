@@ -4,6 +4,7 @@
 #include "presentation/native_damage_holes.h"
 #include "state/native_race.h"
 #include "state/opponent_driving_adapter.h"
+#include "state/race_selection_adapter.h"
 #include <algorithm>
 #include <stdexcept>
 
@@ -219,16 +220,36 @@ void scoreNativeSeasonRound(NativeMemory& m) {
     }
 }
 
-void initializeNativeSeason(NativeMemory& m) {
-    if(m[0x1c9ce]>3||(m[0x1c9d0]!=0&&m[0x1c9d0]!=11))
-        throw std::invalid_argument("Invalid native season context");
-    encodeNativeSeason(m);
-    randomizeNativeSeasonCars(m);
+static void resetCompetitionTimes(NativeMemory& m) {
     for(unsigned slot=24;slot>0;) {
         --slot;clearTimeSlot(m,slot);
         if(slot<16)m[0x1c908+slot]=9;
     }
     m[0x1ca23]=m[0x1ca24]=0;
+}
+
+void initializeNativeSeason(NativeMemory& m) {
+    if(m[0x1c9ce]>3||(m[0x1c9d0]!=0&&m[0x1c9d0]!=11))
+        throw std::invalid_argument("Invalid native season context");
+    encodeNativeSeason(m);
+    randomizeNativeSeasonCars(m);
+    resetCompetitionTimes(m);
+}
+
+void prepareNativeSingleRace(NativeMemory& m,unsigned division,unsigned slot,unsigned league,unsigned opponent){
+    if(division>3||slot>1||(league!=0&&league!=11)||opponent>=11||m[0x5eb76]||m[0x57c3c])
+        throw std::invalid_argument("Invalid single race fixture");
+    using namespace scr::state::raceSelection;
+    m[currentDivision]=m[practiceDivision]=std::uint8_t(division);
+    m[leagueContext]=std::uint8_t(league);
+    selectPracticeTrack(m,slot); // Includes the reversed Super League parameter pair.
+    m[trackInDivision]=0x80;m[0x5eb7d]=0;
+    m[0x1ca27]=m[0x5eb79]=11;
+    m[0x1ca28]=m[0x1ca29]=std::uint8_t(opponent);
+    m[0x5eb78]=1;m[0x5eb7b]=0;
+    m[0x1bbb1]=0xc0;
+    resetCompetitionTimes(m);
+    transferNativeLapRecords(m,true);
 }
 
 void encodeNativeSeason(NativeMemory& m) {

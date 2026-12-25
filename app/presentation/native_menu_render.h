@@ -10,6 +10,7 @@ struct NativeMenuRenderState {
     unsigned menuOffset{},count{3},selected{1},division{3},selectedDivision{3};
     bool menuStrings{},confirmed{};
     unsigned disabledRows{};
+    bool singleRaceTracks{};
 };
 struct NativeMenuImage {
     std::array<std::uint8_t,320*200> indices{};
@@ -30,7 +31,7 @@ void packNativeMenuPixels(const NativeMenuImage&,std::vector<std::uint32_t>&);
 [[nodiscard]] NativeMenuImage makeNativeMenuImage(const NativeMemory&,const NativeMenuRenderState&);
 // Authored options reuse the supplied artwork, strips and original glyphs.
 NativeMenuImage makeNativeChoiceImage(const NativeMemory&,const std::string& heading,
-    const std::vector<std::string>& options,unsigned selected,const std::string& detail={},const std::string& status={});
+    const std::vector<std::string>& options,unsigned selected,const std::string& detail={},const std::string& status={},bool confirmed=false);
 // Original in-race message glyphs (0x5e540..0x5e64e). The caller composes
 // object 51 first and decides when the message is active or blinking.
 void drawNativeGameMessage(const NativeMemory&,std::vector<std::uint32_t>&,

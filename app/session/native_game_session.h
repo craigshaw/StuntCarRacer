@@ -60,6 +60,7 @@ public:
     bool closePending()const noexcept{return departure_==Departure::Close;}
     bool multiplayer()const noexcept{return (*data_.memory)[0x5eb76]!=0;}
     bool competitive()const noexcept{return menu_&&menu_->competitive();}
+    bool singleRace()const noexcept{return menu_&&menu_->singleRace();}
     std::string saveStatus()const;
     bool careerHome()const noexcept{return careerPanel_==CareerPanel::Home;}
     bool hasSuspendedSeason()const noexcept{return !suspendedSeason_.empty();}
@@ -91,7 +92,7 @@ public:
     bool openingActive()const noexcept{return careerPanel_==CareerPanel::None&&multiplayerPanel_==MultiplayerPanel::None&&opening_&&!opening_->complete();}
     NativeOpeningPage openingPage()const noexcept{return opening_?opening_->page():NativeOpeningPage::Complete;}
     bool enteringName()const noexcept{return openingActive()&&opening_->page()==NativeOpeningPage::Name;}
-    bool editingName()const noexcept{return enteringName()||multiplayerPanel_==MultiplayerPanel::Title||savePhase()==NativeSaveMenuPhase::SaveName;}
+    bool editingName()const noexcept{return enteringName()||page()==NativeMenuPage::SingleName||multiplayerPanel_==MultiplayerPanel::Title||savePhase()==NativeSaveMenuPhase::SaveName;}
     bool usingTextInput()const noexcept{return editingName()||bool(saveMenu_);}
     std::optional<NativeSaveMenuPhase> savePhase()const noexcept{return saveMenu_?std::optional{saveMenu_->phase()}:std::nullopt;}
     const NativeMemory& memory()const noexcept{return *data_.memory;}
@@ -121,7 +122,7 @@ public:
     void releaseInput(const NativeMenuInput& held={})noexcept;
 private:
     enum class CareerPanel {None,Home,List,Notice,SaveError,CreateError,Departure};
-    enum class Departure {None,Close,NewCareer,LoadCareer,Multiplayer,MultiplayerSelect,NewMultiplayer,LoadMultiplayer,Mode};
+    enum class Departure {None,Close,NewCareer,LoadCareer,Multiplayer,MultiplayerSelect,NewMultiplayer,LoadMultiplayer,Mode,SingleRace};
     enum class HomeAction {Continue,NewCareer,Browse};
     std::unique_ptr<NativeMemory> checkpointBaseline_;
     MultiplayerBytes multiplayerRaceCheckpoint_;
@@ -192,6 +193,9 @@ private:
     CareerBytes checkpoint_,newCheckpoint_,suspendedSeason_;
     std::vector<HomeAction> homeActions_;
     std::string recentCareerName_;
+    std::string singleRaceDriver_{"Player"};
+    void resetPlayerMode();
+    void updateSingleName(const NativeMenuInput&);
     std::vector<std::uint32_t> finishPixels_;
     std::optional<EnhancedClockDisplay> finishTiming_;
     NativeMenuInputClock careerClock_;

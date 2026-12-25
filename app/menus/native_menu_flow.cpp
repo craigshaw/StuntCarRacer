@@ -132,12 +132,15 @@ NativeMenuRenderState NativeMenuFlow::renderState()const{
     state.menuOffset=memory_[0x1bb8b];state.count=unsigned(memory_[maxIndex])+1;
     state.selected=memory_[selection];state.division=memory_[0x1c9ce];state.selectedDivision=memory_[0x5eb7c];
     state.menuStrings=(memory_[0x5eb75]&0x80)!=0;state.confirmed=memory_[highlight]!=0;
+    state.singleRaceTracks=singleRace()&&page_==NativeMenuPage::Track;
     if(page_==NativeMenuPage::Main&&!hallEnabled_)state.disabledRows|=1;
     return state;
 }
 NativeMenuAction NativeMenuFlow::confirm(){
     rememberSelection();
     const unsigned selected=memory_[selection];
+    if(page_==NativeMenuPage::SingleLeague||page_==NativeMenuPage::SingleFinish)
+        return confirmSingleChoice(selected);
     if(page_==NativeMenuPage::Main){
         if(selected==0){
             if(!hallEnabled_){memory_[highlight]=0;phase_=Phase::Input;return NativeMenuAction::None;}
@@ -168,6 +171,11 @@ NativeMenuAction NativeMenuFlow::confirm(){
     }
     if(page_==NativeMenuPage::Track){
         memory_[0x5eb75]=0;
+        if(singleRace()){
+            if(selected>=2)return singleBack();
+            single_->division=memory_[0x5eb7c];single_->slot=selected;
+            openSingleMatch();return NativeMenuAction::Changed;
+        }
         if(selected>=2){if(navigation_==NativeMenuNavigation::Responsive)return back();openMain();return NativeMenuAction::Changed;}
         state::raceSelection::selectPracticeTrack(memory_,selected);
         phase_=Phase::TrackDelay;startDelay(20);
@@ -176,12 +184,26 @@ NativeMenuAction NativeMenuFlow::confirm(){
     return NativeMenuAction::None;
 }
 
+NativeMenuAction NativeMenuFlow::enterRacePreview(){
+    memory_[0x57c68]=0x80;
+    page_=NativeMenuPage::Preview;memory_[0x57c62]=0x12;
+    previewReleaseMask_=0x1f;memory_[0x5d9da]=0x1f;
+    return NativeMenuAction::EnterPreview;
+}
 NativeMenuAction NativeMenuFlow::update(const NativeMenuInput& input,double elapsed){
     if(elapsed<0)throw std::invalid_argument("Negative menu elapsed time");
     const bool responsive=navigation_==NativeMenuNavigation::Responsive;
-    if(responsive&&input.back)return back();
+    if((responsive||singleRace())&&input.back)return back();
     const auto controls=std::uint8_t(input.controls&0x1f);
     if(page_==NativeMenuPage::Race)return NativeMenuAction::None;
+    if(singleRace()&&page_==NativeMenuPage::Matchup){
+        const auto direction=controls&12;
+        if((direction==4||direction==8)&&(responsive||!single_->directionHeld)){
+            single_->rival=(single_->rival+(direction==4?10:1))%11;
+            memory_[0x1ca28]=memory_[0x1ca29]=std::uint8_t(single_->rival);
+        }
+        single_->directionHeld=direction!=0;
+    }
     if(page_==NativeMenuPage::HallOfFame){
         memory_[0x1bb47]=controls;
         if(responsive?!(controls&16):!competitionFire_.update(controls,elapsed))return NativeMenuAction::None;
@@ -196,7 +218,7 @@ NativeMenuAction NativeMenuFlow::update(const NativeMenuInput& input,double elap
         if(responsive?!(controls&16):!competitionFire_.update(controls,elapsed))return NativeMenuAction::None;
         memory_[0x1bb6e]=0;
         if(page_==NativeMenuPage::Matchup){
-            if(memory_[0xead6+0x50]){
+            if(!singleRace()&&memory_[0xead6+0x50]){
                 memory_[0x57c68]=0;
                 if(multiplayer()){
                     forfeitNativeMultiplayerTrack(memory_);
@@ -209,15 +231,13 @@ NativeMenuAction NativeMenuFlow::update(const NativeMenuInput& input,double elap
                 return NativeMenuAction::Changed;
             }
             // The original start check follows the released/new-fire wait.
-            memory_[0x57c68]=0x80;
-            page_=NativeMenuPage::Preview;memory_[0x57c62]=0x12;
-            previewReleaseMask_=0x1f;memory_[0x5d9da]=0x1f;
-            return NativeMenuAction::EnterPreview;
+            return enterRacePreview();
         }
         if(page_==NativeMenuPage::Results){
             if(recordNotice_.value_or(memory_[0x1bbb1]!=0)){openCompetitionPage(NativeMenuPage::Records,1);return NativeMenuAction::ShowCompetitionPage;}
         }
         if(page_==NativeMenuPage::Results||page_==NativeMenuPage::Records){
+            if(singleRace()){openSingleFinish();return NativeMenuAction::ShowCompetitionPage;}
             const bool fromBitmap=page_==NativeMenuPage::Results;
             memory_[0x1bbb1]=0;
             openCompetitionPage(NativeMenuPage::RoundResults,2);
@@ -305,7 +325,10 @@ NativeMenuAction NativeMenuFlow::update(const NativeMenuInput& input,double elap
 void NativeMenuFlow::returnFromRace(){
     if(competitive_){
         transferNativeLapRecords(memory_,false);
-        if(multiplayer()){
+        if(singleRace()){
+            // Only retain the original lap/race record tables for rematches.
+            std::copy_n(memory_.begin()+0x7a61a,512,single_->fresh.begin()+0x7a61a);
+        }else if(multiplayer()){
             transferNativeMultiplayerControls(memory_,false);scoreNativeMultiplayerRace(memory_);
             memory_[0x1bb5f]=std::uint8_t(competitionDivision_);configureNativeMultiplayerRace(memory_);
         }else{
@@ -333,8 +356,9 @@ void NativeMenuFlow::rememberSelection(){
     else if(page_==NativeMenuPage::LoadSave)saveSelection_=row;
 }
 NativeMenuAction NativeMenuFlow::back(){
-    if(navigation_!=NativeMenuNavigation::Responsive)return NativeMenuAction::None;
+    if(navigation_!=NativeMenuNavigation::Responsive&&!singleRace())return NativeMenuAction::None;
     rememberSelection();
+    if(singleRace())return singleBack();
     switch(page_){
     case NativeMenuPage::Division:memory_[0x5eb7d]=0;openMain(false);break;
     case NativeMenuPage::Track:

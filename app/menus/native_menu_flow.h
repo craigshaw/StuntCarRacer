@@ -4,10 +4,11 @@
 #include <array>
 #include <cstdint>
 #include <optional>
+#include <memory>
 
 namespace scr::runtime {
-enum class NativeMenuPage { Main,Division,Track,Preview,Race,Matchup,Results,RoundResults,Standings,SeasonEnd,SeasonAward,Roster,Records,Opening,HallOfFame,LoadSave,SaveSlots,RaceResults,TrackResults };
-enum class NativeMenuAction { None,Changed,EnterPreview,StartPractice,RotatePreview,UnsupportedOption,StartRace,ShowCompetitionPage,ShowHallOfFame,LeaveHallOfFame,LoadGame,SaveGame,ReplayGame };
+enum class NativeMenuPage { Main,Division,Track,Preview,Race,Matchup,Results,RoundResults,Standings,SeasonEnd,SeasonAward,Roster,Records,Opening,HallOfFame,LoadSave,SaveSlots,RaceResults,TrackResults,SingleLeague,SingleName,SingleFinish };
+enum class NativeMenuAction { None,Changed,EnterPreview,StartPractice,RotatePreview,UnsupportedOption,StartRace,ShowCompetitionPage,ShowHallOfFame,LeaveHallOfFame,LoadGame,SaveGame,ReplayGame,EditDriver,ReturnToMode };
 
 // Original startup's default names/record templates, followed by the local
 // main-menu context. Reads all character and record bytes from the asset image.
@@ -60,6 +61,9 @@ public:
     // Saved-game homes enter the existing Main handlers directly.
     NativeMenuAction startCompetition();
     NativeMenuAction startPracticeSelection();
+    void startSingleRace(const std::string& driver);
+    bool singleRace()const noexcept{return bool(single_);}
+    void finishDriverEntry(const std::string& driver);
     void returnFromSave(bool cancelled=false);
     [[nodiscard]] NativeMenuPage page()const noexcept{return page_;}
     [[nodiscard]] NativeMenuRenderState renderState()const;
@@ -72,6 +76,17 @@ public:
 private:
     enum class Phase { PaintDelay,Release,ReleaseDelay,Input,ConfirmDelay,TrackDelay,LoadSaveDelay,MainDelay };
     NativeMemory& memory_;
+    struct SingleRace {
+        NativeMemory fresh;
+        unsigned division{},slot{},rival{10};
+        bool directionHeld{};
+    };
+    std::unique_ptr<SingleRace> single_;
+    NativeMenuAction confirmSingleChoice(unsigned);
+    NativeMenuAction singleBack();
+    void openSingleMatch();
+    void openSingleFinish();
+    NativeMenuAction enterRacePreview();
     std::optional<bool> recordNotice_;
     NativeMenuPage page_{NativeMenuPage::Main};
     Phase phase_{Phase::PaintDelay};

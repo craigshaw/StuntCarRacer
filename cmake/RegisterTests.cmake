@@ -122,7 +122,7 @@ if(WIN32)
   scr_test(native_audio_tests "native;assets;capture" "${SCR_TEST_CAPTURE}" "${SCR_TEST_CAPTURE}")
   scr_test(native_effects_interpolation_tests "native;unit" "")
   scr_test(native_save_store_tests "native;unit" "" "${test_output}/native_save_store_tests")
-  foreach(target native_game_session_tests native_opening_session_tests native_startup_tests
+  foreach(target native_game_session_tests native_opening_session_tests native_startup_tests native_single_race_tests
       draw_bridge_driving_tests native_opponent_driving_tests native_opponent_session_tests
       native_multiplayer_session_tests native_career_session_tests native_save_session_tests
       native_display_tests native_launcher_tests native_navigation_tests native_autosave_tests native_extended_view_tests native_lap_timer_tests native_track_visibility_tests)

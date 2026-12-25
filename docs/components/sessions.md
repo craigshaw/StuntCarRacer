@@ -29,6 +29,13 @@ Restart Practice reloads the live scene from the session's prepared race-entry
 state. Each attempt starts a fresh clock and recording run, rebinds the current
 PBs or pinned Hall rival, and keeps the existing season or championship continuation.
 
+Single Race starts from the opening baseline after pending writes finish.
+The player adds its menu row after capturing the original three-row baseline
+used by saved games. Each fixture restores fresh local state, selects the native
+track and league parameters, and binds the chosen AI before the standard preview
+and competitive start. Rematches retain the original record tables. They skip
+season scheduling, scoring and checkpoints. Only shared Hall submissions persist.
+
 ## Careers and records
 
 - A career has an independent random identity; driver names can be duplicated.
@@ -42,7 +49,7 @@ PBs or pinned Hall rival, and keeps the existing season or championship continua
   which consumes RNG. Validate the complete checkpoint before applying it;
   preserve supported older versions and reject nested suspended seasons.
 - The installation-wide Hall archive receives newly accepted human laps from
-  Practice, career races and local multiplayer, independently of private PBs.
+  Practice, Single Race, career races and local multiplayer, independently of private PBs.
   Three-lap entries require three observed completed competitive laps. Legacy
   winning banks and restored files never seed it. The career-menu browser
   displays the rankings and lets the player select a retained lap ghost for an

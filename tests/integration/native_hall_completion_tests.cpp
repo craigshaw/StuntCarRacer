@@ -108,9 +108,60 @@ void writeFailure(const fs::path& pack,const fs::path& root,const NativeMemory& 
     SharedHallArchive archive(shared,{ghostTrackContentIdentity(payload),1});const auto saved=archive.read();
     require(entries(saved)==1&&archive.readGhost(saved.hall->entries({}).front().attempt).state==HallGhostState::Valid,"Retry lost the original recording or duplicated its time");
 }
+void singleRace(const fs::path& pack,const fs::path& root,const NativeMemory& captured,
+                const std::vector<std::uint8_t>& payload,const std::vector<replay::ReplayInput>& plan){
+    auto session=career(pack,root/"player",root/"hall",true);auto& g=*session;
+    const auto back=[&](){NativeGameInput input;input.menu.back=true;g.update(0,input);g.update(0,{});};
+    const auto choose=[&](unsigned row){tap(g,0,1u<<row);tap(g);};
+    choose(2);require(g.page()==NativeMenuPage::Matchup,"Season setup failed");
+    const auto fixture=std::make_unique<NativeMemory>(g.memory());
+    back();back();back();require(g.openingActive()&&g.hasSuspendedSeason()&&g.flushRecords(),"Season did not suspend");
+    const auto saved=[&](){
+        std::ifstream file(g.activeCareer()->folder/"career.scr-career",std::ios::binary);
+        require(bool(file),"Missing suspended season");return CareerBytes{std::istreambuf_iterator<char>(file),{}};
+    };
+    const auto before=saved();
+    choose(1);choose(2);text(g,"SOLO");tap(g);choose(0);choose(3);choose(0);tap(g);tap(g);
+    require(g.singleRace()&&g.page()==NativeMenuPage::Race&&g.memory()[0x1ca33]==0&&
+        g.race().lapRecordingStatistics()&&!g.practiceGhostActive(),"Standalone race did not attach Hall capture");
+    // The authored three-lap drive needs its exact captured starting pose.
+    // Keep the selected human and use the established competitive replay setup.
+    auto seed=std::make_unique<NativeMemory>(captured);
+    std::copy_n(g.memory().begin()+0x1ecab,256,seed->begin()+0x1ecab);
+    (*seed)[0x5eb79]=11;(*seed)[0x5eb76]=0;(*seed)[0x1ca22]=0x80;
+    for(unsigned base:{0x1c908u,0x1c920u,0x1c938u})(*seed)[base+23]=0;
+    auto data=std::make_unique<OpponentDrivingData>(state::opponent::readData(*seed));
+    auto opponent=state::opponent::readState(*seed);
+    opponent.segment=std::uint8_t(((*seed)[0x1ca32]+1)%(*seed)[0x1ca1a]);opponent.subSegment=0;opponent.lateral=128;
+    initializeOpponentCoordinates(*data,state::opponent::readInputs(*seed),opponent);state::opponent::writeState(*seed,opponent);
+    auto& scene=const_cast<RaceScene&>(g.race());scene.loadNativeState(*seed,payload,{});
+    scene.recordHallAttempts(newHallRunId(),g.competitive());g.setTimingCategory(TimingCategory::Enhanced);
+    for(const auto input:plan){
+        if(g.raceEnded())break;
+        NativeGameInput in;in.driveControls=input.controls;in.quit=input.quit;g.update(.12,in);
+    }
+    require(g.raceEnded()&&g.flushRecords(),"Standalone fixture did not finish");
+    const auto original=g.sharedHall();const auto enhanced=g.enhancedHall();
+    for(const auto kind:{HallRecordKind::Lap,HallRecordKind::Race}){
+        const HallBoardKey board{0,HallLeague::Normal,kind};
+        const auto count=kind==HallRecordKind::Lap?3u:1u;
+        require(original.hall&&enhanced.hall&&original.hall->entries(board).size()==count&&
+                enhanced.hall->entries(board).size()==count,"Missing or repeated standalone result");
+        for(const auto& row:original.hall->entries(board))require(row.attempt.name=="solo","Wrong Original driver");
+        for(const auto& row:enhanced.hall->entries(board))require(row.attempt.name=="solo","Wrong Enhanced driver");
+    }
+    tap(g);require(g.page()==NativeMenuPage::Results,"Single Race skipped results");
+    tap(g);require(g.page()==NativeMenuPage::Records,"Single Race missed Enhanced record notice");
+    tap(g);require(g.page()==NativeMenuPage::SingleFinish,"Single Race reached standings");
+    choose(3);require(g.openingActive()&&saved()==before&&g.personalBestLaps().size()==0&&
+        !g.enhancedPersonalBests()->best({g.activeCareer()->id,0,false}),"Single Race changed the suspended career");
+    tap(g);tap(g);choose(2);
+    require(g.page()==NativeMenuPage::Matchup&&g.memory()==*fixture,"Resume lost suspended fixture or RNG");
+    require(g.requestClose(),"Resumed season did not close");
+}
 void multiplayerBinding(const fs::path& pack,const fs::path& root){
     NativeGameSession g(pack,{});g.enableCareers(root);g.setNavigation(NativeMenuNavigation::Responsive);g.update(0,{});
-    tap(g,0,2);tap(g);text(g,"FIRST");tap(g);tap(g);text(g,"SECOND");tap(g);tap(g,0,2);tap(g);tap(g);
+    tap(g,0,4);tap(g);text(g,"FIRST");tap(g);tap(g);text(g,"SECOND");tap(g);tap(g,0,2);tap(g);tap(g);
     require(g.multiplayer()&&g.page()==NativeMenuPage::Main,"Local championship fixture did not reach main menu");
     tap(g,0,4);tap(g);tap(g);tap(g);
     require(g.page()==NativeMenuPage::Race&&g.race().lapRecordingStatistics()&&g.personalBestLaps().size()==0,"Local championship did not attach Hall-only capture");
@@ -122,6 +173,7 @@ int main(int argc,char** argv)try{
     for(unsigned n:{1u,3u,4u,5u})if(!fs::exists(argv[n])){std::cout<<"SKIP: missing local test input\n";return 0;}
     const fs::path output=argv[2];const auto seed=replay::loadCapture(argv[3]);std::ifstream file(argv[4],std::ios::binary);
     const std::vector<std::uint8_t> payload{std::istreambuf_iterator<char>(file),{}};const auto plan=replay::loadInputs(argv[5]);
+    singleRace(argv[1],output/"single-race",*seed,payload,plan);
     legacy(argv[1],output/"legacy");sessions(argv[1],output/"sessions",*seed,payload,plan);capturedRaces(*seed,payload,plan,output/"replay");writeFailure(argv[1],output/"failure",*seed,payload,plan);multiplayerBinding(argv[1],output/"multiplayer-binding");
     std::ofstream report(output/"results.json");report<<"{\"status\":\"passed\",\"checks\":"<<checks<<",\"practice_laps\":3,\"competitive_laps\":3,\"multiplayer_laps\":3,\"competitive_races\":2,\"legacy_not_imported\":true,\"private_pb_independent\":true,\"full_memory_and_rng_isolation\":true,\"original_cpu_executed\":false}\n";
     std::cout<<"Native Hall completion integration passed\n";return 0;

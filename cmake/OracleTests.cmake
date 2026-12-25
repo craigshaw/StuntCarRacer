@@ -103,6 +103,7 @@ if(WIN32)
   target_compile_features(native_track_preview_tests PRIVATE cxx_std_17)
 endif()
 scr_add_test_executable(native_menu_flow_tests tests/oracle/native_menu_flow_tests.cpp app/menus/native_menu_flow.cpp
+  app/menus/native_single_race.cpp
   app/race/native_race_initialization.cpp app/session/native_multiplayer_state.cpp app/presentation/native_cockpit_presentation.cpp app/presentation/native_cockpit_instruments.cpp
   app/presentation/native_damage_holes.cpp)
 target_include_directories(native_menu_flow_tests PRIVATE app)

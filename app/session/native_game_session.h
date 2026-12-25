@@ -60,6 +60,7 @@ public:
     bool closePending()const noexcept{return departure_==Departure::Close;}
     bool multiplayer()const noexcept{return (*data_.memory)[0x5eb76]!=0;}
     bool competitive()const noexcept{return menu_&&menu_->competitive();}
+    bool singleRace()const noexcept{return menu_&&menu_->singleRace();}
     std::string saveStatus()const;
     bool careerHome()const noexcept{return careerPanel_==CareerPanel::Home;}
     bool hasSuspendedSeason()const noexcept{return !suspendedSeason_.empty();}
@@ -192,6 +193,7 @@ private:
     CareerBytes checkpoint_,newCheckpoint_,suspendedSeason_;
     std::vector<HomeAction> homeActions_;
     std::string recentCareerName_;
+    void resetPlayerMode();
     std::vector<std::uint32_t> finishPixels_;
     std::optional<EnhancedClockDisplay> finishTiming_;
     NativeMenuInputClock careerClock_;

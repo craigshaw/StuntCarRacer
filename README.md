@@ -9,11 +9,13 @@
 
 - **Original racing.** All eight tracks, including Draw Bridge, both leagues,
   Practice and championships, retaining the original physics, AI and race rules.
+- **[Single Race](docs/playing.md#single-race).** From your career, pick any
+  circuit, league and opponent for a three-lap race without advancing the season.
 - **[Careers](#careers) and [records](#hall-of-fame).** Multiple single-player
   careers, autosave, Resume Season and an installation-wide top-20 Hall of Fame,
   with track/league filters and ghost availability.
 - **[Lap ghosts](#lap-ghosts).** Chase your career best or a selected Hall of Fame rival in
-  Practice, with an optional translucent ghost. Practice and career races save best laps.
+  Practice, with an optional translucent ghost. Practice, Single Race and season races save best laps.
 - **[Enhanced timing](#enhanced-timing).** Millisecond clocks and separate records,
   with Original timing selectable in Settings and the Hall of Fame.
 - **Local multiplayer.** Named games for 2–8 drivers, with autosave and Resume
@@ -95,7 +97,8 @@ follows the recorded lap.
 1. Open **Stunt Car Racer.exe** (source builds: `dist/`).
 2. Choose your own [supported Amiga ADF](docs/components/assets.md#import).
    It is imported once; the original file stays unchanged.
-3. Choose your settings, press **Play**, then start a career or local championship.
+3. Choose your settings, press **Play**, then open a career under Single Player
+   League or start a local multiplayer championship.
 
 Drive with **arrows/WASD** and **Space** for boost, or an XInput controller.
 Original controls latch acceleration; Modern uses held gas. **Esc / controller

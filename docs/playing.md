@@ -44,6 +44,27 @@ and Back need fresh presses; held navigation must be released after a transition
 Original navigation retains recovered release waits, fades and cancellation.
 This choice is independent of the driving preset.
 
+## Single Race
+
+Open a career under **Single Player League** and choose **Single Race** for a
+three-lap race against the computer. Your career driver races automatically.
+
+1. Choose Normal League or Super League, then a division and circuit.
+2. On the matchup screen, use Left/Right to cycle through all eleven opponents.
+   Press Enter, Space or A to confirm.
+3. Use Left/Right to rotate the circuit preview. Confirm to start the race.
+
+After the result and any record notice, **Race Again** returns to the preview
+with the same opponent and a fresh car. **Change Opponent** keeps the circuit.
+**Change Circuit** keeps the league and opponent. Back from the division list
+lets you change league. **Cancel** on the league screen and **Main Menu**
+after a race return to your career menu.
+
+Faster eligible laps update your career bests and Practice ghosts for the
+selected circuit and league. Completed laps and three-lap races also count
+towards the Hall of Fame. Closing the game ends the race. Your season's
+damage, standings and next fixture stay unchanged.
+
 ## Careers and records
 
 Single Player League opens career selection:
@@ -57,8 +78,8 @@ Single Player League opens career selection:
   division, league and date. Up/Down scrolls; Left/Right moves three entries.
   Confirm a career to open it directly.
 
-The career main menu has **Hall of Fame**, **Practise** and **Start Season**.
-The third row becomes **Resume Season** while a season is pending. Back from
+The career main menu has **Hall of Fame**, **Practise**, **Single Race** and
+**Start Season**. The fourth row becomes **Resume Season** while a season is pending. Back from
 a matchup, finish or report returns to the main menu with that exact stage
 suspended. Back from the main menu returns to career selection, then the mode
 chooser. These career routes work with either navigation policy. Preview Back
@@ -73,7 +94,7 @@ There is no single-player manual save/load/Replay route or legacy HALL import.
 
 Open **Hall of Fame** from an active career's main menu to browse **All players**.
 **Driving as** identifies the open career. Completed human laps from
-Practice, career races and local multiplayer save into separate Original and
+Practice, Single Race, season races and local multiplayer save into separate Original and
 Enhanced installation-wide archives, together with completed competitive
 three-lap races. Each track/league/timing/type board retains up to 20 attempts,
 including ties and multiple attempts by one
@@ -118,7 +139,7 @@ directly to main. Normal Practice exit returns to the same division's tracks;
 choosing again creates a fresh race without discarding the career or season.
 
 Your fastest completed human lap is saved automatically for each career, circuit
-and Normal/Super league. Practice and career league races share that best;
+and Normal/Super league. Practice, Single Race and season races share that best;
 Original and Modern controls do too. A brief new-personal-best notice confirms
 an improvement. Completed improvements survive a later loss or quit. Local
 multiplayer does not record career ghosts.

@@ -18,11 +18,11 @@ void tap(NativeGameSession& game,unsigned controls=16,bool back=false,unsigned n
 void choose(NativeGameSession& game,unsigned row){tap(game,0,false,1u<<row);}
 void back(NativeGameSession& game){tap(game,0,true);}
 void resume(NativeGameSession& game){
-    require(game.page()==NativeMenuPage::Main&&game.hasSuspendedSeason(),"Resume Season was unavailable at the profile menu");choose(game,2);tap(game);
+    require(game.page()==NativeMenuPage::Main&&game.hasSuspendedSeason(),"Resume Season was unavailable at the profile menu");choose(game,3);tap(game);
 }
 void continueLast(NativeGameSession& game,bool season=false){
     tap(game);require(game.careerHome(),"Single Player skipped career selection");tap(game);
-    require(game.page()==NativeMenuPage::Main&&game.menuState().count==2,"Continue did not open the three-row single-player menu");
+    require(game.page()==NativeMenuPage::Main&&game.menuState().count==3,"Continue did not open the four-row single-player menu");
     if(season)resume(game);
 }
 void text(NativeGameSession& game,const std::string& name){for(unsigned char c:name){NativeGameInput i;i.rawKeys.push_back({*nativeAmigaRawKey(c,0,false),true});game.update(0,i);i.rawKeys[0].pressed=false;game.update(0,i);}}
@@ -56,7 +56,7 @@ void storage(const std::filesystem::path& root){
 void create(NativeGameSession& game,const std::string& name){
     tap(game);require(game.careerHome()&&game.menuState().count==0&&!game.enteringName(),"Empty Single Player entry did not show only New Career");tap(game);
     require(game.enteringName(),"New Career did not open name entry");text(game,name);tap(game);require(game.openingPage()==NativeOpeningPage::Roster,"Career roster omitted");tap(game);
-    require(game.activeCareer().has_value()&&game.page()==NativeMenuPage::Main&&game.menuState().count==2&&!game.hasSuspendedSeason(),"First career was not durably registered at its three-row menu");
+    require(game.activeCareer().has_value()&&game.page()==NativeMenuPage::Main&&game.menuState().count==3&&!game.hasSuspendedSeason(),"First career was not durably registered at its four-row menu");
 }
 void explicitRoots(const std::filesystem::path& pack,const std::filesystem::path& root){
     const auto layout=playerDataLayout(root);
@@ -101,7 +101,7 @@ void diskVariants(const std::filesystem::path& first,const std::filesystem::path
     auto altered=std::make_unique<NativeMemory>(secondBaseline.memory());(*altered)[0x100]^=1;
     bool rejected=false;try{(void)decodeNativeCheckpoint(*altered,encoded);}catch(const UnsupportedNativeCheckpoint&){rejected=true;}
     require(rejected,"Disk compatibility accepted an unrelated altered baseline");
-    choose(*game,2);tap(*game);require(game->page()==NativeMenuPage::Matchup,"Variant fixture did not start a season");
+    choose(*game,3);tap(*game);require(game->page()==NativeMenuPage::Matchup,"Variant fixture did not start a season");
     const auto fixture=progress(game->memory());game=reload(std::move(game),second,root);
     require(game->activeCareer()->id==id,"Changing disks changed career identity");
     back(*game);require(game->hasSuspendedSeason(),"Changing disks lost the suspended season");
@@ -111,12 +111,12 @@ void diskVariants(const std::filesystem::path& first,const std::filesystem::path
 }
 void careerFlow(const std::filesystem::path& pack,const std::filesystem::path& root){
     auto game=start(pack,root);create(*game,"ALPHA");image(*game,root/"career.ppm");const auto first=game->activeCareer()->id;
-    choose(*game,2);tap(*game);require(game->page()==NativeMenuPage::Matchup,"Season did not start");
+    choose(*game,3);tap(*game);require(game->page()==NativeMenuPage::Matchup,"Season did not start");
     game=reload(std::move(game),pack,root);const auto fixture=progress(game->memory());
     game->update(0,input(0,true));game->update(.5,input(0,true));require(game->page()==NativeMenuPage::Main&&game->hasSuspendedSeason(),"Held Back crossed the profile's main menu");game->update(0,{});
     image(*game,root/"resume-menu.ppm");back(*game);require(game->careerHome(),"Main-menu Back did not reach career selection");image(*game,root/"home.ppm");tap(*game);
     require(game->page()==NativeMenuPage::Main,"In-memory Continue bypassed the profile menu");
-    choose(*game,3);require(game->menuState().selected<=2,"Removed fourth main-menu row was still selectable");tap(*game,2);require(game->menuState().selected==2,"Main menu did not clamp at Resume Season");
+    choose(*game,3);require(game->menuState().selected==3,"Resume Season was not selectable");tap(*game,2);require(game->menuState().selected==3,"Main menu did not clamp at Resume Season");
     practiseFromMenu(*game);require(game->hasSuspendedSeason(),"Practice discarded the suspended matchup");
     game=reload(std::move(game),pack,root);require(game->hasSuspendedSeason(),"Reopening profile lost its suspended season");resume(*game);
     require(game->page()==NativeMenuPage::Matchup&&progress(game->memory())==fixture,"In-memory Resume Season altered fixture");
@@ -169,7 +169,7 @@ void failures(const std::filesystem::path& pack,const std::filesystem::path& roo
     std::filesystem::remove(root/"careers");tap(*game);require(game->activeCareer().has_value(),"Retry did not register first durable career");
     const auto path=game->activeCareer()->folder/"career.scr-career.tmp";
     const auto lock=CreateFileW(path.c_str(),GENERIC_WRITE,0,nullptr,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);require(lock!=INVALID_HANDLE_VALUE,"Cannot lock checkpoint temporary file");
-    choose(*game,2);tap(*game);const auto fixture=progress(game->memory());require(!game->requestClose(),"Failed write permitted silent close");
+    choose(*game,3);tap(*game);const auto fixture=progress(game->memory());require(!game->requestClose(),"Failed write permitted silent close");
     require(game->closePending(),"Failed close did not expose its pending save decision");
     require(!game->requestClose(),"Repeated close bypassed the pending failure choice");
     image(*game,root/"departure-error.ppm");choose(*game,2);tap(*game);game->update(0,{}); // cancel close, then acknowledge the safe-menu warning
@@ -210,14 +210,14 @@ void practicePolicies(const std::filesystem::path& pack,const std::filesystem::p
         const auto after=progress(game->memory());require(game->requestClose(),"Practice checkpoint flush failed");game.reset();game=start(pack,folder);continueLast(*game);
         require(game->page()==NativeMenuPage::Main&&progress(game->memory())==after,"Practice Continue lost resulting RNG or did not return to career menu");
         game->setNavigation(policy);back(*game);require(game->careerHome(),"Career Back failed under a navigation policy");tap(*game);
-        select(2);confirm();require(game->page()==NativeMenuPage::Matchup,"Policy season fixture missing");const auto state=progress(game->memory());back(*game);require(game->page()==NativeMenuPage::Main&&game->hasSuspendedSeason(),"Matchup Back failed under a navigation policy");select(2);confirm();
+        select(3);confirm();require(game->page()==NativeMenuPage::Matchup,"Policy season fixture missing");const auto state=progress(game->memory());back(*game);require(game->page()==NativeMenuPage::Main&&game->hasSuspendedSeason(),"Matchup Back failed under a navigation policy");select(3);confirm();
         require(game->page()==NativeMenuPage::Matchup&&progress(game->memory())==state,"Policy Continue changed prepared season");
     }
 }
 void leaveRacePersistence(const std::filesystem::path& pack,const std::filesystem::path& root){
     for(auto policy:{NativeMenuNavigation::Original,NativeMenuNavigation::Responsive})for(unsigned crash=0;crash<2;++crash){
         const auto folder=root/(std::to_string(unsigned(policy))+"-"+std::to_string(crash));auto game=start(pack,folder);create(*game,"LEAVER");
-        choose(*game,2);tap(*game);require(game->page()==NativeMenuPage::Matchup,"Leave Race career fixture missed matchup");
+        choose(*game,3);tap(*game);require(game->page()==NativeMenuPage::Matchup,"Leave Race career fixture missed matchup");
         tap(*game);tap(*game);require(game->page()==NativeMenuPage::Race,"Leave Race career fixture missed race");game->setNavigation(policy);
         const auto crashed=[&](){const auto& frame=game->race().frames().back();return !frame.nearInputs.drawing.raceStartTimer&&(frame.nearInputs.progress.offTrackFlags&0x80);};
         NativeGameInput driving;driving.driveControls=21;
@@ -259,13 +259,13 @@ void seasonEndings(const std::filesystem::path& pack,const std::filesystem::path
         const auto folder=root/(std::to_string(league)+"-"+std::to_string(division));auto game=start(pack,folder);create(*game,"SEASON");
         auto& memory=const_cast<NativeMemory&>(game->memory());const unsigned offset=memory[0x5ab42+division];std::swap(memory[0x1c9c2+11],memory[0x1c9c2+offset+1]);
         memory[0x1c9ce]=std::uint8_t(division);memory[0x1c9d0]=std::uint8_t(league);memory[0x1c9cf]=7;
-        choose(*game,2);tap(*game);require(game->page()==NativeMenuPage::Matchup,"Context season fixture missing");
+        choose(*game,3);tap(*game);require(game->page()==NativeMenuPage::Matchup,"Context season fixture missing");
         NativeGameInput f1;f1.rawKeys.push_back({0x50,true});game->update(0,f1);tap(*game);
         require(game->page()==NativeMenuPage::SeasonEnd,"Context forfeit did not finish season");
         for(unsigned n=0;n<4&&game->page()!=NativeMenuPage::Main;++n){game=reload(std::move(game),pack,folder);tap(*game);}
         require(game->page()==NativeMenuPage::Main&&game->memory()[0x1ca35]==0,"Restored award/roster did not perform final reset once");
         for(unsigned n=0;n<48;++n)require(game->memory()[0x1c9de+n]==0,"Restored season ending left prior scores");
-        game=reload(std::move(game),pack,folder);choose(*game,2);tap(*game);require(game->page()==NativeMenuPage::Matchup,"Next season did not continue after restored ending");
+        game=reload(std::move(game),pack,folder);choose(*game,3);tap(*game);require(game->page()==NativeMenuPage::Matchup,"Next season did not continue after restored ending");
     }
 }
 void legacyRecordsNotImported(const std::filesystem::path& pack,const std::filesystem::path& root){
@@ -275,7 +275,7 @@ void legacyRecordsNotImported(const std::filesystem::path& pack,const std::files
         if(multiplayer){choose(*game,1);tap(*game);text(*game,"FIRST");tap(*game);tap(*game);text(*game,"SECOND");tap(*game);choose(*game,1);tap(*game);tap(*game);}
         else create(*game,"RECORD");
         require(game->page()==NativeMenuPage::Main,"Record fixture missed main menu");
-        const_cast<NativeMemory&>(game->memory())[0x1c9d0]=std::uint8_t(league);choose(*game,2);tap(*game);tap(*game);tap(*game);
+        const_cast<NativeMemory&>(game->memory())[0x1c9d0]=std::uint8_t(league);choose(*game,multiplayer?2:3);tap(*game);tap(*game);tap(*game);
         require(game->page()==NativeMenuPage::Race,"Record fixture missed competitive race");
         auto data=startNativeGame(pack);auto memory=std::make_unique<NativeMemory>(game->memory());auto in=timing::readInputs(memory->data());auto state=timing::readState(memory->data());
         in.segmentIndex={1,3};in.trackProgress={0x100,0x100};in.lapLineSegment=1;in.finishLineSegment=0;in.numberOfTrackSegments=44;
@@ -326,5 +326,5 @@ int main(int argc,char** argv)try{
     if(argc==4)diskVariants(argv[1],argv[3],root/"disk-variants");
     explicitRoots(argv[1],root/"explicit-roots");
     std::filesystem::create_directories(root);storage(root/"storage");checkpointContexts(argv[1]);careerFlow(argv[1],root/"flow");failures(argv[1],root/"failures");practicePolicies(argv[1],root/"policies");leaveRacePersistence(argv[1],root/"leave-race");paging(argv[1],root/"paging");draftsAndRecovery(argv[1],root/"recovery");seasonEndings(argv[1],root/"endings");legacyRecordsNotImported(argv[1],root/"records");
-    std::cout<<"{\"status\":\"passed\",\"checkpoint_contexts\":8,\"checkpoint_phases\":9,\"season_ending_contexts\":8,\"practice_policy_cases\":4,\"listed_careers\":36,\"legacy_record_mode_league_cases\":4,\"finish_before_acknowledgement\":true,\"finish_scoring_matches_uninterrupted\":true,\"interrupted_fixture\":true,\"duplicate_names\":true,\"direct_browse\":true,\"recovery\":true,\"write_retry\":true,\"record_merge\":true,\"legacy_records_not_imported\":true,\"setup_draft\":true,\"conditional_entry_rows\":true,\"three_row_main_menu\":true,\"continue_opens_main_menu\":true,\"resume_season\":true,\"practice_preserves_suspended_season\":true,\"existing_native_careers\":true,\"career_switch_isolation\":true}\n";return 0;
+    std::cout<<"{\"status\":\"passed\",\"checkpoint_contexts\":8,\"checkpoint_phases\":9,\"season_ending_contexts\":8,\"practice_policy_cases\":4,\"listed_careers\":36,\"legacy_record_mode_league_cases\":4,\"finish_before_acknowledgement\":true,\"finish_scoring_matches_uninterrupted\":true,\"interrupted_fixture\":true,\"duplicate_names\":true,\"direct_browse\":true,\"recovery\":true,\"write_retry\":true,\"record_merge\":true,\"legacy_records_not_imported\":true,\"setup_draft\":true,\"conditional_entry_rows\":true,\"four_row_main_menu\":true,\"continue_opens_main_menu\":true,\"resume_season\":true,\"practice_preserves_suspended_season\":true,\"existing_native_careers\":true,\"career_switch_isolation\":true}\n";return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}

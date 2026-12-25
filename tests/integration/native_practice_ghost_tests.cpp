@@ -34,7 +34,7 @@ void league(NativeGameSession& game){
     auto& m=const_cast<NativeMemory&>(game.memory());unsigned ordinal=0;while(ordinal<8&&m[0x648c2+ordinal]!=0)++ordinal;
     require(ordinal<8&&!(ordinal&1),"League fixture requires track zero on its division's even route");const unsigned division=ordinal/2;m[0x1c9ce]=std::uint8_t(division);
     unsigned local=0;while(local<12&&m[0x1c9c2+local]!=11)++local;require(local<12,"Missing human league driver");std::swap(m[0x1c9c2+local],m[0x1c9c2+m[0x5ab42+division]+2]);
-    tap(game,0,4);tap(game);require(game.page()==NativeMenuPage::Matchup&&game.memory()[0x1ca33]==0,"League fixture did not select track zero");tap(game);tap(game);
+    tap(game,0,8);tap(game);require(game.page()==NativeMenuPage::Matchup&&game.memory()[0x1ca33]==0,"League fixture did not select track zero");tap(game);tap(game);
     require(game.page()==NativeMenuPage::Race&&game.competitive(),"Ghost league race did not start");
 }
 void handoff(NativeGameSession& game,const NativeMemory& seed,const std::vector<std::uint8_t>& payload,GhostLapSource source){

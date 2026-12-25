@@ -42,7 +42,6 @@ void NativeGameSession::enableCareers(const std::filesystem::path& root,HallArch
     enhancedBests_=std::make_unique<EnhancedPersonalBests>(enhancedCatalog);
     enhancedHallStore_=std::make_unique<EnhancedHallStore>(std::move(enhanced),
         enhancedCatalog,HallWriteObserver{},enhancedCapturePendingMaximumBytes);
-
 }
 std::string NativeGameSession::saveStatus()const{
     if(!careerStore_)return {};
@@ -85,7 +84,7 @@ void NativeGameSession::openSinglePlayerMenu(bool captureSeason){
         // state for the profile menu without applying exit/scoring to live RAM.
         restoreCheckpoint(season);suspendedSeason_=season;
     }
-    opening_.reset();menu_=std::make_unique<NativeMenuFlow>(*data_.memory);menu_->setMainRowCount(3);menu_->setNavigation(navigation_);
+    opening_.reset();menu_=std::make_unique<NativeMenuFlow>(*data_.memory);menu_->enableCareerMenu();menu_->setNavigation(navigation_);
     finishPending_=false;finishPixels_.clear();previewPrepared_=false;transition_=Transition::None;fade_.reset(readNativePalette(*data_.memory,0x23c32));
     careerPanel_=CareerPanel::None;releaseInput();saveCheckpoint();
 }
@@ -125,7 +124,7 @@ void NativeGameSession::beginCareer(){
     releaseInput();
 }
 void NativeGameSession::registerCareer(){
-    menu_->setMainRowCount(3);
+    menu_->enableCareerMenu();
     newCareer_=NativeCareerInfo{NativeCareerStore::newId(),driverName(*data_.memory),(*data_.memory)[0x1c9ce],(*data_.memory)[0x1c9d0],now()};
     NativeCareerCheckpoint checkpoint;checkpoint.memory=std::make_unique<NativeMemory>(*data_.memory);checkpoint.menu=menu_->continuation();
     newCheckpoint_=encodeNativeCheckpoint(*checkpointBaseline_,checkpoint);
@@ -146,6 +145,7 @@ void NativeGameSession::cancelCareerCreation(){
     careerStore_->setLastUsed(lastCareer_);(void)careerStore_->flush();showCareerPanel(CareerPanel::Home);
 }
 void NativeGameSession::saveCheckpoint(bool terminal){
+    if(singleRace())return;
     if(multiplayerStore_&&activeMultiplayer_){saveMultiplayerCheckpoint(terminal);return;}
     if(!activeCareer_||creatingCareer_||!menu_||(*data_.memory)[0x5eb76]||openingActive())return;
     // A challenge is a temporary world. Persist the career's safe continuation,
@@ -166,8 +166,8 @@ void NativeGameSession::saveCheckpoint(bool terminal){
     else if(!c.menu.competitive&&c.menu.page!=NativeMenuPage::Main){
         // Practice resumes at the career menu; preserve its resulting RNG and
         // all career fields. No Practice race or selection journey is resumed.
-        NativeMenuFlow main(*c.memory);main.setMainRowCount(3);main.setNavigation(navigation_);c.menu=main.continuation();c.previewPrepared=false;
-    }else if(c.menu.page==NativeMenuPage::HallOfFame){NativeMenuFlow main(*c.memory);main.setMainRowCount(3);c.menu=main.continuation();}
+        NativeMenuFlow main(*c.memory);main.enableCareerMenu();main.setNavigation(navigation_);c.menu=main.continuation();c.previewPrepared=false;
+    }else if(c.menu.page==NativeMenuPage::HallOfFame){NativeMenuFlow main(*c.memory);main.enableCareerMenu();c.menu=main.continuation();}
     if(c.menu.competitive&&(c.menu.page==NativeMenuPage::Results||c.menu.page==NativeMenuPage::Records))c.enhancedRecordNotice=enhancedRecordNotice_;
     checkpoint_=encodeNativeCheckpoint(*checkpointBaseline_,c);
     activeCareer_->division=(*c.memory)[0x1c9ce];activeCareer_->league=(*c.memory)[0x1c9d0];
@@ -175,7 +175,7 @@ void NativeGameSession::saveCheckpoint(bool terminal){
 }
 void NativeGameSession::restoreCheckpoint(const CareerBytes& bytes){
     auto c=decodeNativeCheckpoint(*checkpointBaseline_,bytes);*data_.memory=*c.memory;
-    opening_.reset();saveMenu_.reset();saveReturn_=SaveReturn::None;menu_=std::make_unique<NativeMenuFlow>(*data_.memory,c.menu);menu_->setMainRowCount(3);menu_->setNavigation(navigation_);
+    opening_.reset();saveMenu_.reset();saveReturn_=SaveReturn::None;menu_=std::make_unique<NativeMenuFlow>(*data_.memory,c.menu);menu_->enableCareerMenu();menu_->setNavigation(navigation_);
     suspendedSeason_=std::move(c.suspendedSeason);
     previewPrepared_=c.previewPrepared;preparedTrack_=c.preparedTrack;preparedLeague_=c.preparedLeague;preparedCompetitive_=c.menu.competitive;
     finishPending_=c.finishPending;finishPixels_=std::move(c.finishPixels);finishTiming_=std::move(c.finishTiming);enhancedRecordNotice_=std::move(c.enhancedRecordNotice);transition_=Transition::None;fade_.reset(readNativePalette(*data_.memory,0x23c32));careerPanel_=CareerPanel::None;creatingCareer_=false;releaseInput();
@@ -204,6 +204,15 @@ bool NativeGameSession::depart(Departure action,const std::string& id){
     if(!flushStores(true)){showCareerPanel(CareerPanel::Departure);return false;}
     completeDeparture();return true;
 }
+void NativeGameSession::resetPlayerMode(){
+    careerPanel_=CareerPanel::None;multiplayerPanel_=MultiplayerPanel::None;
+    finishPending_=false;finishPixels_.clear();finishTiming_.reset();previewPrepared_=false;
+    multiplayerPractice_=false;multiplayerSetup_=false;
+    *data_.memory=*checkpointBaseline_;menu_.reset();nameScreen_.reset();
+    opening_=std::make_unique<NativeOpeningFlow>(*data_.memory);
+    opening_->setNavigation(navigation_);
+    transition_=Transition::None;fade_.reset(readNativePalette(*data_.memory,0x23c32));releaseInput();
+}
 void NativeGameSession::completeDeparture(){
     if(discardOnDeparture_&&activeMultiplayer_){activeMultiplayer_.reset();multiplayerCheckpoint_.clear();multiplayerSuspended_=false;multiplayerPractice_=false;multiplayerDirty_=false;}discardOnDeparture_=false;
     const auto action=departure_;departure_=Departure::None;
@@ -213,7 +222,7 @@ void NativeGameSession::completeDeparture(){
     if(action==Departure::MultiplayerSelect){careerPanel_=CareerPanel::None;showMultiplayerPanel(MultiplayerPanel::Select);return;}
     if(action==Departure::NewMultiplayer){careerPanel_=CareerPanel::None;beginMultiplayer();return;}
     if(action==Departure::LoadMultiplayer){careerPanel_=CareerPanel::None;loadMultiplayer(loadCareer_);return;}
-    if(action==Departure::Mode){careerPanel_=CareerPanel::None;multiplayerPanel_=MultiplayerPanel::None;finishPending_=false;finishPixels_.clear();finishTiming_.reset();previewPrepared_=false;multiplayerPractice_=false;*data_.memory=*checkpointBaseline_;menu_.reset();opening_=std::make_unique<NativeOpeningFlow>(*data_.memory);opening_->setNavigation(navigation_);multiplayerSetup_=false;transition_=Transition::None;releaseInput();return;}
+    if(action==Departure::Mode){resetPlayerMode();return;}
     if(action==Departure::Multiplayer){
         *data_.memory=*checkpointBaseline_;menu_.reset();opening_=std::make_unique<NativeOpeningFlow>(*data_.memory);
         opening_->setNavigation(navigation_);multiplayerSetup_=true;creatingCareer_=false;finishPending_=false;previewPrepared_=false;suspendedSeason_.clear();
@@ -254,11 +263,11 @@ bool NativeGameSession::flushStores(bool retry){
 }
 bool NativeGameSession::flushRecords(){return flushStores();}
 void NativeGameSession::observeCareerState(NativeMenuPage previous){
+    if(singleRace()||previous==NativeMenuPage::SingleLeague||previous==NativeMenuPage::SingleFinish){checkSaveFailure();return;}
     observeMultiplayerState(previous);
     if(!careerStore_)return;
     if(careerPanel_!=CareerPanel::None||multiplayerPanel_!=MultiplayerPanel::None||openingActive()||!menu_)return;
     if(multiplayerStore_&&activeMultiplayer_){checkSaveFailure();return;}
-    if(activeCareer_&&!(*data_.memory)[0x5eb76])menu_->setMainRowCount(3);
     if(page()!=previous&&page()!=NativeMenuPage::Race)saveCheckpoint();
     checkSaveFailure();
 }
@@ -293,7 +302,7 @@ bool NativeGameSession::updateCareers(double elapsed,const NativeGameInput& held
         if(input.back){
             switch(careerPanel_){
             case CareerPanel::Home:
-                careerPanel_=CareerPanel::None;opening_=std::make_unique<NativeOpeningFlow>(*data_.memory);opening_->setNavigation(navigation_);transition_=Transition::None;multiplayerSetup_=false;break;
+                resetPlayerMode();break;
             case CareerPanel::List:showCareerPanel(CareerPanel::Home);break;
             case CareerPanel::CreateError:cancelCareerCreation();break;
             case CareerPanel::SaveError:errorAcknowledged_=true;showCareerPanel(returnPanel_);break;
@@ -330,6 +339,7 @@ bool NativeGameSession::updateCareers(double elapsed,const NativeGameInput& held
     }
     // Modern Back is independent of the timing policy. Let the original drive
     // loop retain Escape/View's deliberate Leave Race behaviour while moving.
+    if(singleRace())return false;
     if(hallBrowserActive_)return updateHallBrowser(elapsed,held,result);
     if(transitioning())return false;
     const auto pulse=careerClock_.sample(held.menu,elapsed);
@@ -357,7 +367,7 @@ bool NativeGameSession::updateCareers(double elapsed,const NativeGameInput& held
                 releaseInput(held.menu);return true;
             }
         }
-        if(current==NativeMenuPage::Main&&(pulse.controls&16)&&(*data_.memory)[0x1bbd6]==2&&!suspendedSeason_.empty()){
+        if(current==NativeMenuPage::Main&&(pulse.controls&16)&&(*data_.memory)[0x1bbd6]==3&&!suspendedSeason_.empty()){
             resumeSeason();releaseInput(held.menu);return true;
         }
     }

@@ -1,6 +1,7 @@
 #include "presentation/native_menu_render.h"
 #include "render/planar_image.h"
 #include <stdexcept>
+#include <string_view>
 
 namespace scr::runtime {
 namespace {
@@ -93,6 +94,7 @@ NativeMenuImage makeNativeMenuImage(const NativeMemory& m,const NativeMenuRender
         throw std::invalid_argument("Native menu state outside original row range");
     auto image=makeNativeMenuFrame(m,state.division,!state.menuStrings&&state.menuOffset!=0x1c);
     NativeMenuTextCursor cursor{};
+    const auto write=[&](std::string_view label){for(const char ch:label)character(m,image,cursor,ch);};
     cursor.colour=1;drawNativeMenuString(m,image,cursor,state.menuStrings?0x5eb7f:0x5a69a,0);
     for(unsigned option=0;option<=state.count;++option) {
         const unsigned row=m[0x64af4+option];
@@ -100,8 +102,11 @@ NativeMenuImage makeNativeMenuImage(const NativeMemory& m,const NativeMenuRender
         strip(m,image,row,!disabled&&option==state.selected?(state.confirmed?0:1):2);
         cursor.column=5;cursor.row=row;cursor.yOffset=4;cursor.colour=disabled?3:0;
         character(m,image,cursor,'1'+option);character(m,image,cursor,'.');character(m,image,cursor,' ');
-        const unsigned offset=m[0x5bcd0+state.menuOffset+option];
-        drawNativeMenuString(m,image,cursor,state.menuStrings?0x5eb7f:0x5a69a,offset);
+        if(state.singleRaceTracks&&option<state.count)write("Race on ");
+        else{
+            const unsigned offset=m[0x5bcd0+state.menuOffset+option];
+            drawNativeMenuString(m,image,cursor,state.menuStrings?0x5eb7f:0x5a69a,offset);
+        }
         if(state.menuOffset==0x18)character(m,image,cursor,'1'+option);
         if(state.menuOffset==0x1c&&option<state.count) {
             drawNativeMenuString(m,image,cursor,0x64354,0x23);
@@ -112,7 +117,7 @@ NativeMenuImage makeNativeMenuImage(const NativeMemory& m,const NativeMenuRender
     return image;
 }
 NativeMenuImage makeNativeChoiceImage(const NativeMemory& m,const std::string& heading,
-        const std::vector<std::string>& options,unsigned selected,const std::string& detail,const std::string& status){
+        const std::vector<std::string>& options,unsigned selected,const std::string& detail,const std::string& status,bool confirmed){
     if(options.empty()||options.size()>4||selected>=options.size())throw std::invalid_argument("Invalid career menu options");
     auto image=makeNativeMenuFrame(m,m[0x1c9ce],false);
     const auto text=[&](const std::string& value,unsigned column,unsigned row,unsigned colour){
@@ -125,7 +130,7 @@ NativeMenuImage makeNativeChoiceImage(const NativeMemory& m,const std::string& h
     // menus retain their original rows; no recovered menu state is changed.
     const bool compact=lines.size()>2;
     text(heading,5,compact?9:11,15);
-    for(unsigned n=0;n<options.size();++n){const unsigned row=compact?11+2*n:m[0x64af4+n];strip(m,image,row,n==selected?1:2);text(std::to_string(n+1)+". "+options[n],5,row,0);}
+    for(unsigned n=0;n<options.size();++n){const unsigned row=compact?11+2*n:m[0x64af4+n];strip(m,image,row,n==selected?(confirmed?0:1):2);text(std::to_string(n+1)+". "+options[n],5,row,0);}
     if(!lines.empty()){
         const auto start=23-unsigned(lines.size());for(unsigned n=0;n<lines.size();++n)text(lines[n],5,start+n,1);
     }

@@ -28,7 +28,7 @@ progression remain authoritative for gameplay.
 Apply the current mode boundaries: Practice and competitive human laps can
 qualify for the Hall; three-lap totals require competitive play and three
 consecutively observed full laps. Private PBs belong to a career and remain
-available from Practice and career league racing. Local multiplayer contributes
+available from Practice, Single Race and season races. Local multiplayer contributes
 Hall attempts without acquiring a private career PB owner.
 
 ## Existing foundations

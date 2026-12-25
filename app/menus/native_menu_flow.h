@@ -4,10 +4,11 @@
 #include <array>
 #include <cstdint>
 #include <optional>
+#include <memory>
 
 namespace scr::runtime {
-enum class NativeMenuPage { Main,Division,Track,Preview,Race,Matchup,Results,RoundResults,Standings,SeasonEnd,SeasonAward,Roster,Records,Opening,HallOfFame,LoadSave,SaveSlots,RaceResults,TrackResults };
-enum class NativeMenuAction { None,Changed,EnterPreview,StartPractice,RotatePreview,UnsupportedOption,StartRace,ShowCompetitionPage,ShowHallOfFame,LeaveHallOfFame,LoadGame,SaveGame,ReplayGame };
+enum class NativeMenuPage { Main,Division,Track,Preview,Race,Matchup,Results,RoundResults,Standings,SeasonEnd,SeasonAward,Roster,Records,Opening,HallOfFame,LoadSave,SaveSlots,RaceResults,TrackResults,SingleLeague,SingleFinish };
+enum class NativeMenuAction { None,Changed,EnterPreview,StartPractice,RotatePreview,UnsupportedOption,StartRace,ShowCompetitionPage,ShowHallOfFame,LeaveHallOfFame,LoadGame,SaveGame,ReplayGame,StartSingleRace,ReturnToCareer };
 
 // Original startup's default names/record templates, followed by the local
 // main-menu context. Reads all character and record bytes from the asset image.
@@ -50,7 +51,7 @@ public:
     NativeMenuContinuation continuation()const noexcept;
     NativeMenuAction update(const NativeMenuInput&,double elapsedSeconds);
     void setNavigation(NativeMenuNavigation mode)noexcept{navigation_=mode;}
-    void setMainRowCount(unsigned count);
+    void enableCareerMenu();
     void setHallEnabled(bool enabled)noexcept{hallEnabled_=enabled;}
     // Host record presentation can select a separate category without changing
     // native record bytes, winners, points or subsequent competition stages.
@@ -60,6 +61,8 @@ public:
     // Saved-game homes enter the existing Main handlers directly.
     NativeMenuAction startCompetition();
     NativeMenuAction startPracticeSelection();
+    void startSingleRace(const NativeMemory& baseline);
+    bool singleRace()const noexcept{return bool(single_);}
     void returnFromSave(bool cancelled=false);
     [[nodiscard]] NativeMenuPage page()const noexcept{return page_;}
     [[nodiscard]] NativeMenuRenderState renderState()const;
@@ -72,13 +75,26 @@ public:
 private:
     enum class Phase { PaintDelay,Release,ReleaseDelay,Input,ConfirmDelay,TrackDelay,LoadSaveDelay,MainDelay };
     NativeMemory& memory_;
+    struct SingleRace {
+        NativeMemory career,fresh;
+        NativeMenuContinuation previous;
+        unsigned division{},slot{},rival{10};
+        bool directionHeld{};
+    };
+    std::unique_ptr<SingleRace> single_;
+    NativeMenuAction confirmSingleChoice(unsigned);
+    NativeMenuAction singleBack();
+    NativeMenuAction returnToCareer();
+    void openSingleMatch();
+    void openSingleFinish();
+    NativeMenuAction enterRacePreview();
     std::optional<bool> recordNotice_;
     NativeMenuPage page_{NativeMenuPage::Main};
     Phase phase_{Phase::PaintDelay};
     double remaining_{};
     std::uint8_t previewReleaseMask_{0x1f};
     unsigned unsupported_{};
-    unsigned mainRowCount_{4};
+    bool careerMenu_{};
     bool hallEnabled_{true};
     bool competitive_{};
     bool multiplayerTrackEnd_{};

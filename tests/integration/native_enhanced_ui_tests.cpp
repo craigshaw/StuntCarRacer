@@ -140,7 +140,7 @@ void recordNotices(const fs::path& pack,const NativeMemory& captured,const std::
                 entries.push_back(std::make_shared<const EnhancedSubmission>(makeEnhancedSubmission(a)));
             }archive.commit(entries);
         }
-        tap(*g,0,4);tap(*g);check(g->page()==NativeMenuPage::Matchup,"Record notice missed season matchup");tap(*g);tap(*g);
+        tap(*g,0,8);tap(*g);check(g->page()==NativeMenuPage::Matchup,"Record notice missed season matchup");tap(*g);tap(*g);
         check(g->page()==NativeMenuPage::Race&&g->competitive()&&g->memory()[0x1ca33]==0,"Record notice missed Little Ramp race");
         auto seed=std::make_unique<NativeMemory>(captured);std::copy_n(g->memory().begin()+0x1ecab,256,seed->begin()+0x1ecab);
         (*seed)[0x5eb79]=11;(*seed)[0x5eb76]=0;(*seed)[0x1ca22]=0x80;
@@ -157,7 +157,7 @@ void recordNotices(const fs::path& pack,const NativeMemory& captured,const std::
         // Reload at the pending cockpit finish, before either report is acknowledged.
         check(g->requestClose(),"Record notice finish did not close");g.reset();
         g=std::make_unique<NativeGameSession>(pack,fs::path{});g->enableCareers(data);g->setNavigation(NativeMenuNavigation::Responsive);g->setTimingCategory(TimingCategory::Enhanced);g->update(0,{});tap(*g);tap(*g);
-        check(g->hasSuspendedSeason(),"Record notice finish was not resumable");tap(*g,0,4);tap(*g);check(g->raceEnded(),"Pending finish did not restore");tap(*g);
+        check(g->hasSuspendedSeason(),"Record notice finish was not resumable");tap(*g,0,8);tap(*g);check(g->raceEnded(),"Pending finish did not restore");tap(*g);
         check(g->page()==NativeMenuPage::Results,"Pending finish missed results");
         // Deliberately disagree with the Original notice trigger in both directions.
         const_cast<NativeMemory&>(g->memory())[0x1bbb1]=route?0xc1:0;
@@ -175,7 +175,7 @@ void recordNotices(const fs::path& pack,const NativeMemory& captured,const std::
             g->setTimingCategory(TimingCategory::Enhanced);image(root/"records-enhanced-restored.ppm",g->render());
             // The notice itself also survives closing on the records page.
             const auto retained=g->render();check(g->requestClose(),"Record notice page did not close");g.reset();
-            g=std::make_unique<NativeGameSession>(pack,fs::path{});g->enableCareers(data);g->setNavigation(NativeMenuNavigation::Responsive);g->setTimingCategory(TimingCategory::Enhanced);g->update(0,{});tap(*g);tap(*g);tap(*g,0,4);tap(*g);
+            g=std::make_unique<NativeGameSession>(pack,fs::path{});g->enableCareers(data);g->setNavigation(NativeMenuNavigation::Responsive);g->setTimingCategory(TimingCategory::Enhanced);g->update(0,{});tap(*g);tap(*g);tap(*g,0,8);tap(*g);
             check(g->page()==NativeMenuPage::Records&&g->render()==retained,"Saved records page lost Enhanced values");
         }
         check(g->requestClose(),"Record notice scenario did not close");

@@ -7,6 +7,7 @@ namespace scr::runtime {
 // result-picture, font and text assets. No original CPU is linked at runtime.
 [[nodiscard]] NativeMenuImage makeNativeCompetitionImage(const NativeMemory&,
     NativeMenuPage,unsigned competitionDivision,unsigned competitionContext=~0u);
+[[nodiscard]] NativeMenuImage makeSingleRaceMatchupImage(const NativeMemory&,unsigned division);
 [[nodiscard]] NativeMenuImage makeEnhancedRecordNoticeImage(const NativeMemory&,
     unsigned competitionDivision,const EnhancedRecordNotice&);
 } // namespace scr::runtime

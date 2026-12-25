@@ -49,7 +49,7 @@ void boards(const fs::path& pack,const fs::path& root,NativeMenuNavigation polic
     const auto shared=root/"shared";auto g=career(pack,root/"private",shared);auto startup=startNativeGame(pack);const HallCatalog catalog{ghostTrackContentIdentity(startup.payload),1};
     SharedHallArchive archive(shared,catalog);seed(archive,catalog);g->setNavigation(policy);
     // Keep a pending real season while viewing every track and both leagues.
-    choose(*g,2);confirm(*g);require(g->page()==NativeMenuPage::Matchup,"Season continuation fixture missing");
+    choose(*g,3);confirm(*g);require(g->page()==NativeMenuPage::Matchup,"Season continuation fixture missing");
     const auto rng=std::vector<std::uint8_t>(g->memory().begin()+0x625a2,g->memory().begin()+0x625a7);
     tap(*g,0,0,true);settle(*g);require(g->hasSuspendedSeason()&&g->page()==NativeMenuPage::Main,"Season was not suspended");open(*g);
     auto unchanged=std::make_unique<NativeMemory>(g->memory());
@@ -81,7 +81,7 @@ void boards(const fs::path& pack,const fs::path& root,NativeMenuNavigation polic
     {SharedHallLock lock(shared);const auto started=std::chrono::steady_clock::now();confirm(*g);g->render();require(std::chrono::steady_clock::now()-started<std::chrono::seconds(1),"Browser performed blocking file I/O on UI thread");}
     loaded(*g);tap(*g,0,0,true);settle(*g);require(g->page()==NativeMenuPage::Main&&g->hasSuspendedSeason(),"Hall Back did not return to its career");
     open(*g);require(hallBoardIndex(g->hallBrowser()->board())==hallBoardIndex(remembered)&&g->hallBrowser()->selected()==selectedRow,"Reopen lost filters/selected record");
-    tap(*g,0,0,true);settle(*g);choose(*g,2);confirm(*g);
+    tap(*g,0,0,true);settle(*g);choose(*g,3);confirm(*g);
     require(g->page()==NativeMenuPage::Matchup&&std::equal(rng.begin(),rng.end(),g->memory().begin()+0x625a2),"Viewing other leagues altered pending season RNG");require(g->requestClose(),"Browser career did not flush");
 }
 void states(const fs::path& pack,const fs::path& root){

@@ -100,6 +100,25 @@ NativeMenuImage result(const NativeMemory& m,unsigned index){
     return image;
 }
 }
+NativeMenuImage makeSingleRaceMatchupImage(const NativeMemory& m,unsigned division){
+    auto image=makeNativeMenuFrame(m,division,false);NativeMenuTextCursor c;
+    const auto write=[&](const std::string& s){for(unsigned char ch:s)glyph(m,image,c,ch);};
+    c={6,11,0,0,15};write(m[0x1c9d0]?"Super League":"Normal League");
+    c.column=25;write("Division ");glyph(m,image,c,'0'+4-division);
+    c={};c.colour=1;text(m,image,c,0x5915e,0);
+    portrait(m,image,m[0x1ca27],12);portrait(m,image,m[0x1ca28],13);
+    trackInfo(m,image,c);
+    menuLine(m,image,c,3,1);c.column=7;write("Fire to race");
+    // The original font uses '<' for punctuation. Reflect its right arrow
+    // in place, keeping the option centred under the opponent's portrait.
+    c.column=23;glyph(m,image,c,'>');
+    for(unsigned y=c.row*8-4;y<c.row*8+4;++y){
+        auto left=image.indices.begin()+y*320+23*7;
+        std::reverse(left,left+7);
+    }
+    write(" Opponent >");
+    return image;
+}
 NativeMenuImage makeEnhancedRecordNoticeImage(const NativeMemory& m,unsigned division,const EnhancedRecordNotice& notice){
     auto image=makeNativeMenuFrame(m,division,false);NativeMenuTextCursor c;
     trackInfo(m,image,c,11);

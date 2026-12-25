@@ -250,7 +250,7 @@ def check_game(args, output, receipt):
                 ('original_header_and_palette', 'full_memory_and_rng_isolation', 'verified_ghost_availability'))):
         raise RuntimeError('Shared Hall browser acceptance is incomplete')
     if (autosave.get('status') != 'passed' or autosave.get('checkpoint_contexts') != 8
-            or any(autosave.get(key) is not True for key in ('conditional_entry_rows', 'three_row_main_menu',
+            or any(autosave.get(key) is not True for key in ('conditional_entry_rows', 'four_row_main_menu',
                    'continue_opens_main_menu', 'resume_season', 'practice_preserves_suspended_season',
                    'existing_native_careers', 'career_switch_isolation'))):
         raise RuntimeError('Native career autosave or Hall persistence regression failed')

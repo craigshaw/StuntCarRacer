@@ -145,6 +145,7 @@ if(WIN32)
     app/presentation/native_wheel_sprites.cpp
     app/presentation/native_cockpit_presentation.cpp
     app/menus/native_menu_flow.cpp
+    app/menus/native_single_race.cpp
     app/menus/native_opening_flow.cpp
     app/menus/native_player_name.cpp
     app/presentation/native_opening_render.cpp

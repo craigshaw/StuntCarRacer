@@ -56,7 +56,7 @@ void careerBinding(const std::filesystem::path& pack,const std::filesystem::path
     NativeGameInput back;back.menu.back=true;
     for(unsigned n=0;n<4&&game.page()!=NativeMenuPage::Main;++n){game.update(0,{});game.update(0,back);game.update(0,{});}
     require(game.page()==NativeMenuPage::Main,"Practice did not return to career menu");
-    tap(game,0,4);tap(game);tap(game);tap(game);
+    tap(game,0,8);tap(game);tap(game);tap(game);
     require(game.page()==NativeMenuPage::Race&&game.competitive()&&game.race().lapRecordingStatistics(),"Career league did not automatically attach its recorder");
     game.update(.12,{});require(!game.race().lapGhostPlayback(1),"League playback was enabled");
 }

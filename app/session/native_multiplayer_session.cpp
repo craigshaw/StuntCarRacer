@@ -129,7 +129,7 @@ void NativeGameSession::observeMultiplayerState(NativeMenuPage previous){
     if(!transitioning()&&menu_->page()==NativeMenuPage::Main)showMultiplayerHome();
 }
 bool NativeGameSession::updateMultiplayer(double elapsed,const NativeGameInput& held,NativeGameUpdate& result){
-    if(!multiplayerStore_||careerPanel_!=CareerPanel::None||singleRace())return false;
+    if(!multiplayerStore_||careerPanel_!=CareerPanel::None)return false;
     const auto pulse=multiplayerClock_.sample(held.menu,elapsed);
     if(multiplayerPanel_!=MultiplayerPanel::None){
         if(storesFailed()&&!errorAcknowledged_&&!multiplayerDraft_&&multiplayerPanel_!=MultiplayerPanel::Notice){returnPanel_=CareerPanel::None;showCareerPanel(CareerPanel::SaveError);return false;}

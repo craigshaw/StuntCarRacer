@@ -4,7 +4,7 @@
 
 namespace scr::runtime {
 enum class NativeOpeningPage { Mode,Name,AddPlayer,Roster,LocalStandings,Complete };
-enum class NativeOpeningAction { None,Changed,BeginName,ShowRoster,Complete,SingleRace };
+enum class NativeOpeningAction { None,Changed,BeginName,ShowRoster,Complete };
 
 // Original startup templates and pre-mode local context. Asset decoding and
 // initializeGameData are already performed by startNativeGame; do not repeat
@@ -27,9 +27,6 @@ public:
     NativeOpeningAction beginMultiplayerName(){multiplayer_=true;completedPlayers_=0;memory_[0x5eb76]=0;page_=NativeOpeningPage::Name;return NativeOpeningAction::BeginName;}
     bool multiplayer()const noexcept{return multiplayer_;}
     void setNavigation(NativeMenuNavigation mode)noexcept{navigation_=mode;}
-    // The player adds Single Race. Keep the original opening for comparison
-    // tests and for the baseline shared by existing saved games.
-    void enableSingleRace();
     // Return to the mode chooser; Computer Link is a disabled native row.
     void returnToMode();
     [[nodiscard]] NativeOpeningPage page()const noexcept{return page_;}
@@ -43,7 +40,7 @@ private:
     Phase phase_{Phase::PaintDelay};
     double remaining_{};
     NativeFireWait fire_;
-    bool multiplayer_{},singleRaceEnabled_{};
+    bool multiplayer_{};
     NativeMenuNavigation navigation_{NativeMenuNavigation::Original};
     unsigned completedPlayers_{};
     int modeSelection_{-1},addSelection_{-1};

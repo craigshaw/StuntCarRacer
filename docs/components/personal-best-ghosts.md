@@ -14,8 +14,8 @@ without interrupting either capture. Original / Enhanced Hall rows remain separa
 ## Player contract
 
 - Retain one personal best, including its ghost, per career, circuit and
-  Normal/Super league. Both Practice and career league races feed the same
-  target: the faster eligible human lap wins regardless of its source mode.
+  Normal/Super league. Practice, Single Race and season races feed the same
+  target. The fastest eligible human lap wins regardless of its source mode.
   Use career identity, not driver name. Original and Modern controls share the
   target; retain source mode and control preset as recording metadata. Local
   multiplayer recording is deferred: its roster slots do not own career targets.
@@ -58,8 +58,8 @@ produced them. In ordinary Practice it removes the active PB ghost; a pinned Hal
 rival remains. It suppresses that partial lap's PB eligibility until the next
 normal boundary, while owner-neutral Hall capture continues.
 
-Show the same brief new-personal-best notice after an improvement in Practice or
-a career league race. League races record laps without displaying a ghost. Keep
+Show the same brief new-personal-best notice after an improvement in Practice,
+Single Race or a season race. Competitive races record laps without displaying a ghost. Keep
 feedback in host presentation rather than changing original cockpit artwork.
 A continuously displayed ahead/behind delta and mid-Practice target changes are
 deferred. Hall rivals are chosen through the Hall browser. Recording remains automatic independently of display

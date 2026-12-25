@@ -28,7 +28,7 @@ std::unique_ptr<NativeGameSession> open(const fs::path& pack,const fs::path& roo
     const auto layout=playerDataLayout(root);auto game=std::make_unique<NativeGameSession>(pack,fs::path{},NativeGameStart::OriginalOpening,root/L"saves/legacy.scr-save");game->enableCareers(root,layout.originalHall,layout.enhancedHall,{});game->enableMultiplayerGames();game->setNavigation(navigation);ready(*game);return game;
 }
 void selectMode(NativeGameSession& game){
-    choose(game,2);
+    choose(game,1);
     for(unsigned frame=0;frame<120&&!game.multiplayerSelection();++frame)game.update(1.0/60,input(16));
     check(game.multiplayerSelection(),"Multiplayer mode did not open saved-game selection");
     game.update(1.0/60,input(16));
@@ -92,13 +92,6 @@ void liveFlow(const fs::path& pack,const fs::path& root,NativeMenuNavigation nav
     check(game->update(0,restart).raceStarted&&game->race().liveTicks()==0&&game->render()==grid,"MP Practice did not return to the same grid");
     game->update(0,leave);settle(*game);ready(*game);
     for(unsigned n=0;n<4&&!game->multiplayerHome();++n)back(*game);check(game->multiplayerHome()&&game->hasSuspendedChampionship()&&game->memory()==*before,"Practice advanced/replaced a suspended championship");
-    back(*game);back(*game);check(game->openingActive(),"Could not return to opening from multiplayer");
-    choose(*game,1);press(*game);press(*game);press(*game);press(*game);press(*game);press(*game);
-    check(game->singleRace()&&game->page()==NativeMenuPage::Race,"Single Race borrowed the active multiplayer session");
-    game->update(0,leave);settle(*game);ready(*game);press(*game);
-    if(game->page()==NativeMenuPage::Records)press(*game);
-    choose(*game,3);press(*game);continueLast(*game);
-    check(game->hasSuspendedChampionship()&&game->memory()==*before,"Single Race changed the saved championship");
     choose(*game,2);press(*game);check(game->multiplayerSelection(),"Home did not return to saved-game selection");choose(*game,2);press(*game);image(*game,root/L"browse.ppm");press(*game);check(game->multiplayerHome(),"Chooser did not directly load game");
     check(game->requestClose()&&fileBytes(root/L"saves/legacy.scr-save")==legacy,"Native journey touched the legacy virtual disk");
 }

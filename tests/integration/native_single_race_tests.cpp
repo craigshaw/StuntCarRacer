@@ -58,21 +58,25 @@ void leave(NativeGameSession& game){
 }
 void run(const fs::path& pack,const fs::path& root,NativeMenuNavigation policy){
     auto session=open(pack,root,policy);auto& g=*session;
-    check(g.menuState().count==3&&g.menuState().disabledRows==8,"Opening choices or Computer Link changed");
-    press(g,0,8);check(g.menuState().selected==0,"Computer Link was selectable");
-    press(g,0,2);image(g,root/"mode.ppm");
+    check(g.menuState().count==2&&g.menuState().disabledRows==4,"Opening choices or Computer Link changed");
+    press(g,0,4);check(g.menuState().selected==0,"Computer Link was selectable");
+    image(g,root/"mode.ppm");
+    press(g);press(g);text(g,"CRAIG");press(g);press(g);
+    check(g.page()==Page::Main&&g.activeCareer()&&g.menuState().count==3,"Missing career menu");
+    const auto career=*g.activeCareer();
+    press(g,0,4);image(g,root/"career.ppm");
     NativeGameInput held;held.menu.controls=16;
     for(unsigned n=0;n<80;++n)g.update(.02,held);
     check(g.page()==Page::SingleLeague,"Held fire skipped setup");settle(g);
-    choose(g,2);check(g.editingName(),"Missing name editor");text(g,"TEST");press(g);
-    check(g.page()==Page::SingleLeague,"Name editor did not return");
+    check(g.menuState().count==2&&!g.editingName(),"League menu exposed a driver editor");
     image(g,root/"league.ppm");
-    choose(g,2);text(g,"CANCEL");back(g);
+    choose(g,2);check(g.page()==Page::Main&&g.menuState().selected==2,"Cancel lost career selection");
+    press(g);
     choose(g,0);check(g.page()==Page::Division,"Missing division choices");image(g,root/"division.ppm");
     choose(g,3);image(g,root/"track.ppm");choose(g,0);
     check(g.singleRace()&&g.competitive()&&!g.multiplayer()&&g.page()==Page::Matchup,"Missing fixture");
     const auto& m=g.memory();const auto name=m.begin()+0x1ecab+11*16;
-    check(std::string(name,name+4)=="test","Name changed on cancel");
+    check(std::string(name,name+career.name.size())==career.name,"Missing career identity");
     image(g,root/"matchup.ppm");const auto first=g.render();
     std::set<unsigned> opponents;
     const auto original=std::make_unique<NativeMemory>(m);
@@ -126,9 +130,10 @@ void run(const fs::path& pack,const fs::path& root,NativeMenuNavigation policy){
     check(tracks.size()==8,"Missing track");
     choose(g,0);choose(g,3);choose(g,0);back(g);check(g.page()==Page::Track,"Matchup Back missed track");
     back(g);back(g);back(g);
-    check(g.openingActive()&&g.menuState().disabledRows==8,"Did not return to opening");
-    choose(g,1);choose(g,0);choose(g,3);choose(g,0);press(g);press(g);leave(g);choose(g,3);
-    check(g.openingActive()&&!g.singleRace()&&!g.activeCareer()&&!g.activeMultiplayer(),"Standalone race created a saved game");
+    check(g.page()==Page::Main&&g.menuState().selected==2,"Back did not return to career menu");
+    choose(g,2);choose(g,0);choose(g,3);choose(g,0);press(g);press(g);leave(g);choose(g,3);
+    check(g.page()==Page::Main&&!g.singleRace()&&g.activeCareer()->id==career.id&&!g.hasSuspendedSeason(),
+          "Single Race changed career or started a season");
     check(g.requestClose(),"Single Race close failed");
 }
 }

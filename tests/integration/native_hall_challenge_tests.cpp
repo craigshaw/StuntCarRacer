@@ -51,7 +51,7 @@ void seed(SharedHallArchive& archive,HallCatalog catalog){
 }
 void journeys(const fs::path& pack,const fs::path& root,NativeMenuNavigation policy){
     const auto shared=root/"shared",privateRoot=root/"private";auto g=career(pack,privateRoot,shared);const auto startup=startNativeGame(pack);HallCatalog catalog{ghostTrackContentIdentity(startup.payload),1};SharedHallArchive archive(shared,catalog);seed(archive,catalog);
-    tap(*g,0,4);tap(*g);require(g->page()==NativeMenuPage::Matchup,"Missing pending season fixture");tap(*g,0,0,true);require(g->hasSuspendedSeason(),"Season did not suspend");
+    tap(*g,0,8);tap(*g);require(g->page()==NativeMenuPage::Matchup,"Missing pending season fixture");tap(*g,0,0,true);require(g->hasSuspendedSeason(),"Season did not suspend");
     const auto earned=*g->activeCareer();
     {NativeCareerStore store(privateRoot);cf::select(store,earned.id);for(bool super:{false,true}){auto pb=scr::test::ghost::lap(earned.id,0,super);pb.context.trackContentIdentity=catalog.trackContent;store.saveGhost(pb);}require(store.flush(),"Cannot seed independent challenge PBs");}
     g->setNavigation(policy);open(*g);
@@ -99,7 +99,7 @@ void journeys(const fs::path& pack,const fs::path& root,NativeMenuNavigation pol
     g=career(pack,privateRoot,shared,false);require(g->activeCareer()->league==earned.league&&g->hasSuspendedSeason(),"Preview close saved the temporary Super league");
     open(*g);board(*g,0,1);tap(*g);wait(*g,NativeMenuPage::Preview);tap(*g);wait(*g,NativeMenuPage::Race);require(g->requestClose(),"Challenge close did not flush");g.reset();
     g=career(pack,privateRoot,shared,false);require(g->activeCareer()->league==earned.league&&g->hasSuspendedSeason(),"Driving close lost the pending season or saved the temporary league");
-    tap(*g,0,4);tap(*g);require(g->page()==NativeMenuPage::Matchup,"Pending season no longer resumes");
+    tap(*g,0,8);tap(*g);require(g->page()==NativeMenuPage::Matchup,"Pending season no longer resumes");
     require(std::equal(saved->begin()+0x625a2,saved->begin()+0x625a7,g->memory().begin()+0x625a2),"Challenge close changed the suspended season RNG");require(g->requestClose(),"Resumed career did not close");
 }
 void unavailable(const fs::path& pack,const fs::path& root){

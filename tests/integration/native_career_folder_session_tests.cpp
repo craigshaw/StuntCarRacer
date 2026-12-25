@@ -37,13 +37,13 @@ std::map<fs::path,std::string> snapshot(const fs::path& root){
 }
 void scenario(const fs::path& pack,const fs::path& root,NativeMenuNavigation navigation){
     const auto data=root/L"data";auto game=open(pack,data);create(*game);const auto id=game->activeCareer()->id;
-    choose(*game,2);tap(*game);check(game->page()==NativeMenuPage::Matchup,"Fixture was not prepared");const auto fixture=progress(game->memory());
+    choose(*game,3);tap(*game);check(game->page()==NativeMenuPage::Matchup,"Fixture was not prepared");const auto fixture=progress(game->memory());
     const auto fixtureMemory=std::make_unique<NativeMemory>(game->memory());
     tap(*game,0,true);check(game->hasSuspendedSeason(),"Season did not suspend before copying");check(game->requestClose(),"Initial folder career did not close");game.reset();
     NativeCareerInfo original;
     {NativeCareerStore store(data,{}, {});check(store.list().size()==1,"Fresh folder discovery failed");original=store.list().front();}
     const auto controlData=root/L"control";fs::copy(data,controlData,fs::copy_options::recursive);
-    auto control=open(pack,controlData);tap(*control);tap(*control);choose(*control,2);tap(*control);
+    auto control=open(pack,controlData);tap(*control);tap(*control);choose(*control,3);tap(*control);
     check(control->page()==NativeMenuPage::Matchup&&control->memory()==*fixtureMemory,"Ordinary Resume changed full native memory");
     fs::copy(original.folder,data/L"careers/incoming",fs::copy_options::recursive);const auto sources=snapshot(data/L"careers"),originalFiles=snapshot(original.folder);
     game=open(pack,data);tap(*game);check(game->careerHome()&&game->menuState().count==2,"Copied folder hid Continue");
@@ -56,7 +56,7 @@ void scenario(const fs::path& pack,const fs::path& root,NativeMenuNavigation nav
         check(entries.size()==2,"Copy was not independently discoverable");for(unsigned n=0;n<entries.size();++n)if(entries[n].folder.filename()==L"incoming")row=n;}
     for(unsigned n=0;n<row;++n)tap(*game,2);tap(*game);image(*game,root/L"loaded.ppm");
     check(game->activeCareer()&&game->activeCareer()->id==id&&game->activeCareer()->folder.filename()==L"incoming"&&game->hasSuspendedSeason(),"Choosing copied career added an action screen or lost continuation");
-    game->setNavigation(NativeMenuNavigation::Responsive);choose(*game,2);tap(*game);check(game->page()==NativeMenuPage::Matchup&&progress(game->memory())==fixture,"Resume after copy changed fixture, damage, progression or RNG");
+    game->setNavigation(NativeMenuNavigation::Responsive);choose(*game,3);tap(*game);check(game->page()==NativeMenuPage::Matchup&&progress(game->memory())==fixture,"Resume after copy changed fixture, damage, progression or RNG");
     check(game->memory()==*fixtureMemory,"Resume after copy changed full native memory");
     check(game->sharedHall().state==HallArchiveState::Missing&&game->enhancedHall().state==HallArchiveState::Missing,"Copied checkpoints minted Hall attempts");
     tap(*game);tap(*control);tap(*game);tap(*control);

@@ -137,7 +137,7 @@ private:
         return canLeaveRace()?NativeRaceMenu::Competitive:NativeRaceMenu::None;
     }
     NativeQuitContext quitContext()const{
-        if(game_->singleRace())return NativeQuitContext::General;
+        if(game_->singleRace())return NativeQuitContext::Career;
         if(game_->multiplayer())return NativeQuitContext::Multiplayer;
         if(game_->activeCareer())return canLeaveRace()&&game_->competitive()?NativeQuitContext::CareerRace:NativeQuitContext::Career;
         return NativeQuitContext::General;

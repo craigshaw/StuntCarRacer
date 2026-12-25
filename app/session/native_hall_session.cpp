@@ -73,7 +73,7 @@ void NativeGameSession::enterHallChallenge(HallChallenge challenge,const NativeM
     enhancedHallStore_->cancelTarget();enhancedHallStore_->cancelBrowser();enhancedChallengeRequest_.reset();hallResolving_=false;
     race_.setGhostTimingCategory(effectiveTimingCategory());
     NativeMenuContinuation flow;flow.page=NativeMenuPage::Preview;
-    menu_=std::make_unique<NativeMenuFlow>(m,flow);menu_->setMainRowCount(3);menu_->setNavigation(navigation_);
+    menu_=std::make_unique<NativeMenuFlow>(m,flow);menu_->enableCareerMenu();menu_->setNavigation(navigation_);
     previewPrepared_=false;releaseInput(held);
     transitionIndices_.assign(previous.indices.begin(),previous.indices.end());fade_.fadeToColor(0);transition_=Transition::OutPreview;
 }
@@ -81,7 +81,7 @@ void NativeGameSession::returnHallChallenge(const NativeMenuInput& held){
     if(!hallChallenge_)throw std::logic_error("No Hall challenge continuation");
     auto c=std::move(hallChallenge_->continuation);hallChallenge_.reset();*data_.memory=*c.memory;
     race_.setGhostTimingCategory(effectiveTimingCategory());
-    menu_=std::make_unique<NativeMenuFlow>(*data_.memory,c.menu);menu_->setMainRowCount(3);menu_->setNavigation(navigation_);
+    menu_=std::make_unique<NativeMenuFlow>(*data_.memory,c.menu);menu_->enableCareerMenu();menu_->setNavigation(navigation_);
     suspendedSeason_=std::move(c.suspendedSeason);previewPrepared_=c.previewPrepared;preparedTrack_=c.preparedTrack;preparedLeague_=c.preparedLeague;
     preparedCompetitive_=c.menu.competitive;lapKey_.reset();ghostNotice_.clear();ghostNoticeSeconds_=0;ghostConditionsDiffer_=false;
     hallBrowserActive_=true;requestHallBrowser();transition_=Transition::None;fade_.reset(readNativePalette(*data_.memory,0x30bd0));

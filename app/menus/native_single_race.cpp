@@ -4,19 +4,33 @@
 #include <stdexcept>
 
 namespace scr::runtime {
-void NativeMenuFlow::startSingleRace(const std::string& driver){
+void NativeMenuFlow::startSingleRace(const NativeMemory& baseline){
+    if(!careerMenu_||page_!=NativeMenuPage::Main||single_)throw std::logic_error("Single Race needs an open career");
     single_=std::make_unique<SingleRace>();
-    single_->fresh=memory_;
-    finishDriverEntry(driver);
+    single_->career=memory_;
+    single_->previous=continuation();
+    // Carry just the human driver into the fresh roster. The season's damage,
+    // standings, record tables and RNG remain in the career copy.
+    auto& fresh=single_->fresh;
+    fresh=baseline;
+    constexpr auto driver=0x1ecaa+11*16;
+    std::copy_n(memory_.begin()+driver,16,fresh.begin()+driver);
+    fresh[0x58b20+11]=memory_[0x58b20+11];
+    initializeNativeMenuSession(fresh);
+    memory_=fresh;
+    competitionContext_=0;
+    divisionSelection_=-1;trackSelections_.fill(-1);
+    openPage(NativeMenuPage::SingleLeague,0,2,0,0);
 }
 
-void NativeMenuFlow::finishDriverEntry(const std::string& driver){
-    if(driver.empty()||driver.size()>12)throw std::invalid_argument("Invalid single race name");
-    auto destination=single_->fresh.begin()+0x1ecab+11*16;
-    std::fill_n(destination,12,' ');
-    std::copy(driver.begin(),driver.end(),destination);
-    memory_=single_->fresh;
-    openPage(NativeMenuPage::SingleLeague,0,3,competitionContext_?1:0,0);
+NativeMenuAction NativeMenuFlow::returnToCareer(){
+    memory_=single_->career;
+    const auto previous=single_->previous;
+    single_.reset();
+    competitionDivision_=previous.division;competitionContext_=previous.context;
+    divisionSelection_=previous.divisionSelection;trackSelections_=previous.trackSelections;
+    openPage(NativeMenuPage::Main,0,3,2,0);
+    return NativeMenuAction::ReturnToCareer;
 }
 
 void NativeMenuFlow::openSingleMatch(){
@@ -37,12 +51,9 @@ void NativeMenuFlow::openSingleFinish(){
 }
 
 NativeMenuAction NativeMenuFlow::confirmSingleChoice(unsigned choice){
-    if(choice==3)return NativeMenuAction::ReturnToMode;
+    if(choice==3)return returnToCareer();
     if(page_==NativeMenuPage::SingleLeague){
-        if(choice==2){
-            page_=NativeMenuPage::SingleName;
-            return NativeMenuAction::EditDriver;
-        }
+        if(choice==2)return returnToCareer();
         competitionContext_=choice?11:0;
         memory_[0x1c9d0]=std::uint8_t(competitionContext_);
         openPractice();
@@ -60,9 +71,9 @@ NativeMenuAction NativeMenuFlow::confirmSingleChoice(unsigned choice){
 NativeMenuAction NativeMenuFlow::singleBack(){
     switch(page_){
     case NativeMenuPage::SingleLeague:case NativeMenuPage::SingleFinish:
-        return NativeMenuAction::ReturnToMode;
+        return returnToCareer();
     case NativeMenuPage::Division:
-        openPage(NativeMenuPage::SingleLeague,0,3,competitionContext_?1:0,0);
+        openPage(NativeMenuPage::SingleLeague,0,2,competitionContext_?1:0,0);
         break;
     case NativeMenuPage::Track:
         openPage(NativeMenuPage::Division,0x18,3,memory_[0x5eb7c]^3,0x80);

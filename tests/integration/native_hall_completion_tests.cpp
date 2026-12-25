@@ -113,17 +113,18 @@ void singleRace(const fs::path& pack,const fs::path& root,const NativeMemory& ca
     auto session=career(pack,root/"player",root/"hall",true);auto& g=*session;
     const auto back=[&](){NativeGameInput input;input.menu.back=true;g.update(0,input);g.update(0,{});};
     const auto choose=[&](unsigned row){tap(g,0,1u<<row);tap(g);};
-    choose(2);require(g.page()==NativeMenuPage::Matchup,"Season setup failed");
+    choose(3);require(g.page()==NativeMenuPage::Matchup,"Season setup failed");
     const auto fixture=std::make_unique<NativeMemory>(g.memory());
-    back();back();back();require(g.openingActive()&&g.hasSuspendedSeason()&&g.flushRecords(),"Season did not suspend");
+    back();require(g.page()==NativeMenuPage::Main&&g.hasSuspendedSeason()&&g.flushRecords(),"Season did not suspend");
     const auto saved=[&](){
         std::ifstream file(g.activeCareer()->folder/"career.scr-career",std::ios::binary);
         require(bool(file),"Missing suspended season");return CareerBytes{std::istreambuf_iterator<char>(file),{}};
     };
     const auto before=saved();
-    choose(1);choose(2);text(g,"SOLO");tap(g);choose(0);choose(3);choose(0);tap(g);tap(g);
+    const auto driver=*g.activeCareer();
+    choose(2);choose(0);choose(3);choose(0);tap(g);tap(g);
     require(g.singleRace()&&g.page()==NativeMenuPage::Race&&g.memory()[0x1ca33]==0&&
-        g.race().lapRecordingStatistics()&&!g.practiceGhostActive(),"Standalone race did not attach Hall capture");
+        g.race().lapRecordingStatistics()&&!g.practiceGhostActive(),"Single Race did not start with competitive recording");
     // The authored three-lap drive needs its exact captured starting pose.
     // Keep the selected human and use the established competitive replay setup.
     auto seed=std::make_unique<NativeMemory>(captured);
@@ -135,6 +136,9 @@ void singleRace(const fs::path& pack,const fs::path& root,const NativeMemory& ca
     opponent.segment=std::uint8_t(((*seed)[0x1ca32]+1)%(*seed)[0x1ca1a]);opponent.subSegment=0;opponent.lateral=128;
     initializeOpponentCoordinates(*data,state::opponent::readInputs(*seed),opponent);state::opponent::writeState(*seed,opponent);
     auto& scene=const_cast<RaceScene&>(g.race());scene.loadNativeState(*seed,payload,{});
+    const GhostLapKey key{driver.id,0,false};const EnhancedBestKey enhancedKey{driver.id,0,false};
+    scene.recordPersonalBestLaps(const_cast<PersonalBestLaps&>(g.personalBestLaps()),{key,GhostLapSource::League});
+    scene.recordEnhancedPersonalBestLaps(*const_cast<EnhancedPersonalBests*>(g.enhancedPersonalBests()),enhancedKey);
     scene.recordHallAttempts(newHallRunId(),g.competitive());g.setTimingCategory(TimingCategory::Enhanced);
     for(const auto input:plan){
         if(g.raceEnded())break;
@@ -147,21 +151,38 @@ void singleRace(const fs::path& pack,const fs::path& root,const NativeMemory& ca
         const auto count=kind==HallRecordKind::Lap?3u:1u;
         require(original.hall&&enhanced.hall&&original.hall->entries(board).size()==count&&
                 enhanced.hall->entries(board).size()==count,"Missing or repeated standalone result");
-        for(const auto& row:original.hall->entries(board))require(row.attempt.name=="solo","Wrong Original driver");
-        for(const auto& row:enhanced.hall->entries(board))require(row.attempt.name=="solo","Wrong Enhanced driver");
+        for(const auto& row:original.hall->entries(board))require(row.attempt.name==driver.name,"Wrong Original driver");
+        for(const auto& row:enhanced.hall->entries(board))require(row.attempt.name==driver.name,"Wrong Enhanced driver");
     }
     tap(g);require(g.page()==NativeMenuPage::Results,"Single Race skipped results");
     tap(g);require(g.page()==NativeMenuPage::Records,"Single Race missed Enhanced record notice");
     tap(g);require(g.page()==NativeMenuPage::SingleFinish,"Single Race reached standings");
-    choose(3);require(g.openingActive()&&saved()==before&&g.personalBestLaps().size()==0&&
-        !g.enhancedPersonalBests()->best({g.activeCareer()->id,0,false}),"Single Race changed the suspended career");
-    tap(g);tap(g);choose(2);
+    choose(3);require(g.page()==NativeMenuPage::Main&&g.hasSuspendedSeason()&&saved()==before,
+                      "Single Race changed the suspended season");
+    const auto best=g.personalBestLaps().best(key);
+    const auto enhancedBest=g.enhancedPersonalBests()->best(enhancedKey);
+    require(best&&!best->samples.empty()&&enhancedBest&&enhancedBest->recording,"Missing Single Race PB or ghost");
+    choose(3);
     require(g.page()==NativeMenuPage::Matchup&&g.memory()==*fixture,"Resume lost suspended fixture or RNG");
     require(g.requestClose(),"Resumed season did not close");
+    session.reset();
+    auto reopened=career(pack,root/"player",root/"hall",false);
+    practice(*reopened);
+    const auto restored=reopened->personalBestLaps().best(key);
+    const auto restoredEnhanced=reopened->enhancedPersonalBests()->best(enhancedKey);
+    require(restored&&restored->hundredths==best->hundredths&&restored->samples.size()==best->samples.size()&&
+            restoredEnhanced&&restoredEnhanced->recording&&restoredEnhanced->time.milliseconds()==enhancedBest->time.milliseconds(),
+            "Practice did not load both Single Race ghosts after restart");
+    NativeGameInput gas;gas.driveControls=1;
+    for(unsigned n=0;n<200&&!reopened->race().lapGhostPlayback(1);++n)reopened->update(.12,gas);
+    require(bool(reopened->race().lapGhostPlayback(1)),"Original Practice ghost did not start");
+    reopened->setTimingCategory(TimingCategory::Enhanced);
+    require(bool(reopened->race().lapGhostPlayback(1)),"Enhanced Practice ghost did not start");
+    require(reopened->requestClose(),"Practice did not close");
 }
 void multiplayerBinding(const fs::path& pack,const fs::path& root){
     NativeGameSession g(pack,{});g.enableCareers(root);g.setNavigation(NativeMenuNavigation::Responsive);g.update(0,{});
-    tap(g,0,4);tap(g);text(g,"FIRST");tap(g);tap(g);text(g,"SECOND");tap(g);tap(g,0,2);tap(g);tap(g);
+    tap(g,0,2);tap(g);text(g,"FIRST");tap(g);tap(g);text(g,"SECOND");tap(g);tap(g,0,2);tap(g);tap(g);
     require(g.multiplayer()&&g.page()==NativeMenuPage::Main,"Local championship fixture did not reach main menu");
     tap(g,0,4);tap(g);tap(g);tap(g);
     require(g.page()==NativeMenuPage::Race&&g.race().lapRecordingStatistics()&&g.personalBestLaps().size()==0,"Local championship did not attach Hall-only capture");

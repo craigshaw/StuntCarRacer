@@ -112,14 +112,17 @@ void NativeMenuFlow::openMain(bool beginLoop){
     // Original menuSystemLoop and handleMainMenu,0x5cfb8 /0x5baea.
     if(beginLoop){memory_[0x1bb5b]&=0x7f;memory_[0x57c62]=0x10;}
     memory_[0x5b83d]=0;
-    openPage(NativeMenuPage::Main,0,mainRowCount_-1,(memory_[0x1ca22]&0x80)?2:1,0);
+    openPage(NativeMenuPage::Main,0,3,(memory_[0x1ca22]&0x80)?(careerMenu_?3:2):1,0);
     competitive_=false;
 }
-void NativeMenuFlow::setMainRowCount(unsigned count){
-    if(count<3||count>4)throw std::invalid_argument("Invalid main menu row count");
-    mainRowCount_=count;
-    if(mainSelection_>=int(count))mainSelection_=int(count)-1;
-    if(page_==NativeMenuPage::Main){memory_[maxIndex]=std::uint8_t(count-2);memory_[selection]=std::uint8_t(std::min(unsigned(memory_[selection]),count-1));}
+void NativeMenuFlow::enableCareerMenu(){
+    careerMenu_=true;
+    if(page_==NativeMenuPage::Main){
+        // A saved three-row menu used row 3 for the season. A newly opened
+        // native menu also defaults to that row after a competitive race.
+        if(memory_[selection]==2&&(memory_[maxIndex]==1||mainSelection_<0))memory_[selection]=3;
+        memory_[maxIndex]=2;
+    }
 }
 void NativeMenuFlow::openPractice(){
     const bool skipDivision=(memory_[0x5eb7d]&1)!=0;
@@ -148,7 +151,8 @@ NativeMenuAction NativeMenuFlow::confirm(){
             return NativeMenuAction::ShowHallOfFame;
         }
         if(selected==1){openPractice();return NativeMenuAction::Changed;}
-        if(selected==2){
+        if(careerMenu_&&selected==2)return NativeMenuAction::StartSingleRace;
+        if(selected==(careerMenu_?3u:2u)){
             memory_[0x1ca22]=0x80;memory_[0x5eb7d]=0;competitive_=true;
             multiplayerTrackEnd_=false;
             competitionDivision_=memory_[0x1c9ce];
@@ -342,7 +346,7 @@ void NativeMenuFlow::returnFromRace(){
     // previous successful Practice choice set divisionSelectedFlag.
     if(memory_[0x5eb7d])openPractice();
 }
-NativeMenuAction NativeMenuFlow::startCompetition(){if(page_!=NativeMenuPage::Main)throw std::logic_error("Competition must start at Main");memory_[0x1bb1a]=memory_[0x1bb1b]=0;memory_[selection]=2;return confirm();}
+NativeMenuAction NativeMenuFlow::startCompetition(){if(page_!=NativeMenuPage::Main)throw std::logic_error("Competition must start at Main");memory_[0x1bb1a]=memory_[0x1bb1b]=0;memory_[selection]=careerMenu_?3:2;return confirm();}
 NativeMenuAction NativeMenuFlow::startPracticeSelection(){if(page_!=NativeMenuPage::Main)throw std::logic_error("Practice must start at Main");memory_[0x1bb1a]=memory_[0x1bb1b]=0;memory_[selection]=1;return confirm();}
 void NativeMenuFlow::returnFromSave(bool cancelled){
     if(cancelled&&navigation_==NativeMenuNavigation::Responsive)openPage(NativeMenuPage::LoadSave,4,3,3,0);

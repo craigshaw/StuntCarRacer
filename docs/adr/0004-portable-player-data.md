@@ -5,11 +5,14 @@ status: accepted
 # Portable player data and native multiplayer continuation
 
 Assets, settings, careers, multiplayer games and both Hall categories belong in
-`data/` beside the executable. Everyone using the folder shares its data; moving
-it carries the game, and independent copies stay independent. This supersedes
+one portable folder, normally `data/` beside the executable. Everyone using the
+folder shares its data. Moving it carries the game, and copies stay independent.
+This supersedes
 [ADR 0003](0003-per-user-player-data.md). Straightforward ownership/copying takes
-priority over implicit Windows profile storage. There is no marker or fallback;
-`--data-dir` remains a complete development/special-installation override.
+priority over implicit Windows profile storage. There is no marker or profile fallback.
+[Startup](../components/recomplauncher.md#storage-selection) also recognises
+a valid sibling `recompdata/` import. `--data-dir` remains the highest-priority
+override for the entire layout.
 
 Each career/named multiplayer game has a self-contained folder discovered from
 its conventional checkpoint filename. Careers include private PBs, ghosts and

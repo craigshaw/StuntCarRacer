@@ -5,12 +5,10 @@
 [app/persistence/](../../app/persistence/) owns codecs and storage.
 [Playing](../playing.md) documents the user-facing routes and recovery choices.
 
-The [portable-data and multiplayer-save design](portable-player-data.md) is being
-implemented in stages. Explicit-root paths, host ownership and self-contained
-career folders and named multiplayer games are in place. Multiplayer uses native
-autosave/Resume on default and explicit roots. Normal launches now use `data/`
-beside the executable, with convention-based saved-game discovery. All six stages
-are complete, with automated verification and maintainer manual sign-off.
+Sessions use the [portable layout](portable-player-data.md) supplied by the
+host. Career and multiplayer discovery, autosave, Resume and both Hall
+categories use the same [selected root](recomplauncher.md#storage-selection)
+regardless of how the game started.
 
 ## Transitions
 

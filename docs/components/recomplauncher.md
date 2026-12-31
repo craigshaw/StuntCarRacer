@@ -6,9 +6,29 @@ Windows EXE. RecompLauncher expands `{data}` to `recompdata/` in the game
 folder. Both modes use the existing [portable layout](portable-player-data.md)
 and acquire the same per-root ownership lock as standalone play.
 
+## Storage selection
+
+[Startup](../../app/launcher/native_launch_options.cpp) resolves one complete
+layout, independently of the requested window or launch mode. In priority order:
+
+1. `--data-dir <directory>` overrides all other locations.
+2. A nonempty `RECOMPLAUNCHER_DATA` selects the supplied directory, even
+   before import. Both this and the command-line path support Easy Setup.
+3. For ordinary direct launches, probe `recompdata/` beside the executable.
+   [The pack loader](../../app/assets/local_asset_pack.cpp) must accept the
+   complete pack, including source and payload hashes. Neither a directory
+   nor a settings file establishes a valid installation.
+4. Otherwise use the standalone `data/` beside the executable.
+
+The probe is read-only. The host locks the selected root before setup,
+preference reads or session startup and checks the pack again under that
+lock. A busy or unwritable selected root never redirects play to another
+folder. No files are copied or merged. Explicit setup and Play modes require
+a supplied root, so they never guess where to import or repair assets.
+
 | Invocation | Behaviour |
 | --- | --- |
-| No arguments | Show the native launcher using `data/` beside the EXE. |
+| No arguments | Show the native launcher using the selected layout, even after Easy Setup. |
 | `--prepare --adf={input:game} --data-dir {data}` | Check the supplied disk, import the pack and set up preferences without a window. |
 | `--prepare --data-dir {data}` | Revalidate the retained pack on an update when the original disk is unavailable. |
 | `--play --data-dir {data}` | Use the native Play handler to open the original game directly. Show setup on a missing or damaged pack, unsupported settings or startup failure. |
@@ -32,7 +52,9 @@ The game requires no source disk for Play.
 
 ## Settings and progress
 
-In managed mode the [preference writer](../../app/launcher/native_display_settings.cpp)
+Both launch routes into shared storage use managed preferences, including
+the native launcher's Play button and in-game Apply. The
+[preference writer](../../app/launcher/native_display_settings.cpp)
 always uses `SCR display 12`, so editing `aspect` to `auto` or `21x9` in place
 works after switching to 4:3. Before first launch, the launcher can write
 just the edited keys. The reader completes these from native defaults and
@@ -55,9 +77,10 @@ assets and development recordings stay out of the save list.
 
 Use the [Release presets](../development.md#build-test-and-stage).
 `player_data_layout_tests`, `player_data_ownership_tests`,
-`native_launcher_tests` and `native_display_tests` cover parsing, storage,
-settings and startup. `recomplauncher_setup_tests` runs the actual EXE with
-the manifest arguments and a private ADF. `release_policy_tests` checks the
+`native_launcher_tests` and `native_display_tests` cover priority, missing and
+damaged imports, coexisting roots, settings and startup. `recomplauncher_setup_tests`
+runs the actual EXE with manifest arguments, the environment override and
+a private ADF. `release_policy_tests` checks the
 manifest contract and clean distribution. Validate the shipped JSON against
 the [launcher schema](https://recomplauncher.com/schema/recomplauncher.json).
 

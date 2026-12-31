@@ -1,6 +1,7 @@
 """Exercise Easy Setup through the GUI executable's actual redirected pipe."""
 from pathlib import Path
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -54,6 +55,19 @@ def check(executable, adf, install):
     assert 'wrong-input' not in run(success=False)
     source.write_bytes(original)
     assert 'progress 1 ' in run(source) and pack.read_bytes() == content
+
+    # Use an unrelated working directory and the real Windows environment.
+    other = install / 'different folder 車'
+    env = dict(os.environ, RECOMPLAUNCHER_DATA=str(other))
+    subprocess.run([player, '--prepare', f'--adf={source}'], env=env, cwd=data,
+                   timeout=8, check=True, capture_output=True)
+    assert (other / pack.relative_to(data)).read_bytes() == content
+    other_settings = other / 'settings.ini'
+    other_settings.write_text('aspect=auto\n', encoding='utf-8')
+    subprocess.run([player, '--prepare', '--data-dir', data], env=env, cwd=data,
+                   timeout=8, check=True, capture_output=True)
+    assert other_settings.read_text() == 'aspect=auto\n'
+    assert not (install / 'data').exists()
 
 
 if __name__ == '__main__':

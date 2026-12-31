@@ -29,7 +29,11 @@ NativeLaunchOptions parse(bool& preparing){
     try{
         std::vector<std::wstring> arguments;for(int n=1;n<count;++n)arguments.emplace_back(args[n]);
         preparing=std::find(arguments.begin(),arguments.end(),L"--prepare")!=arguments.end();
-        auto options=parseNativeLaunchOptions(defaultNativeLaunchPaths(),arguments);LocalFree(args);return options;
+        std::wstring data(32768,L'\0');
+        const auto length=GetEnvironmentVariableW(L"RECOMPLAUNCHER_DATA",data.data(),DWORD(data.size()));
+        if(length>=data.size())throw std::invalid_argument("RECOMPLAUNCHER_DATA is too long.");
+        data.resize(length);
+        auto options=parseNativeLaunchOptions(nativeExecutablePath(),arguments,data);LocalFree(args);return options;
     }catch(...){LocalFree(args);throw;}
 }
 // A Windows GUI executable has no console. Easy Setup supplies a pipe.

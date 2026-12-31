@@ -93,15 +93,17 @@ git config core.hooksPath .githooks
 & '.\dist\Stunt Car Racer.exe' --data-dir "$PWD\working\player-data"
 ```
 
-Run the staged player directly for ordinary play. It uses the `data/` directory
-beside the executable. The example selects isolated playtest data.
+Run the staged player directly for ordinary play. It opens the native launcher.
+The example selects isolated playtest data.
 The verifier accepts `--adf <path>` and imports the default root ADF if the
 development pack is missing.
 
 `--data-dir` overrides the complete layout including assets, `settings.ini`, careers,
 named `multiplayer/` games and both `hall-of-fame/` categories.
-[RecompLauncher](components/recomplauncher.md) passes it to both `--prepare`
-and `--play`. The player no longer
+[RecompLauncher](components/recomplauncher.md#storage-selection) passes it to
+both `--prepare` and `--play`. Without it, `RECOMPLAUNCHER_DATA` takes
+precedence over automatic discovery. Direct launches prefer an executable-local
+`recompdata/` with a verified pack, then `data/`. The player no longer
 accepts `--asset-pack`, `--settings-file` or `--save-file`; direct-race/replay tools
 keep their separate interfaces. Pass `--recordings-dir <directory>` to the player
 to record a development session.

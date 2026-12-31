@@ -34,35 +34,46 @@ int main(int argc,char** argv)try{
     require(playerDataLayout("relative-data").root==output/"cwd/relative-data","Explicit relative root used the wrong working directory");
     require(playerDataLayout(layout.root/".."/"data").root==layout.root,"Lexical root alias changed the layout");
 #ifdef _WIN32
-    const auto defaultLayout=playerDataLayout(output/"default-root");
-    const NativeLaunchPaths defaults{defaultLayout.pack,defaultLayout.settings,{},defaultLayout.root};
-    const auto normal=parseNativeLaunchOptions(defaults,{});
-    require(normal.dataLayout.root==defaults.dataRoot&&normal.paths.dataRoot==defaults.dataRoot,"Normal launches are not portable");
+    const auto normal=parseNativeLaunchOptions(executable,{});
+    require(normal.dataLayout.root==layout.root&&normal.paths.dataRoot==layout.root,"Normal launches are not portable");
     require(normal.mode==NativeLaunchMode::Launcher&&!normal.paths.managedSettings,"Standalone launch became managed");
-    const auto setup=parseNativeLaunchOptions(defaults,{L"--prepare",L"--adf=Disk = 1.adf",L"--data-dir",L"managed"});
+    const auto environment=output/L"managed-\u8eca";
+    const auto direct=parseNativeLaunchOptions(executable,{},environment);
+    require(direct.mode==NativeLaunchMode::Launcher&&direct.paths.managedSettings&&direct.dataLayout.root==environment,
+        "Environment override required an import or skipped the launcher");
+    for(const auto* mode:{L"--prepare",L"--play"}){
+        const auto viaEnvironment=parseNativeLaunchOptions(executable,{mode},environment);
+        require(viaEnvironment.paths.dataRoot==environment&&viaEnvironment.paths.managedSettings,
+            "Managed mode ignored the supplied environment");
+    }
+    const auto explicitRoot=parseNativeLaunchOptions(executable,{L"--data-dir",L"other"},environment);
+    require(explicitRoot.paths.dataRoot==output/"cwd/other"&&!explicitRoot.paths.managedSettings,
+        "Environment took precedence over explicit standalone storage");
+    require(!fs::exists(environment)&&!fs::exists(explicitRoot.paths.dataRoot),"Override resolution created folders");
+    const auto setup=parseNativeLaunchOptions(executable,{L"--prepare",L"--adf=Disk = 1.adf",L"--data-dir",L"managed"});
     require(setup.mode==NativeLaunchMode::Prepare&&setup.adf==output/"cwd"/"Disk = 1.adf"&&setup.paths.managedSettings,"Easy Setup arguments lost the disk or mode");
-    const auto reuse=parseNativeLaunchOptions(defaults,{L"--prepare",L"--data-dir",L"managed"});
-    const auto play=parseNativeLaunchOptions(defaults,{L"--play",L"--data-dir",L"managed"});
+    const auto reuse=parseNativeLaunchOptions(executable,{L"--prepare",L"--data-dir",L"managed"});
+    const auto play=parseNativeLaunchOptions(executable,{L"--play",L"--data-dir",L"managed"});
     require(play.mode==NativeLaunchMode::Play&&play.paths.managedSettings&&!reuse.adf&&play.paths.pack==setup.paths.pack&&
         reuse.paths.settings==play.paths.settings&&play.dataLayout.root!=normal.dataLayout.root,"Managed launch roots differ");
-    rejected([&]{parseNativeLaunchOptions(defaults,{L"--prepare"});});
-    rejected([&]{parseNativeLaunchOptions(defaults,{L"--play"});});
-    rejected([&]{parseNativeLaunchOptions(defaults,{L"--play",L"--prepare",L"--data-dir",L"managed"});});
-    rejected([&]{parseNativeLaunchOptions(defaults,{L"--prepare",L"--adf=",L"--data-dir",L"managed"});});
-    rejected([&]{parseNativeLaunchOptions(defaults,{L"--play",L"--adf=one",L"--data-dir",L"managed"});});
-    rejected([&]{parseNativeLaunchOptions(defaults,{L"--prepare",L"--adf=one",L"--adf=two",L"--data-dir",L"managed"});});
-    const auto isolated=parseNativeLaunchOptions(defaults,{L"--data-dir",L"relative-data",L"--fullscreen",L"--windowed",L"--interpolate"});
+    rejected([&]{parseNativeLaunchOptions(executable,{L"--prepare"});});
+    rejected([&]{parseNativeLaunchOptions(executable,{L"--play"});});
+    rejected([&]{parseNativeLaunchOptions(executable,{L"--play",L"--prepare",L"--data-dir",L"managed"});});
+    rejected([&]{parseNativeLaunchOptions(executable,{L"--prepare",L"--adf=",L"--data-dir",L"managed"});});
+    rejected([&]{parseNativeLaunchOptions(executable,{L"--play",L"--adf=one",L"--data-dir",L"managed"});});
+    rejected([&]{parseNativeLaunchOptions(executable,{L"--prepare",L"--adf=one",L"--adf=two",L"--data-dir",L"managed"});});
+    const auto isolated=parseNativeLaunchOptions(executable,{L"--data-dir",L"relative-data",L"--fullscreen",L"--windowed",L"--interpolate"});
     require(isolated.dataLayout.root==isolated.paths.dataRoot&&isolated.paths.dataRoot==output/"cwd/relative-data","CLI root was not resolved once");
     const auto& paths=isolated.paths;
     require(paths.pack==isolated.dataLayout.pack&&paths.settings==isolated.dataLayout.settings,"Whole-root override leaked legacy paths");
     require(paths.recordings.empty()&&isolated.fullscreen==false&&isolated.interpolate==true,"CLI enabled recording or lost transient presentation overrides");
-    const auto recorded=parseNativeLaunchOptions(defaults,{L"--recordings-dir",L"recordings"});
+    const auto recorded=parseNativeLaunchOptions(executable,{L"--recordings-dir",L"recordings"});
     require(recorded.paths.recordings==output/"cwd/recordings","Recording option differs");
-    for(const auto* retired:{L"--asset-pack",L"--settings-file",L"--save-file",L"--import-from",L"--import-hall-from"})rejected([&]{parseNativeLaunchOptions(defaults,{retired,L"external"});});
+    for(const auto* retired:{L"--asset-pack",L"--settings-file",L"--save-file",L"--import-from",L"--import-hall-from"})rejected([&]{parseNativeLaunchOptions(executable,{retired,L"external"});});
     require(!fs::exists(paths.dataRoot),"Parsing arguments created the data root");
-    rejected([&]{parseNativeLaunchOptions(defaults,{L"--unknown"});});
-    rejected([&]{parseNativeLaunchOptions(defaults,{L"--data-dir"});});
-    rejected([&]{parseNativeLaunchOptions(defaults,{L"--data-dir",L""});});
+    rejected([&]{parseNativeLaunchOptions(executable,{L"--unknown"});});
+    rejected([&]{parseNativeLaunchOptions(executable,{L"--data-dir"});});
+    rejected([&]{parseNativeLaunchOptions(executable,{L"--data-dir",L""});});
 #endif
     std::cout<<"{\"status\":\"passed\",\"checks\":"<<checks<<",\"resolution_without_writes\":true}\n";return 0;
 }catch(const std::exception& error){std::cerr<<error.what()<<'\n';return 1;}

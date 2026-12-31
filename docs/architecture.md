@@ -47,13 +47,15 @@ for build trees, fixture requirements and staging.
 
 ## Startup and race lifetime
 
-The host resolves and locks one data root before launcher reads/writes. There is
-no Windows profile discovery or saved-data import. Compatible saved-game folders
-are discovered when sessions start.
+The host [selects one data root](components/recomplauncher.md#storage-selection)
+and locks it before reading preferences or writing files. With no overrides, a
+read-only check for a valid imported pack in executable-local `recompdata/`
+precedes the standalone `data/` default. There is no Windows profile discovery
+or saved-data import. Compatible saved-game folders are discovered when sessions start.
 The launcher imports assets and saves pending preferences before constructing
 `NativeGameSession`. [RecompLauncher](components/recomplauncher.md) uses the
-same import and Play paths with an explicit, independent data root. Its setup
-step exits before window creation. Interactive failures remain recoverable
+same import and Play paths with an explicit root. Its setup step exits before
+window creation. Only `--play` bypasses the native launcher. Interactive failures remain recoverable
 in the native launcher. The session owns
 menus, race preparation and return; `RaceScene` advances the race and captures
 presentation frames. See [assets](components/assets.md) for initialization order

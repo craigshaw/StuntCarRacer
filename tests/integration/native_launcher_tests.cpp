@@ -41,6 +41,47 @@ void assets(const std::filesystem::path& pack,const std::filesystem::path& root,
         require(bytes(adf)==original,"Failure recovery modified the source ADF");
     }
 }
+void sharedInstallation(const std::filesystem::path& pack,const std::filesystem::path& root){
+    namespace fs=std::filesystem;
+    const auto exe=fs::absolute(root)/"install"/"Renamed.exe";
+    const auto shared=playerDataLayout(exe.parent_path()/"recompdata");
+    const auto standalone=portablePlayerDataLayout(exe);
+    fs::create_directories(shared.root);
+    require(parseNativeLaunchOptions(exe,{}).paths.dataRoot==standalone.root&&fs::is_empty(shared.root),
+        "Empty recompdata displaced standalone storage or was modified");
+    fs::create_directories(shared.pack.parent_path());
+    fs::create_directories(standalone.pack.parent_path());
+    const auto valid=bytes(pack);
+    write(standalone.pack,valid);
+    write(standalone.settings,"untouched");
+    auto damaged=valid;damaged.back()^=1;
+    write(shared.pack,damaged);
+    const auto fallback=parseNativeLaunchOptions(exe,{});
+    require(fallback.paths.pack==standalone.pack&&!fallback.paths.managedSettings&&bytes(shared.pack)==damaged,
+        "Invalid payload displaced the standalone import or was modified");
+    write(shared.pack,valid);
+    write(shared.settings,"controls=modern\n");
+    const auto direct=parseNativeLaunchOptions(exe,{});
+    const auto play=parseNativeLaunchOptions(exe,{L"--play",L"--data-dir",shared.root.wstring()});
+    require(direct.mode==NativeLaunchMode::Launcher&&direct.paths.managedSettings&&direct.paths.pack==play.paths.pack&&
+        direct.paths.settings==play.paths.settings&&direct.paths.dataRoot==play.paths.dataRoot&&
+        direct.dataLayout.careers==shared.careers&&direct.dataLayout.multiplayer==shared.multiplayer&&
+        direct.dataLayout.originalHall.root==shared.originalHall.root&&direct.dataLayout.enhancedHall.root==shared.enhancedHall.root,
+        "Direct launch did not share the complete installation");
+    NativeLauncher launcher(direct.paths);
+    require(launcher.preferences().controls==DriveControlPreset::Modern&&launcher.saveForPlay()&&
+        bytes(shared.settings).rfind("SCR display 12\n",0)==0,"Direct launch lost managed settings compatibility");
+    auto edited=bytes(shared.settings);
+    edited.replace(edited.find("aspect=original"),15,"aspect=auto");
+    write(shared.settings,edited);
+    require(NativeLauncher(play.paths).preferences().view==NativeView::AutoNative&&bytes(standalone.settings)=="untouched",
+        "Managed aspect edit failed or standalone settings changed");
+    require(parseNativeLaunchOptions(exe,{L"--data-dir",shared.root.wstring()}).paths.managedSettings,
+        "Explicit shared data path downgraded settings");
+    require(parseNativeLaunchOptions(exe,{},standalone.root).paths.pack==standalone.pack&&
+        parseNativeLaunchOptions(exe,{L"--data-dir",standalone.root.wstring()},shared.root).paths.pack==standalone.pack,
+        "Automatic discovery displaced an override");
+}
 void managedSettings(const std::filesystem::path& root){
     auto files=paths(root);files.managedSettings=true;
     const auto& ini=files.settings;
@@ -81,7 +122,8 @@ void preferences(const std::filesystem::path& root){
     NativeLauncher overridden(files,true,true);require(overridden.preferences().fullscreen&&overridden.preferences().interpolate,"Launch override not visible");
     require(overridden.saveForPlay()&&loadDisplayPreferences(files.settings)==faithful,"Play persisted a launch-only override");
     overridden.change(2);overridden.change(2);require(overridden.saveForPlay()&&loadDisplayPreferences(files.settings).interpolate,"Explicit preference edit did not override launch policy");
-    require(defaultNativeLaunchPaths().pack.is_absolute()&&defaultNativeLaunchPaths().recordings.empty(),"Player defaults depend on working directory or enable recording");
+    const auto defaults=parseNativeLaunchOptions(nativeExecutablePath(),{});
+    require(defaults.paths.pack.is_absolute()&&defaults.paths.recordings.empty(),"Player defaults depend on working directory or enable recording");
     write(files.settings,"SCR display 99\nfuture settings\n");NativeLauncher future(files);require(!future.saveForPlay()&&bytes(files.settings)=="SCR display 99\nfuture settings\n","Play silently overwrote unsupported settings");future.resetPreferences();require(future.saveForPlay(),"Explicit defaults could not replace preserved future settings");
     bool preserved=false;for(const auto& file:std::filesystem::directory_iterator(root))if(file.path().filename().wstring().find(L"display.ini.unsupported-")==0)preserved|=bytes(file.path())=="SCR display 99\nfuture settings\n";require(preserved,"Reset did not preserve unknown settings bytes");
 }
@@ -172,7 +214,7 @@ void snapshot(const std::filesystem::path& root,NativeLauncher& model,int width,
 int main(int argc,char** argv)try{
     if(argc<3||argc>4)throw std::invalid_argument("native_launcher_tests pack output [adf]");
     const std::filesystem::path root=argv[2];std::filesystem::create_directories(root);const std::filesystem::path adf=argc==4?argv[3]:"";
-    assets(argv[1],root,adf);managedSettings(root);preferences(root);recording(argv[1],root);
+    assets(argv[1],root,adf);sharedInstallation(argv[1],root);managedSettings(root);preferences(root);recording(argv[1],root);
     ULONG_PTR token{};Gdiplus::GdiplusStartupInput input;require(Gdiplus::GdiplusStartup(&token,&input,nullptr)==Gdiplus::Ok,"Cannot initialize preview capture");
     {NativeLauncher ready(paths(root));snapshot(root,ready,960,720,L"launcher-ready.png");snapshot(root,ready,740,640,L"launcher-compact.png");
     NativeLauncher missing(paths(root/L"first-run"));snapshot(root,missing,960,720,L"launcher-first-run.png");}

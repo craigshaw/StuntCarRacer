@@ -10,15 +10,19 @@ record the runtime contracts.
 
 ## Ownership and folder convention
 
-One `data/` directory beside the executable holds assets, settings, saved games
-and records. Everyone using that game folder sees the same data, regardless of
-Windows account. Moving the folder carries the complete game; separate copies
+One selected directory holds assets, settings, saved games and records.
+Standalone installs use `data/` beside the executable. A verified
+[RecompLauncher import](recomplauncher.md#storage-selection) uses the same
+layout in `recompdata/` for both launch methods. Everyone using that game
+folder sees the same data, regardless of Windows account. Moving the folder
+carries the complete game. Separate copies
 are independent. There is no portable marker, Windows profile discovery, implicit
 AppData fallback, migration receipt or automatic synchronisation.
 
 ```text
 Stunt Car Racer/
   Stunt Car Racer.exe
+  recomplauncher.json
   LICENSE
   THIRD_PARTY_NOTICES.md
   data/
@@ -154,8 +158,9 @@ Computer Link remains deferred.
 ## Storage and host boundaries
 
 Resolve the root from the executable directory independently of its basename,
-working directory or shortcut. `--data-dir` overrides the entire layout once,
-including both Hall categories. `--recordings-dir` explicitly enables developer
+working directory or shortcut. `--data-dir`, then `RECOMPLAUNCHER_DATA`,
+override discovery for the entire layout, including both Hall categories.
+`--recordings-dir` explicitly enables developer
 recording. Individual player save-path and import overrides are unsupported.
 
 Acquire process-held root ownership before launcher writes. Aliases identify the

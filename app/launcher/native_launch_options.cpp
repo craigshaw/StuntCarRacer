@@ -1,8 +1,25 @@
 #include "launcher/native_launcher.h"
+#include "assets/local_asset_pack.h"
 #include <stdexcept>
 
 namespace scr::runtime {
-NativeLaunchOptions parseNativeLaunchOptions(const NativeLaunchPaths& defaults,const std::vector<std::wstring>& args){
+namespace {
+namespace fs=std::filesystem;
+std::optional<PlayerDataLayout> importedLayout(const fs::path& directory){
+    // Only probe the pack. The host locks the chosen root before reading
+    // preferences or opening a session, and the launcher rechecks the pack.
+    std::error_code error;
+    if(!fs::is_directory(directory,error))return {};
+    try{
+        auto layout=playerDataLayout(directory);
+        (void)loadLocalAssetPack(layout.pack);
+        return layout;
+    }catch(const std::runtime_error&){return {};}
+    catch(const std::invalid_argument&){return {};}
+}
+}
+NativeLaunchOptions parseNativeLaunchOptions(const fs::path& executable,const std::vector<std::wstring>& args,
+    const fs::path& launcherData){
     NativeLaunchOptions options;
     std::optional<std::filesystem::path> root,recordings;
     for(std::size_t n=0;n<args.size();++n){
@@ -32,9 +49,25 @@ NativeLaunchOptions parseNativeLaunchOptions(const NativeLaunchPaths& defaults,c
         else recordings=value;
     }
     if(options.adf&&options.mode!=NativeLaunchMode::Prepare)throw std::invalid_argument("--adf requires --prepare.");
-    const bool managed=options.mode!=NativeLaunchMode::Launcher;
-    if(managed&&!root)throw std::invalid_argument("--prepare and --play require --data-dir.");
-    options.dataLayout=playerDataLayout(root?*root:defaults.dataRoot);const auto& layout=options.dataLayout;
+    const auto shared=executable.parent_path()/"recompdata";
+    bool managed=options.mode!=NativeLaunchMode::Launcher;
+    if(root){
+        options.dataLayout=playerDataLayout(*root);
+        // An explicit path can also point straight at the shared installation.
+        std::error_code error;
+        managed=managed||fs::equivalent(options.dataLayout.root,shared,error);
+    }else if(!launcherData.empty()){
+        options.dataLayout=playerDataLayout(launcherData);
+        managed=true;
+    }else if(managed){
+        throw std::invalid_argument("--prepare and --play require --data-dir or RECOMPLAUNCHER_DATA.");
+    }else if(auto imported=importedLayout(shared)){
+        options.dataLayout=*imported;
+        managed=true;
+    }else{
+        options.dataLayout=portablePlayerDataLayout(executable);
+    }
+    const auto& layout=options.dataLayout;
     options.paths={layout.pack,layout.settings,{},layout.root,managed};
     if(recordings)options.paths.recordings=*recordings;
     return options;

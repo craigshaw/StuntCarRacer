@@ -1,7 +1,9 @@
 # Stunt Car Racer
 
+A port of the original **Stunt Car Racer** for Windows. Bring your own Amiga
+disk image. No emulator required.
 
-  A port of the original <strong>Stunt Car Racer</strong> for Windows. Bring your own Amiga disk image. No emulator required.
+**[Download v0.6.1 for Windows x64][download]** · [SHA-256][checksum] · [How to play](#play)
 
 [![Stunt Car Racer running in 16:9](docs/screenshots/hero.png)](docs/screenshots/hero.png)
 
@@ -9,8 +11,8 @@
 
 - **Original racing.** All eight tracks, including Draw Bridge, both leagues,
   Practice and championships, retaining the original physics, AI and race rules.
-- **[Single Race](docs/playing.md#single-race).** From your career, pick any
-  circuit, league and opponent for a three-lap race without advancing the season.
+- **Single Race.** From your career, pick any circuit, league and opponent
+  for a three-lap race without advancing the season.
 - **[Careers](#careers) and [records](#hall-of-fame).** Multiple single-player
   careers, autosave, Resume Season and an installation-wide top-20 Hall of Fame,
   with track/league filters and ghost availability.
@@ -41,7 +43,7 @@ default, and Original timing is available in Settings.
 ### Widescreen
 
 For edge-to-edge racing, choose **Auto (Native)** under Aspect ratio and **Fit**
-under Image sizing in the launcher or [Settings](docs/playing.md#settings).
+under Image sizing in the launcher or in-game Settings.
 This matches the window or fullscreen display from 4:3 to 32:9, including 16:10
 and ultrawide panels such as 3440×1440. The default remains **4:3 (Original)**.
 
@@ -94,27 +96,52 @@ follows the recorded lap.
 
 ## Play
 
-1. Open **Stunt Car Racer.exe** (source builds: `dist/`).
-2. Choose your own [supported Amiga ADF](docs/components/assets.md#import).
-   It is imported once; the original file stays unchanged.
+1. [Download the Windows x64 ZIP][download] and extract it to a writable folder.
+2. Open **Stunt Car Racer.exe** and choose your own Amiga ADF. The game
+   supports the Quartex (QTX) and Woodpecker versions. It imports the disk
+   once and leaves the original file unchanged.
 3. Choose your settings, press **Play**, then open a career under Single Player
    League or start a local multiplayer championship.
 
-Drive with **arrows/WASD** and **Space** for boost, or an XInput controller.
-Original controls latch acceleration; Modern uses held gas. **Esc / controller
-Start** opens the Game menu while racing; **F10** opens Settings.
+**Compatible with [RecompLauncher](https://recomplauncher.com/).** Select
+your Amiga ADF in Easy Setup, configure your preferences and play. Optional
+cloud saves keep your careers, multiplayer championships, records and ghosts
+in sync across devices.
 
-Standalone assets, settings, saves and records live in `data/` beside the executable.
-Copy the game folder to take them with you.
-See the [player guide](docs/playing.md) for full controls and save recovery.
+You can also launch `Stunt Car Racer.exe` directly from your RecompLauncher
+installation using the same settings and saves.
 
-### RecompLauncher
+### Controls
 
-In [RecompLauncher](https://recomplauncher.com/), choose your Amiga ADF in
-**Easy Setup**, adjust **Game Settings** and press **Play** to go straight
-to the game. Optional cloud saves include careers, multiplayer championships,
-records and ghosts. RecompLauncher uses its own `recompdata/` folder.
-[Bring over your standalone progress](docs/playing.md#recomplauncher).
+| Action | Keyboard | Xbox / XInput |
+| --- | --- | --- |
+| Navigate / confirm | Arrows, Enter or Space | Stick or D-pad, A |
+| Back in Responsive menus | Esc | B |
+| Steer | Left / Right or A / D | Stick or D-pad |
+| Accelerate / brake | Up / Down or W / S | Original uses up / down, Modern uses RT / LT |
+| Boost | Space | A or RB |
+| Game menu | Esc while racing, P outside text entry | Start |
+| Settings | F10 | Game menu → Settings |
+
+Original controls keep the accelerator engaged after you release it. With
+Modern controls, hold the accelerator to keep applying power. Use the keyboard
+to enter names.
+
+### Saves and upgrades
+
+Standalone play keeps everything in `data/` beside the executable. After Easy
+Setup, both launch methods use `recompdata/` in that installation. If both
+folders contain game files, a valid import in `recompdata/` takes priority.
+Your other saves stay in `data/`. The game never copies or merges them.
+
+To upgrade from v0.6.0, close the game, back up the folder and extract the new
+ZIP over the old files. Keep both data folders if present. To move the game to
+another PC, copy the whole folder with the game closed.
+
+Wait for **Saved** before quitting. If you see **Not saved**, check that
+the folder is writable and retry. The game automatically tries the latest
+valid recovery copy if a save is missing or damaged. Use **Browse** to find
+saved careers or championships if your last selection is missing.
 
 ## Build
 
@@ -130,27 +157,26 @@ ctest --preset windows-release
 cmake --install build/windows --config Release
 ```
 
-Run `dist/Stunt Car Racer.exe`. Game data is imported on first launch; tests
-requiring private fixtures are skipped when those inputs are absent.
-[Development](docs/development.md) covers Debug builds, fixtures and verification.
+Run `dist/Stunt Car Racer.exe` and choose your ADF. Tests that require private
+files are skipped when those inputs are absent.
 
 ## Contribute
 
-Read [architecture](docs/architecture.md), [contributor rules](AGENTS.md) and the
-[maintainer references](docs/README.md#maintainer-references). Keep presentation
-extensions independent of original gameplay. Run the
-[relevant checks](docs/development.md#choose-verification-by-change) before
-submitting; keep game assets and generated outputs out of Git.
+Keep presentation changes independent of original gameplay. Run the relevant
+tests before submitting and keep game assets and generated outputs out of Git.
 
 For bug reports, include the build revision, settings and steps to reproduce.
 
 ## Credits and licence
 
 Original game by **Geoff Crammond / MicroStyle (1989)**. Research used
-[Vesuri's disassembly](https://github.com/Vesuri/stuntcarracer);
-optional original-code tests use [Musashi](https://github.com/kstenerud/Musashi).
+[Vesuri's disassembly](https://github.com/Vesuri/stuntcarracer).
+Optional original-code tests use [Musashi](https://github.com/kstenerud/Musashi).
 
-Original contributions use the [MIT License](LICENSE). Game and third-party
-rights remain with their respective holders; see [third-party notices](THIRD_PARTY_NOTICES.md).
+Original contributions use the MIT License. The ZIP includes `LICENSE` and
+`THIRD_PARTY_NOTICES.md`. Game and third-party rights remain with their respective holders.
 This is an unofficial project, unaffiliated with the original game's rights holders.
 Game artwork in the screenshots belongs to its respective rights holders.
+
+[download]: https://github.com/craigshaw/StuntCarRacer/releases/download/v0.6.1/StuntCarRacer-v0.6.1-windows-x64.zip
+[checksum]: https://github.com/craigshaw/StuntCarRacer/releases/download/v0.6.1/StuntCarRacer-v0.6.1-windows-x64.zip.sha256

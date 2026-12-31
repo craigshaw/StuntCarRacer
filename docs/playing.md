@@ -26,8 +26,13 @@ imports it once. **Play** goes straight to the original opening. If the
 game needs repairs, choose the disk again. Change your preferences in
 **Game Settings** or press **F10** in the game. Use a keyboard to enter names.
 
-RecompLauncher keeps its own `recompdata/` beside the EXE. Launching the
-EXE directly still uses `data/`. The two sets of saves are independent.
+After Easy Setup, opening `Stunt Car Racer.exe` directly shows the native
+launcher with the same imported disk, settings and progress in `recompdata/`.
+If both folders exist, a valid import in `recompdata/` takes priority over
+`data/`. A missing or damaged import leaves direct launches using `data/`.
+Choose your ADF again in Easy Setup to repair the shared installation.
+The game never moves or merges progress.
+
 With cloud saves enabled, RecompLauncher syncs careers, personal bests,
 multiplayer championships and both Hall of Fame categories, including ghosts.
 Disk imports, display settings and last-used game selections stay on each PC.
@@ -335,8 +340,8 @@ denies access. The game does not fall back to AppData.
 | `multiplayer/<title>-<short-id>/game.scr-multiplayer` | Named multiplayer game and adjacent recovery generations |
 | `hall-of-fame/original/`, `hall-of-fame/enhanced/` | Independent shared records, recordings and recoveries |
 
-Replacing the executable preserves `data/`; do not replace that folder when
-updating the game. Development launches can select another complete root with
+When updating, close the game and keep `data/` and `recompdata/` intact.
+Development launches can select another complete root with
 `--data-dir`. Self-contained career folders contain
 `career.scr-career`, its recovery copies and `personal-bests/original/` and
 `personal-bests/enhanced/` with their recordings and recoveries. Copy or rename

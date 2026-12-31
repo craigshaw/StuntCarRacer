@@ -12,7 +12,6 @@ std::filesystem::path nativeExecutablePath(){
     std::wstring path(32768,L'\0');const auto count=GetModuleFileNameW(nullptr,path.data(),DWORD(path.size()));
     if(!count||count>=path.size())throw std::runtime_error("Cannot locate this game executable");path.resize(count);return path;
 }
-NativeLaunchPaths defaultNativeLaunchPaths(){const auto layout=portablePlayerDataLayout(nativeExecutablePath());return {layout.pack,layout.settings,{},layout.root};}
 std::wstring launcherErrorText(const std::exception& error){
     const auto count=MultiByteToWideChar(CP_UTF8,0,error.what(),-1,nullptr,0);
     if(count<=1)return L"The operation failed. Check the selected file and data folder, then retry.";

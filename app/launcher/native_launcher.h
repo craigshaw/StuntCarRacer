@@ -10,7 +10,6 @@ struct NativeLaunchPaths {
     std::filesystem::path pack,settings,recordings,dataRoot;
     bool managedSettings{};
 };
-NativeLaunchPaths defaultNativeLaunchPaths();
 std::filesystem::path nativeExecutablePath();
 enum class NativeLaunchMode { Launcher, Prepare, Play };
 struct NativeLaunchOptions {
@@ -20,9 +19,9 @@ struct NativeLaunchOptions {
     NativeLaunchMode mode{NativeLaunchMode::Launcher};
     std::optional<std::filesystem::path> adf;
 };
-// Arguments exclude argv[0]. One data root owns every player file.
-NativeLaunchOptions parseNativeLaunchOptions(const NativeLaunchPaths& defaults,
-    const std::vector<std::wstring>& arguments);
+// Arguments exclude argv[0]. Storage selection never changes the launch mode.
+NativeLaunchOptions parseNativeLaunchOptions(const std::filesystem::path& executable,
+    const std::vector<std::wstring>& arguments,const std::filesystem::path& launcherData={});
 std::wstring launcherErrorText(const std::exception&);
 
 // Host setup owns no game state and never advances simulation clocks.

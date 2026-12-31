@@ -103,7 +103,7 @@ follows the recorded lap.
 3. Choose your settings, press **Play**, then open a career under Single Player
    League or start a local multiplayer championship.
 
-**Compatible with [RecompLauncher](https://recomplauncher.com/).** Select
+**Compatible with [RecompLauncher](https://recomplauncher.com/game/stuntcarracer).** Select
 your Amiga ADF in Easy Setup, configure your preferences and play. Optional
 cloud saves keep your careers, multiplayer championships, records and ghosts
 in sync across devices.

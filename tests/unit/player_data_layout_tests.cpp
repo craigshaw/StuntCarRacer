@@ -38,6 +38,19 @@ int main(int argc,char** argv)try{
     const NativeLaunchPaths defaults{defaultLayout.pack,defaultLayout.settings,{},defaultLayout.root};
     const auto normal=parseNativeLaunchOptions(defaults,{});
     require(normal.dataLayout.root==defaults.dataRoot&&normal.paths.dataRoot==defaults.dataRoot,"Normal launches are not portable");
+    require(normal.mode==NativeLaunchMode::Launcher&&!normal.paths.managedSettings,"Standalone launch became managed");
+    const auto setup=parseNativeLaunchOptions(defaults,{L"--prepare",L"--adf=Disk = 1.adf",L"--data-dir",L"managed"});
+    require(setup.mode==NativeLaunchMode::Prepare&&setup.adf==output/"cwd"/"Disk = 1.adf"&&setup.paths.managedSettings,"Easy Setup arguments lost the disk or mode");
+    const auto reuse=parseNativeLaunchOptions(defaults,{L"--prepare",L"--data-dir",L"managed"});
+    const auto play=parseNativeLaunchOptions(defaults,{L"--play",L"--data-dir",L"managed"});
+    require(play.mode==NativeLaunchMode::Play&&play.paths.managedSettings&&!reuse.adf&&play.paths.pack==setup.paths.pack&&
+        reuse.paths.settings==play.paths.settings&&play.dataLayout.root!=normal.dataLayout.root,"Managed launch roots differ");
+    rejected([&]{parseNativeLaunchOptions(defaults,{L"--prepare"});});
+    rejected([&]{parseNativeLaunchOptions(defaults,{L"--play"});});
+    rejected([&]{parseNativeLaunchOptions(defaults,{L"--play",L"--prepare",L"--data-dir",L"managed"});});
+    rejected([&]{parseNativeLaunchOptions(defaults,{L"--prepare",L"--adf=",L"--data-dir",L"managed"});});
+    rejected([&]{parseNativeLaunchOptions(defaults,{L"--play",L"--adf=one",L"--data-dir",L"managed"});});
+    rejected([&]{parseNativeLaunchOptions(defaults,{L"--prepare",L"--adf=one",L"--adf=two",L"--data-dir",L"managed"});});
     const auto isolated=parseNativeLaunchOptions(defaults,{L"--data-dir",L"relative-data",L"--fullscreen",L"--windowed",L"--interpolate"});
     require(isolated.dataLayout.root==isolated.paths.dataRoot&&isolated.paths.dataRoot==output/"cwd/relative-data","CLI root was not resolved once");
     const auto& paths=isolated.paths;

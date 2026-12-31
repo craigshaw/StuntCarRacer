@@ -4,6 +4,7 @@
 #include <shellapi.h>
 #include <commdlg.h>
 #include <dwmapi.h>
+#include "assets/local_asset_pack.h"
 #include "platform/windows/launcher.h"
 #include "session/native_game_session.h"
 #include "platform/windows/drive_input.h"
@@ -22,13 +23,36 @@
 
 namespace {
 using namespace scr::runtime;
-NativeLaunchOptions parse(){
+NativeLaunchOptions parse(bool& preparing){
     int count=0;auto args=CommandLineToArgvW(GetCommandLineW(),&count);
     if(!args)throw std::runtime_error("Cannot read native game arguments");
     try{
         std::vector<std::wstring> arguments;for(int n=1;n<count;++n)arguments.emplace_back(args[n]);
+        preparing=std::find(arguments.begin(),arguments.end(),L"--prepare")!=arguments.end();
         auto options=parseNativeLaunchOptions(defaultNativeLaunchPaths(),arguments);LocalFree(args);return options;
     }catch(...){LocalFree(args);throw;}
+}
+// A Windows GUI executable has no console. Easy Setup supplies a pipe.
+void setupLine(std::string line){
+    line+='\n';
+    DWORD written{};
+    WriteFile(GetStdHandle(STD_OUTPUT_HANDLE),line.data(),DWORD(line.size()),&written,nullptr);
+}
+void prepare(const NativeLaunchOptions& options){
+    const auto& paths=options.paths;
+    if(options.adf){
+        setupLine("progress 0.1 Checking Stunt Car Racer disk");
+        importLocalAssetPack(*options.adf,paths.pack);
+    }else{
+        // After updates the original disk may no longer be available.
+        (void)loadLocalAssetPack(paths.pack);
+    }
+    // Leave damaged documents for the launcher's explicit recovery UI.
+    const auto settings=std::filesystem::exists(paths.settings)?
+        readDisplayPreferences(paths.settings,true):std::optional<NativeDisplayPreferences>{NativeDisplayPreferences{}};
+    if(settings&&!saveDisplayPreferences(paths.settings,*settings,true))
+        throw std::runtime_error("Could not save settings. Check the game data folder is writable.");
+    setupLine(options.adf?"progress 1 Game data imported":"progress 1 Already built");
 }
 struct WindowPaint {
     HWND window;
@@ -42,7 +66,7 @@ public:
         settingsFile_(options.paths.settings),settings_(launcher_.preferences()),dataLayout_(options.dataLayout),instanceName_(std::move(instanceName)){
     }
     ~GameWindow(){game_.reset();if(timer_)CloseHandle(timer_);}
-    int run(HINSTANCE instance,int show){
+    int run(HINSTANCE instance,int show,bool play){
         WNDCLASSEXW type{};type.cbSize=sizeof(type);type.hInstance=instance;type.lpfnWndProc=procedure;
         type.lpszClassName=instanceName_.c_str();type.hCursor=LoadCursorW(nullptr,IDC_ARROW);
         RegisterClassExW(&type);RECT extent{0,0,960,720};AdjustWindowRect(&extent,WS_OVERLAPPEDWINDOW,FALSE);
@@ -54,7 +78,11 @@ public:
         timer_=CreateWaitableTimerExW(nullptr,nullptr,CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,TIMER_MODIFY_STATE|SYNCHRONIZE);
         if(!timer_)timer_=CreateWaitableTimerW(nullptr,FALSE,nullptr);
         if(!timer_)throw std::runtime_error("Cannot create native game timer");
-        ShowWindow(window,show);UpdateWindow(window);launcherView_.focusInitial(launcher_);
+        if(play)launcherAction(window,LauncherAction::Play);
+        ShowWindow(window,show);
+        if(game_)applyGameDisplay(window);
+        else launcherView_.focusInitial(launcher_);
+        UpdateWindow(window);
         auto previous=std::chrono::steady_clock::now(),deadline=previous;
         const auto period=std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(1.0/60));
         for(;;){
@@ -103,6 +131,9 @@ private:
     unsigned frames_{};
     double fps_{};
     std::chrono::steady_clock::time_point fpsStart_=std::chrono::steady_clock::now();
+    void applyGameDisplay(HWND window){
+        display_.apply(window,settings_.preferences());SetFocus(window);clearGameInput();
+    }
     void launcherAction(HWND window,LauncherAction action){
         if(action==LauncherAction::Quit){DestroyWindow(window);return;}
         if(action==LauncherAction::ChooseAdf){
@@ -122,7 +153,9 @@ private:
             started->setNavigation(launcher_.preferences().navigation);
             started->setTimingCategory(launcher_.preferences().timing);
             settings_=NativeDisplaySettings(launcher_.preferences());
-            game_=std::move(started);launcherView_.visible(false);display_.apply(window,settings_.preferences());SetFocus(window);clearGameInput();
+            game_=std::move(started);launcherView_.visible(false);
+            // Save the visible window placement before entering fullscreen.
+            if(IsWindowVisible(window))applyGameDisplay(window);
             for(const unsigned key:{unsigned(VK_RETURN),unsigned(VK_SPACE),unsigned(VK_ESCAPE),unsigned(VK_UP),unsigned(VK_DOWN),unsigned(VK_LEFT),unsigned(VK_RIGHT),unsigned('W'),unsigned('A'),unsigned('S'),unsigned('D')})
                 blockedKeys_[key]=(GetAsyncKeyState(int(key))&0x8000)!=0;
             frames_=0;fps_=0;fpsStart_=std::chrono::steady_clock::now();
@@ -272,7 +305,7 @@ private:
         InvalidateRect(window,nullptr,FALSE);
     }
     bool saveSettings(){
-        const bool saved=saveDisplayPreferences(settingsFile_,settings_.preferences());
+        const bool saved=saveDisplayPreferences(settingsFile_,settings_.preferences(),launcher_.paths().managedSettings);
         settingsError_=saved?L"":L"Settings could not be saved. Apply to retry.";return saved;
     }
     void navigateOverlay(HWND window){
@@ -422,8 +455,14 @@ private:
 };
 }
 int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
+    bool preparing=false;
     try{
-        const auto options=parse();PlayerDataOwnership ownership(options.paths.dataRoot);
+        const auto options=parse(preparing);
+        PlayerDataOwnership ownership(options.paths.dataRoot);
+        if(options.mode==NativeLaunchMode::Prepare){
+            if(!ownership.acquired())throw std::runtime_error("Close the game before setting it up.");
+            prepare(options);return 0;
+        }
         if(!ownership.acquired()){
             const auto window=FindWindowW(ownership.windowClassName().c_str(),nullptr);
             if(window){ShowWindow(window,SW_RESTORE);SetForegroundWindow(window);}
@@ -431,6 +470,12 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             return 0;
         }
         if(!SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2))SetProcessDPIAware();
-        GameWindow game(options,ownership.windowClassName());return game.run(instance,show);
-    }catch(const std::exception& error){MessageBoxW(nullptr,launcherErrorText(error).c_str(),L"Stunt Car Racer",MB_OK|MB_ICONERROR);return 1;}
+        GameWindow game(options,ownership.windowClassName());return game.run(instance,show,options.mode==NativeLaunchMode::Play);
+    }catch(const AdfInputError& error){
+        setupLine(std::string("wrong-input game ")+error.what());return 1;
+    }catch(const std::exception& error){
+        if(preparing)setupLine(error.what());
+        else MessageBoxW(nullptr,launcherErrorText(error).c_str(),L"Stunt Car Racer",MB_OK|MB_ICONERROR);
+        return 1;
+    }
 }

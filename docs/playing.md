@@ -19,6 +19,28 @@ menu navigation, without changing assets or saves. Missing/new preferences use
 Responsive navigation. Failed settings writes or startup remain in the launcher
 with an error and retry route.
 
+## RecompLauncher
+
+Select your Quartex (QTX) or Woodpecker `.adf` in **Easy Setup**. The game
+imports it once. **Play** goes straight to the original opening. If the
+game needs repairs, choose the disk again. Change your preferences in
+**Game Settings** or press **F10** in the game. Use a keyboard to enter names.
+
+RecompLauncher keeps its own `recompdata/` beside the EXE. Launching the
+EXE directly still uses `data/`. The two sets of saves are independent.
+With cloud saves enabled, RecompLauncher syncs careers, personal bests,
+multiplayer championships and both Hall of Fame categories, including ghosts.
+Disk imports, display settings and last-used game selections stay on each PC.
+After a restore, use Browse to select a career or multiplayer game.
+
+**Switching from standalone?** Finish Easy Setup first. Close the game and
+RecompLauncher, then back up both folders. To start with your existing progress,
+copy the complete `careers/`, `multiplayer/` and `hall-of-fame/` folders from
+`data/` into an empty save area in `recompdata/`. Leave the new assets and
+settings in place. If you already have progress there or in the cloud,
+keep both backups and choose which progress to use. Avoid merging Hall folders
+or overwriting individual files.
+
 ## Controls
 
 | Action | Keyboard | Xbox / XInput |
@@ -299,7 +321,8 @@ second; it is independent of simulation and types normally during name entry.
 
 ## Data and recovery
 
-All player data lives in `data/` beside `Stunt Car Racer.exe`. Everyone using that
+Standalone player data lives in `data/` beside `Stunt Car Racer.exe`.
+[RecompLauncher](#recomplauncher) uses the same layout in `recompdata/`. Everyone using that
 game folder sees the same settings, careers and records. Move the whole folder
 to carry them with you; a copy is independent. Use a writable folder if Windows
 denies access. The game does not fall back to AppData.

@@ -8,13 +8,17 @@
 namespace scr::runtime {
 struct NativeLaunchPaths {
     std::filesystem::path pack,settings,recordings,dataRoot;
+    bool managedSettings{};
 };
 NativeLaunchPaths defaultNativeLaunchPaths();
 std::filesystem::path nativeExecutablePath();
+enum class NativeLaunchMode { Launcher, Prepare, Play };
 struct NativeLaunchOptions {
     NativeLaunchPaths paths;
     std::optional<bool> interpolate,fullscreen;
     PlayerDataLayout dataLayout;
+    NativeLaunchMode mode{NativeLaunchMode::Launcher};
+    std::optional<std::filesystem::path> adf;
 };
 // Arguments exclude argv[0]. One data root owns every player file.
 NativeLaunchOptions parseNativeLaunchOptions(const NativeLaunchPaths& defaults,

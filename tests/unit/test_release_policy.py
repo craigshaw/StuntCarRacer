@@ -1,6 +1,7 @@
 """Synthetic distribution checks; no original assets or compiler are needed."""
 from pathlib import Path
 import hashlib
+import json
 import shutil
 import struct
 import sys
@@ -9,7 +10,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'scripts'))
 sys.path.insert(0, str(ROOT / 'tests/support'))
-from check_release import NOTICES, PLAYER, check_release, player_resources
+from check_release import MANIFEST, NOTICES, PLAYER, check_release, player_resources
 from test_paths import temporary_directory
 
 
@@ -41,7 +42,7 @@ class ReleasePolicyTests(unittest.TestCase):
     def bundle(self, directory, resource_type=None):
         root = Path(directory)
         (root / PLAYER).write_bytes(executable(resource_type))
-        for name in NOTICES:
+        for name in (*NOTICES, MANIFEST):
             shutil.copyfile(ROOT / name, root / name)
         return root
 
@@ -49,7 +50,7 @@ class ReleasePolicyTests(unittest.TestCase):
         with temporary_directory('release-policy') as directory:
             result = check_release(self.bundle(directory, 24))
             self.assertEqual(result['status'], 'passed')
-            self.assertEqual(len(result['files']), 3)
+            self.assertEqual(len(result['files']), 4)
             self.assertTrue(all(len(file['sha256']) == 64 for file in result['files']))
 
     def test_executable_without_resources_is_accepted(self):
@@ -109,9 +110,51 @@ class ReleasePolicyTests(unittest.TestCase):
             self.assertEqual(result['status'], 'failed')
             self.assertEqual(len(result['problems']), 2)
 
+    def test_missing_or_changed_launcher_manifest_is_rejected(self):
+        with temporary_directory('release-policy') as directory:
+            root = self.bundle(directory)
+            (root / MANIFEST).unlink()
+            self.assertEqual(check_release(root)['status'], 'failed')
+            (root / MANIFEST).write_text('{}')
+            self.assertEqual(check_release(root)['status'], 'failed')
+
+    def test_launcher_contract(self):
+        profile = json.loads((ROOT / MANIFEST).read_text(encoding='utf-8'))
+        self.assertEqual(profile['format'], 1)
+        self.assertEqual(profile['repo'], 'craigshaw/StuntCarRacer')
+        game, = profile['inputs']
+        self.assertEqual((game['id'], game['role']), ('game', 'game'))
+        self.assertEqual(game['formats'], [{'type': 'file', 'extensions': ['adf']}])
+        self.assertEqual(profile['start'], dict(program=[PLAYER], args=['--play', '--data-dir', '{data}'], opens='game'))
+        setup = profile['prepare']
+        self.assertEqual(setup['program'], [PLAYER])
+        self.assertEqual(setup['args'], ['--prepare', '--adf={input:game}', '--data-dir', '{data}'])
+        self.assertTrue(setup['keeps_copy'])
+        self.assertEqual(setup['done'], ['{data}/assets/stunt-car-racer.scr-assets'])
+        self.assertEqual(profile['folders']['game'], [{'path': '{data}/assets'}])
+        self.assertEqual(profile['saves'], ['{data}/careers', '{data}/multiplayer', '{data}/hall-of-fame'])
+        self.assertEqual(profile['config'], [{'format': 'ini', 'file': [{'path': '{data}/settings.ini'}]}])
+        values = {
+            'fullscreen': '0 1', 'aspect': 'original extended widescreen 21x9 ultrawide auto',
+            'scaling': 'integer fit stretch', 'filtering': 'nearest bilinear', 'interpolate': '0 1',
+            'controls': 'original modern', 'navigation': 'responsive original', 'practice-ghost': '1 0',
+            'timing': 'enhanced original', 'integer-scale': '0',
+        }
+        for row in profile['settings']:
+            key = row['id']
+            choices = values.pop(key).split()
+            self.assertEqual(row['defaults'], {key: choices[0]})
+            if key == 'integer-scale':
+                self.assertEqual(row['slider'], dict(key=key, min=0, max=32, step=1, format='%.0f'))
+                self.assertEqual(row['when'], {'scaling': 'integer'})
+            else:
+                self.assertEqual([option['set'] for option in row['choices']], [{key: v} for v in choices])
+        self.assertFalse(values)
+
     def test_installed_check_preserves_player_data(self):
         with temporary_directory('release-policy') as directory:
             root = self.bundle(directory)
+            (root / 'recompdata').mkdir()
             data = root / 'data' / 'careers'
             data.mkdir(parents=True)
             saved = data / 'example.scr-career'

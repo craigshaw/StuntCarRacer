@@ -6,6 +6,7 @@
 #include "launcher/native_launcher.h"
 #include "platform/windows/launcher.h"
 #include "assets/local_asset_pack.h"
+#include "persistence/player_preferences.h"
 #include "race/race_scene.h"
 #include <fstream>
 #include <iostream>
@@ -39,6 +40,33 @@ void assets(const std::filesystem::path& pack,const std::filesystem::path& root,
         require(!retained.importDisk(adf)&&bytes(files.pack)==before,"Failed atomic replacement changed a good pack");CloseHandle(locked);
         require(bytes(adf)==original,"Failure recovery modified the source ADF");
     }
+}
+void managedSettings(const std::filesystem::path& root){
+    auto files=paths(root);files.managedSettings=true;
+    const auto& ini=files.settings;
+    write(ini,"timing=original\naspect=auto\ncontrols=modern\n");
+    require(!readDisplayPreferences(ini),"Partial launcher settings weakened standalone validation");
+    NativeLauncher first(files);
+    require(first.preferences().controls==DriveControlPreset::Modern&&first.preferences().view==NativeView::AutoNative&&
+        first.preferences().timing==TimingCategory::Original&&first.preferences().practiceGhost&&first.saveForPlay(),"First-run edits lost");
+    require(savePlayerSelection(ini,"My Driver")&&savePlayerSelection(ini,"My Cup",true),"Cannot save managed selections");
+    require(saveDisplayPreferences(ini,{},true),"Cannot return to 4:3");
+    const auto original=bytes(ini);
+    require(original.rfind("SCR display 12\n",0)==0,"Returning to 4:3 disabled launcher aspect edits");
+    for(const auto& item:displayViews){
+        auto text=original;
+        text.replace(text.find("aspect=original"),15,std::string("aspect=")+item.key);
+        write(ini,text);
+        NativeLauncher edited(files);
+        require(edited.preferences().view==item.view&&edited.saveForPlay(),"External aspect edit failed");
+        const auto last=loadPlayerSelections(ini);
+        require(last.career=="My Driver"&&last.multiplayer=="My Cup","Managed settings lost game selections");
+    }
+    for(const auto* bad:{"aspect=auto\naspect=extended\n","controls=bad\n","SCR display 99\naspect=original\n","other=0\n","last-career-folder=Other\n"}){
+        write(ini,bad);NativeLauncher damaged(files);
+        require(!damaged.saveForPlay()&&bytes(ini)==bad,"Invalid managed settings overwritten");
+    }
+    std::filesystem::remove(ini);
 }
 void preferences(const std::filesystem::path& root){
     const auto files=paths(root);const NativeDisplayPreferences original{};require(saveDisplayPreferences(files.settings,original),"Cannot seed settings");
@@ -144,7 +172,7 @@ void snapshot(const std::filesystem::path& root,NativeLauncher& model,int width,
 int main(int argc,char** argv)try{
     if(argc<3||argc>4)throw std::invalid_argument("native_launcher_tests pack output [adf]");
     const std::filesystem::path root=argv[2];std::filesystem::create_directories(root);const std::filesystem::path adf=argc==4?argv[3]:"";
-    assets(argv[1],root,adf);preferences(root);recording(argv[1],root);
+    assets(argv[1],root,adf);managedSettings(root);preferences(root);recording(argv[1],root);
     ULONG_PTR token{};Gdiplus::GdiplusStartupInput input;require(Gdiplus::GdiplusStartup(&token,&input,nullptr)==Gdiplus::Ok,"Cannot initialize preview capture");
     {NativeLauncher ready(paths(root));snapshot(root,ready,960,720,L"launcher-ready.png");snapshot(root,ready,740,640,L"launcher-compact.png");
     NativeLauncher missing(paths(root/L"first-run"));snapshot(root,missing,960,720,L"launcher-first-run.png");}

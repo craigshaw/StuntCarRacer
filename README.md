@@ -104,9 +104,17 @@ Drive with **arrows/WASD** and **Space** for boost, or an XInput controller.
 Original controls latch acceleration; Modern uses held gas. **Esc / controller
 Start** opens the Game menu while racing; **F10** opens Settings.
 
-Assets, settings, saves and records live in `data/` beside the executable.
+Standalone assets, settings, saves and records live in `data/` beside the executable.
 Copy the game folder to take them with you.
 See the [player guide](docs/playing.md) for full controls and save recovery.
+
+### RecompLauncher
+
+In [RecompLauncher](https://recomplauncher.com/), choose your Amiga ADF in
+**Easy Setup**, adjust **Game Settings** and press **Play** to go straight
+to the game. Optional cloud saves include careers, multiplayer championships,
+records and ghosts. RecompLauncher uses its own `recompdata/` folder.
+[Bring over your standalone progress](docs/playing.md#recomplauncher).
 
 ## Build
 

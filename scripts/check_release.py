@@ -8,6 +8,7 @@ import struct
 ROOT = Path(__file__).resolve().parents[1]
 PLAYER = 'Stunt Car Racer.exe'
 NOTICES = ('LICENSE', 'THIRD_PARTY_NOTICES.md')
+MANIFEST = 'recomplauncher.json'
 
 
 def player_resources(data):
@@ -98,14 +99,14 @@ def check_release(directory, *, branding=None, installed=False):
     files = []
     if branding is None:
         branding = json.loads((ROOT / 'setup/branding.json').read_text(encoding='utf-8'))
-    expected = {PLAYER, *NOTICES}
+    expected = {PLAYER, MANIFEST, *NOTICES}
     if not directory.is_dir():
         return {'status': 'failed', 'problems': ['Missing staged player directory'], 'files': []}
     entries = {path.name: path for path in directory.iterdir()}
     for name in sorted(expected - entries.keys()):
         problems.append('Missing release file: ' + name)
     for name, path in sorted(entries.items()):
-        if installed and name == 'data' and path.is_dir() and not path.is_symlink():
+        if installed and name in ('data', 'recompdata') and path.is_dir() and not path.is_symlink():
             continue
         if name not in expected:
             problems.append('Unexpected release entry: ' + name)
@@ -115,9 +116,9 @@ def check_release(directory, *, branding=None, installed=False):
             continue
         data = path.read_bytes()
         files.append({'name': name, 'bytes': len(data), 'sha256': hashlib.sha256(data).hexdigest()})
-        if name in NOTICES:
+        if name in NOTICES or name == MANIFEST:
             if data != (ROOT / name).read_bytes():
-                problems.append('Release notice differs from source: ' + name)
+                problems.append('Release file differs from source: ' + name)
         else:
             try:
                 for kind, identifier, language, payload in player_resources(data):

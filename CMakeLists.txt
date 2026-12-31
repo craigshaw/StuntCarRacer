@@ -243,7 +243,7 @@ endif()
 if(WIN32)
   # Stage only the player and its notices, never fixtures or test tools.
   install(TARGETS native_game RUNTIME DESTINATION . COMPONENT Runtime)
-  install(FILES LICENSE THIRD_PARTY_NOTICES.md DESTINATION . COMPONENT Runtime)
+  install(FILES LICENSE THIRD_PARTY_NOTICES.md recomplauncher.json DESTINATION . COMPONENT Runtime)
 endif()
 
 if(BUILD_TESTING)

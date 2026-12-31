@@ -165,6 +165,12 @@ endif()
 # Python is a verification tool, never a dependency of the player executable.
 find_package(Python3 COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
+  if(WIN32)
+    add_test(NAME recomplauncher_setup_tests COMMAND "${Python3_EXECUTABLE}"
+      "${PROJECT_SOURCE_DIR}/tests/integration/recomplauncher_setup.py" "$<TARGET_FILE:native_game>" "${SCR_TEST_ADF}")
+    set_tests_properties(recomplauncher_setup_tests PROPERTIES LABELS "native;assets;storage"
+      ENVIRONMENT "SCR_TEST_OUTPUT_ROOT=${test_output}/python" SKIP_RETURN_CODE 77 TIMEOUT 60)
+  endif()
   if(WIN32 AND TARGET native_replay_viewer)
     add_test(NAME little_ramp_editor_ui COMMAND "${Python3_EXECUTABLE}"
       "${PROJECT_SOURCE_DIR}/tests/integration/little_ramp_editor_ui.py" "$<TARGET_FILE:native_replay_viewer>"

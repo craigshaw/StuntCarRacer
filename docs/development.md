@@ -44,8 +44,9 @@ Use the same preset for configure, build and CTest. An app-only build uses
 can omit tests/viewers with `-DBUILD_TESTING=OFF -DSCR_BUILD_DEV_TOOLS=OFF`.
 `SCR_BUILD_ORACLE` defaults to OFF and requires testing.
 
-Install updates `Stunt Car Racer.exe`, `LICENSE` and `THIRD_PARTY_NOTICES.md`
-under `dist/`, preserving any existing `data/`. Distribute a separate clean install
+Install updates `Stunt Car Racer.exe`, `recomplauncher.json`, `LICENSE` and
+`THIRD_PARTY_NOTICES.md` under `dist/`, preserving existing `data/` and
+`recompdata/`. Distribute a separate clean install
 prefix; player data is never part of a release bundle.
 The approved launcher logo is the sole embedded-artwork exception: a local
 `logo.png` must match `setup/branding.json`. Unknown artwork fails configuration;
@@ -59,7 +60,7 @@ python scripts/check_release.py build/release-check
 ```
 
 This checks a clean distribution's file list, notices, x64 executable and resources.
-Use `--installed` to check a played-in folder without rejecting its `data/`; that
+Use `--installed` to check a played-in folder with `data/` or `recompdata/`. That
 check does not certify a distributable bundle. The game wrapper verifies a separate
 clean CMake Install prefix before updating `dist/`.
 Only version information, the Windows manifest and the exact approved logo are
@@ -74,7 +75,7 @@ accepted. The installed EXE must match the checked clean copy.
 | `tests/` | `unit/`, `integration/`, test-only `oracle/` and `support/`, authored inputs in `replays/` |
 | `scripts/`, `tools/` | Everyday checks/launchers; replay viewers and optional research recipes |
 | `cmake/`, `CMakePresets.json` | Target definitions, test registration and shared build settings |
-| `build/`, `dist/` | Disposable compiler/CTest output; staged player and notices |
+| `build/`, `dist/` | Disposable compiler/CTest output, staged player, manifest and notices |
 | `analysis/` | Private media, recovered references and source/fixture/executable-identified evidence |
 | `working/` | Checkout-local settings, saves and emulator working copies |
 
@@ -97,8 +98,10 @@ beside the executable. The example selects isolated playtest data.
 The verifier accepts `--adf <path>` and imports the default root ADF if the
 development pack is missing.
 
-`--data-dir` overrides the complete layout: assets, `settings.ini`, careers,
-named `multiplayer/` games and both `hall-of-fame/` categories. The player no longer
+`--data-dir` overrides the complete layout including assets, `settings.ini`, careers,
+named `multiplayer/` games and both `hall-of-fame/` categories.
+[RecompLauncher](components/recomplauncher.md) passes it to both `--prepare`
+and `--play`. The player no longer
 accepts `--asset-pack`, `--settings-file` or `--save-file`; direct-race/replay tools
 keep their separate interfaces. Pass `--recordings-dir <directory>` to the player
 to record a development session.

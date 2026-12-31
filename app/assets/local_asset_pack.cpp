@@ -91,13 +91,13 @@ void importLocalAssetPack(const std::filesystem::path& source,const std::filesys
         if(adf==output||(!error&&same))throw std::invalid_argument("Import must preserve the original source disk.");
     }
     std::ifstream input(adf,std::ios::binary|std::ios::ate);
-    if(!input)throw std::runtime_error("Cannot read this ADF. Check the file is available, then choose it again.");
-    if(input.tellg()!=detail::adf_bytes)throw std::runtime_error("This ADF is not yet supported. Choose a verified Stunt Car Racer disk.");
+    if(!input)throw AdfInputError("Cannot read this ADF. Check the file is available, then choose it again.");
+    if(input.tellg()!=detail::adf_bytes)throw AdfInputError("This ADF is not yet supported. Choose a verified Stunt Car Racer disk.");
     std::vector<std::uint8_t> disk(detail::adf_bytes);input.seekg(0);input.read(reinterpret_cast<char*>(disk.data()),std::streamsize(disk.size()));
-    if(!input)throw std::runtime_error("The ADF could not be read completely. Choose it again.");
+    if(!input)throw AdfInputError("The ADF could not be read completely. Choose it again.");
     const auto sourceDefinition=findSource(sha256(disk.data(),disk.size()));
     if(!sourceDefinition||sha256(disk.data()+detail::disk_offset,payloadBytes)!=sourceDefinition->payload_sha256)
-        throw std::runtime_error("This ADF is not yet supported. Choose a verified Quartex (QTX) or Woodpecker disk.");
+        throw AdfInputError("This ADF is not yet supported. Choose a verified Quartex (QTX) or Woodpecker disk.");
     std::vector<std::uint8_t> bytes(headerBytes+payloadBytes);
     const std::string magic="SCRDATA1";std::copy(magic.begin(),magic.end(),bytes.begin());
     putWord(bytes,8,1);putWord(bytes,12,headerBytes);putHash(bytes,16,sourceDefinition->sha256);putHash(bytes,48,sourceDefinition->payload_sha256);

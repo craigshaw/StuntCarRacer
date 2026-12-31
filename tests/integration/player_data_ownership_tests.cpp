@@ -137,6 +137,8 @@ int wmain(int argc,wchar_t** argv)try{
             for(unsigned n=0;n<1000&&!window;++n){window=FindWindowW(busy.windowClassName().c_str(),nullptr);if(!window)Sleep(10);}
             require(window!=nullptr,"Player did not use the canonical root window identity");}
         require(SetWindowPos(window,nullptr,-30000,-30000,0,0,SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE)!=0,"Cannot isolate fixture window from desktop");
+        Process setup(L"--prepare --data-dir "+quote(startupRoot.wstring()),argv[2]);
+        require(setup.finish()!=0&&WaitForSingleObject(player.info.hProcess,0)==WAIT_TIMEOUT,"Easy Setup reported success for a busy root");
         Process duplicate(L"--data-dir "+quote((startupRoot/L".."/startupRoot.filename()).wstring()),argv[2]);
         require(duplicate.finish()==0&&WaitForSingleObject(player.info.hProcess,0)==WAIT_TIMEOUT,"Duplicate player did not leave the first launcher active");
         require(PostMessageW(window,WM_CLOSE,0,0)!=0&&player.finish()==0,"Player did not close cleanly");

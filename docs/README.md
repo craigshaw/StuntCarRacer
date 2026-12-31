@@ -14,6 +14,7 @@
 | Area | What must survive an extension |
 | --- | --- |
 | [Assets](components/assets.md) | Supported disk, import and initialization order |
+| [RecompLauncher](components/recomplauncher.md) | Easy Setup, direct Play, managed settings and save locations |
 | [Simulation](components/simulation.md) | Arithmetic, RNG, stage order and stateful drawing inputs |
 | [Rendering and audio](components/presentation.md) | Snapshots, aspect modes, compositing and host boundaries |
 | [Sessions and persistence](components/sessions.md) | Progression, checkpoints, shared records and durable writes |

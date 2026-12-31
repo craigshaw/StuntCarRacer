@@ -127,7 +127,7 @@ def sources():
                  'native_career_state'):
         paths.add(ROOT / 'tests/oracle' / (name + '_tests.cpp'))
     paths.update(build_sources())
-    paths.update(ROOT / name for name in ('scripts/check_release.py', 'setup/branding.json', 'LICENSE', 'THIRD_PARTY_NOTICES.md'))
+    paths.update(ROOT / name for name in ('scripts/check_release.py', 'setup/branding.json', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'recomplauncher.json'))
     return [identity(path) for path in sorted(paths)]
 
 

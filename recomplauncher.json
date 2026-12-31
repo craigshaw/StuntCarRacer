@@ -1,0 +1,184 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "Stunt Car Racer",
+  "repo": "craigshaw/StuntCarRacer",
+  "inputs": [
+    {
+      "id": "game",
+      "role": "game",
+      "label": "Stunt Car Racer (Amiga .adf)",
+      "formats": [
+        {
+          "type": "file",
+          "extensions": ["adf"]
+        }
+      ],
+      "dumps": [
+        {
+          "name": "Quartex (QTX)",
+          "size": 901120,
+          "crc32": "4f3ce298"
+        },
+        {
+          "name": "Woodpecker",
+          "size": 901120,
+          "crc32": "2623ffa6"
+        }
+      ],
+      "help": "Choose your Quartex (QTX) or Woodpecker disk image."
+    }
+  ],
+  "prepare": {
+    "program": ["Stunt Car Racer.exe"],
+    "args": [
+      "--prepare",
+      "--adf={input:game}",
+      "--data-dir",
+      "{data}"
+    ],
+    "done": ["{data}/assets/stunt-car-racer.scr-assets"],
+    "keeps_copy": true,
+    "label": "Importing the Amiga disk"
+  },
+  "folders": {
+    "game": [
+      { "path": "{data}/assets" }
+    ]
+  },
+  "start": {
+    "program": ["Stunt Car Racer.exe"],
+    "args": [
+      "--play",
+      "--data-dir",
+      "{data}"
+    ],
+    "opens": "game"
+  },
+  "saves": [
+    "{data}/careers",
+    "{data}/multiplayer",
+    "{data}/hall-of-fame"
+  ],
+  "config": [
+    {
+      "format": "ini",
+      "file": [
+        { "path": "{data}/settings.ini" }
+      ]
+    }
+  ],
+  "settings": [
+    {
+      "id": "fullscreen",
+      "label": "Display mode",
+      "choices": [
+        { "label": "Windowed", "set": { "fullscreen": "0" } },
+        { "label": "Fullscreen", "set": { "fullscreen": "1" } }
+      ],
+      "defaults": { "fullscreen": "0" },
+      "group": "Display"
+    },
+    {
+      "id": "aspect",
+      "label": "Aspect ratio",
+      "choices": [
+        { "label": "4:3 (Original)", "set": { "aspect": "original" } },
+        { "label": "4:3 (Extended)", "set": { "aspect": "extended" } },
+        { "label": "16:9", "set": { "aspect": "widescreen" } },
+        { "label": "21:9", "set": { "aspect": "21x9" } },
+        { "label": "32:9", "set": { "aspect": "ultrawide" } },
+        { "label": "Auto (Native)", "set": { "aspect": "auto" } }
+      ],
+      "defaults": { "aspect": "original" },
+      "group": "Display"
+    },
+    {
+      "id": "scaling",
+      "label": "Image sizing",
+      "choices": [
+        { "label": "Integer", "set": { "scaling": "integer" } },
+        { "label": "Fit", "set": { "scaling": "fit" } },
+        { "label": "Stretch", "set": { "scaling": "stretch" } }
+      ],
+      "defaults": { "scaling": "integer" },
+      "group": "Display"
+    },
+    {
+      "id": "integer-scale",
+      "label": "Integer scale",
+      "defaults": { "integer-scale": "0" },
+      "when": { "scaling": "integer" },
+      "group": "Display",
+      "slider": {
+        "key": "integer-scale",
+        "min": 0,
+        "max": 32,
+        "step": 1,
+        "format": "%.0f"
+      },
+      "help": "0 selects the largest scale that fits."
+    },
+    {
+      "id": "filtering",
+      "label": "Filtering",
+      "choices": [
+        { "label": "Nearest neighbour", "set": { "filtering": "nearest" } },
+        { "label": "Bilinear", "set": { "filtering": "bilinear" } }
+      ],
+      "defaults": { "filtering": "nearest" },
+      "group": "Display",
+      "help": "Applies to Fit and Stretch. Integer scaling always uses nearest neighbour."
+    },
+    {
+      "id": "interpolate",
+      "label": "60 FPS smoothing",
+      "choices": [
+        { "label": "Off", "set": { "interpolate": "0" } },
+        { "label": "On", "set": { "interpolate": "1" } }
+      ],
+      "defaults": { "interpolate": "0" },
+      "group": "Display"
+    },
+    {
+      "id": "controls",
+      "label": "Driving controls",
+      "choices": [
+        { "label": "Original", "set": { "controls": "original" } },
+        { "label": "Modern", "set": { "controls": "modern" } }
+      ],
+      "defaults": { "controls": "original" },
+      "group": "Controls"
+    },
+    {
+      "id": "navigation",
+      "label": "Menu navigation",
+      "choices": [
+        { "label": "Responsive", "set": { "navigation": "responsive" } },
+        { "label": "Original", "set": { "navigation": "original" } }
+      ],
+      "defaults": { "navigation": "responsive" },
+      "group": "Controls"
+    },
+    {
+      "id": "practice-ghost",
+      "label": "Practice ghost",
+      "choices": [
+        { "label": "Show", "set": { "practice-ghost": "1" } },
+        { "label": "Hide", "set": { "practice-ghost": "0" } }
+      ],
+      "defaults": { "practice-ghost": "1" },
+      "group": "Racing"
+    },
+    {
+      "id": "timing",
+      "label": "Timing",
+      "choices": [
+        { "label": "Enhanced", "set": { "timing": "enhanced" } },
+        { "label": "Original", "set": { "timing": "original" } }
+      ],
+      "defaults": { "timing": "enhanced" },
+      "group": "Racing"
+    }
+  ]
+}

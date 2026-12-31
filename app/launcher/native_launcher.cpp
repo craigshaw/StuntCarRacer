@@ -19,7 +19,7 @@ std::wstring launcherErrorText(const std::exception& error){
     std::wstring text(std::size_t(count),L'\0');MultiByteToWideChar(CP_UTF8,0,error.what(),-1,text.data(),count);text.pop_back();return text;
 }
 NativeLauncher::NativeLauncher(NativeLaunchPaths paths,std::optional<bool> fullscreen,std::optional<bool> interpolate):
-    paths_(std::move(paths)),saved_(loadDisplayPreferences(paths_.settings)),pending_(saved_),
+    paths_(std::move(paths)),saved_(loadDisplayPreferences(paths_.settings,paths_.managedSettings)),pending_(saved_),
     fullscreenOverride_(fullscreen),interpolationOverride_(interpolate){
     if(fullscreen)pending_.fullscreen=*fullscreen;if(interpolate)pending_.interpolate=*interpolate;
     refreshAssets();
@@ -47,13 +47,13 @@ bool NativeLauncher::saveForPlay(){
     if(fullscreenOverride_&&!(edited_&1))persisted.fullscreen=saved_.fullscreen;
     if(interpolationOverride_&&!(edited_&4))persisted.interpolate=saved_.interpolate;
     try{
-        if(std::filesystem::exists(paths_.settings)&&!readDisplayPreferences(paths_.settings)){
+        if(std::filesystem::exists(paths_.settings)&&!readDisplayPreferences(paths_.settings,paths_.managedSettings)){
             if(!defaultsApproved_)throw std::runtime_error("Settings are damaged or unsupported. Choose Restore original defaults to retain that file and save new settings.");
             if(windowsPathLink(paths_.settings))throw std::runtime_error("Settings file links cannot be replaced");
             const auto preserved=paths_.settings.wstring()+L".unsupported-"+std::to_wstring(std::chrono::steady_clock::now().time_since_epoch().count());
             if(!MoveFileExW(windowsFilePath(paths_.settings).c_str(),windowsFilePath(preserved).c_str(),MOVEFILE_WRITE_THROUGH))throw std::runtime_error("Cannot preserve the previous settings file");
         }
-        if(!saveDisplayPreferences(paths_.settings,persisted))throw std::runtime_error("Your settings could not be saved. Check that your data folder is writable, then press Play to retry.");
+        if(!saveDisplayPreferences(paths_.settings,persisted,paths_.managedSettings))throw std::runtime_error("Your settings could not be saved. Check that your data folder is writable, then press Play to retry.");
         saved_=persisted;error_.clear();return true;
     }catch(const std::exception& failure){error_=launcherErrorText(failure);return false;}
 }

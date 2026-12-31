@@ -42,7 +42,7 @@ controller uses the checkpoint adapter; terminal scoring is staged on private me
 `RaceScene`, presentation poses and `SoftwareRenderer` are shared by live racing
 and development replay tools. CMake defines production linkage; `cmake/DevTools.cmake`
 and the Native/Oracle test modules define optional tools and isolated test targets.
-Only the player and licence notices are installed. See [development](development.md)
+The install includes the player, RecompLauncher manifest and licence notices. See [development](development.md)
 for build trees, fixture requirements and staging.
 
 ## Startup and race lifetime
@@ -51,7 +51,10 @@ The host resolves and locks one data root before launcher reads/writes. There is
 no Windows profile discovery or saved-data import. Compatible saved-game folders
 are discovered when sessions start.
 The launcher imports assets and saves pending preferences before constructing
-`NativeGameSession`. Setup failures remain recoverable there. The session owns
+`NativeGameSession`. [RecompLauncher](components/recomplauncher.md) uses the
+same import and Play paths with an explicit, independent data root. Its setup
+step exits before window creation. Interactive failures remain recoverable
+in the native launcher. The session owns
 menus, race preparation and return; `RaceScene` advances the race and captures
 presentation frames. See [assets](components/assets.md) for initialization order
 and [sessions](components/sessions.md) for progression and persistence boundaries.

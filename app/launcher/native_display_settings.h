@@ -28,10 +28,10 @@ struct NativeDisplayPreferences {
         return fullscreen==other.fullscreen&&interpolate==other.interpolate&&scaling==other.scaling&&controls==other.controls&&navigation==other.navigation&&filtering==other.filtering&&integerScale==other.integerScale&&view==other.view&&practiceGhost==other.practiceGhost&&timing==other.timing;
     }
 };
-NativeDisplayPreferences loadDisplayPreferences(const std::filesystem::path&);
+NativeDisplayPreferences loadDisplayPreferences(const std::filesystem::path&,bool managed=false);
 // Migration distinguishes a supported document from fallback display defaults.
-std::optional<NativeDisplayPreferences> readDisplayPreferences(const std::filesystem::path&);
-bool saveDisplayPreferences(const std::filesystem::path&,const NativeDisplayPreferences&);
+std::optional<NativeDisplayPreferences> readDisplayPreferences(const std::filesystem::path&,bool managed=false);
+bool saveDisplayPreferences(const std::filesystem::path&,const NativeDisplayPreferences&,bool managed=false);
 const wchar_t* scalingName(NativeScaling)noexcept;
 const wchar_t* filteringName(NativeFiltering)noexcept;
 std::wstring integerScaleName(unsigned);

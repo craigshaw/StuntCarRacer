@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <charconv>
 #include <fstream>
+#include <map>
 #include <sstream>
 #include <stdexcept>
 #include <string_view>
@@ -16,13 +17,9 @@ constexpr unsigned displayVersion=12;
 void validatePath(const std::filesystem::path& path){
     if(path.extension()!=L".ini")throw std::invalid_argument("Display preferences require an .ini file");
 }
-}
-std::optional<NativeDisplayPreferences> readDisplayPreferences(const std::filesystem::path& path){
-    std::lock_guard<std::mutex> lock(playerPreferencesMutex());
-    validatePath(path);NativeDisplayPreferences preferences;
-    std::error_code error;const auto size=std::filesystem::file_size(path,error);
-    if(error||size>1024)return {};
-    std::ifstream input(path);std::string header,full,scale,motion,extra;
+std::optional<NativeDisplayPreferences> parseDocument(std::istream& input){
+    NativeDisplayPreferences preferences;
+    std::string header,full,scale,motion,extra;
     if(!std::getline(input,header)||!std::getline(input,full)||!std::getline(input,scale)||!std::getline(input,motion))return {};
     constexpr std::string_view headerPrefix="SCR display ";
     if(header.compare(0,headerPrefix.size(),headerPrefix)!=0||header.size()==headerPrefix.size()||header[headerPrefix.size()]=='0')return {};
@@ -82,32 +79,72 @@ std::optional<NativeDisplayPreferences> readDisplayPreferences(const std::filesy
     while(std::getline(input,extra))if(!extra.empty()&&!playerSelectionLine(extra))return {};
     preferences.fullscreen=full=="fullscreen=1";preferences.interpolate=motion=="interpolate=1";return preferences;
 }
-NativeDisplayPreferences loadDisplayPreferences(const std::filesystem::path& path){return readDisplayPreferences(path).value_or(NativeDisplayPreferences{});}
-bool saveDisplayPreferences(const std::filesystem::path& path,const NativeDisplayPreferences& preferences){
-    validatePath(path);
-    std::error_code error;if(path.has_parent_path())std::filesystem::create_directories(path.parent_path(),error);
-    if(error)return false;
-    if(preferences.integerScale>maximumIntegerScale)return false;
+std::string displayDocument(const NativeDisplayPreferences& preferences,bool managed){
+    if(preferences.integerScale>maximumIntegerScale)return {};
     const auto index=displayViewIndex(preferences.view);
-    if(index==std::size(displayViews))return false;
-    // A player switching back to a previous build can still read its views.
-    const auto version=std::max(11u,displayViews[index].firstVersion);
+    if(index==std::size(displayViews))return {};
+    // External edits can select any aspect without updating the header.
+    // Standalone keeps its compatibility with earlier builds.
+    const auto version=managed?displayVersion:std::max(11u,displayViews[index].firstVersion);
     std::ostringstream output;output<<"SCR display "<<version<<"\nfullscreen="<<preferences.fullscreen<<"\nscaling=";
     switch(preferences.scaling){case NativeScaling::Integer:output<<"integer";break;
-        case NativeScaling::Fit:output<<"fit";break;case NativeScaling::Stretch:output<<"stretch";break;default:return false;}
+        case NativeScaling::Fit:output<<"fit";break;case NativeScaling::Stretch:output<<"stretch";break;default:return {};}
     output<<"\ninterpolate="<<preferences.interpolate<<"\ncontrols=";
     switch(preferences.controls){case DriveControlPreset::Original:output<<"original";break;
-        case DriveControlPreset::Modern:output<<"modern";break;default:return false;}
+        case DriveControlPreset::Modern:output<<"modern";break;default:return {};}
     output<<"\nnavigation=";
     switch(preferences.navigation){case NativeMenuNavigation::Original:output<<"original";break;
-        case NativeMenuNavigation::Responsive:output<<"responsive";break;default:return false;}
+        case NativeMenuNavigation::Responsive:output<<"responsive";break;default:return {};}
     output<<"\nfiltering=";
     switch(preferences.filtering){case NativeFiltering::NearestNeighbour:output<<"nearest";break;
-        case NativeFiltering::Bilinear:output<<"bilinear";break;default:return false;}
+        case NativeFiltering::Bilinear:output<<"bilinear";break;default:return {};}
     output<<"\ninteger-scale="<<preferences.integerScale<<"\naspect="<<displayViews[index].key;
     output<<"\npractice-ghost="<<preferences.practiceGhost<<"\ntiming=";
-    switch(preferences.timing){case TimingCategory::Original:output<<"original";break;case TimingCategory::Enhanced:output<<"enhanced";break;default:return false;}
-    output<<'\n';return saveDisplayDocument(path,output.str());
+    switch(preferences.timing){case TimingCategory::Original:output<<"original";break;case TimingCategory::Enhanced:output<<"enhanced";break;default:return {};}
+    output<<'\n';return output.str();
+}
+// Before Easy Setup, RecompLauncher can create a file containing only the
+// keys the player changed. Fill missing keys in native order and use the
+// same value checks as a complete document. Never repair a versioned file here.
+std::optional<NativeDisplayPreferences> firstRunEdits(std::istream& input){
+    std::map<std::string,std::string> edits;
+    std::string line;
+    while(std::getline(input,line)){
+        if(line.empty())continue;
+        const auto split=line.find('=');
+        if(split==std::string::npos||!edits.emplace(line.substr(0,split),line).second)return {};
+    }
+    if(edits.empty()||!input.eof())return {};
+    std::istringstream defaults(displayDocument({},true));
+    std::stringstream complete;
+    while(std::getline(defaults,line)){
+        const auto split=line.find('=');
+        const auto edit=edits.find(line.substr(0,split));
+        if(split!=std::string::npos&&edit!=edits.end()){
+            line=edit->second;edits.erase(edit);
+        }
+        complete<<line<<'\n';
+    }
+    if(!edits.empty())return {};
+    return parseDocument(complete);
+}
+} // namespace
+std::optional<NativeDisplayPreferences> readDisplayPreferences(const std::filesystem::path& path,bool managed){
+    std::lock_guard<std::mutex> lock(playerPreferencesMutex());
+    validatePath(path);
+    std::error_code error;const auto size=std::filesystem::file_size(path,error);
+    if(error||size>1024)return {};
+    std::ifstream input(path);
+    if(managed&&input.peek()!='S')return firstRunEdits(input);
+    return parseDocument(input);
+}
+NativeDisplayPreferences loadDisplayPreferences(const std::filesystem::path& path,bool managed){
+    return readDisplayPreferences(path,managed).value_or(NativeDisplayPreferences{});
+}
+bool saveDisplayPreferences(const std::filesystem::path& path,const NativeDisplayPreferences& preferences,bool managed){
+    validatePath(path);
+    const auto document=displayDocument(preferences,managed);
+    return !document.empty()&&saveDisplayDocument(path,document);
 }
 const wchar_t* scalingName(NativeScaling scaling)noexcept{
     switch(scaling){case NativeScaling::Fit:return L"Fit";case NativeScaling::Stretch:return L"Stretch";default:return L"Integer";}

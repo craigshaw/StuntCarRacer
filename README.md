@@ -47,6 +47,9 @@ under Image sizing in the launcher or in-game Settings.
 This matches the window or fullscreen display from 4:3 to 32:9, including 16:10
 and ultrawide panels such as 3440×1440. The default remains **4:3 (Original)**.
 
+For a solid roll cage in widescreen, switch **Translucent roll cage** to **Off**
+in the launcher or in-game Settings (F10). Both 4:3 views always use a solid cage.
+
 The same frame in Original 4:3, 16:9 and 32:9. The car keeps its original scale.
 
 <p align="center">

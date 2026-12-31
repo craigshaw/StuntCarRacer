@@ -24,8 +24,11 @@ struct NativeDisplayPreferences {
     NativeView view{NativeView::Original};
     bool practiceGhost{true};
     TimingCategory timing{TimingCategory::Enhanced};
+    bool translucentRollCage{true};
     bool operator==(const NativeDisplayPreferences& other)const noexcept {
-        return fullscreen==other.fullscreen&&interpolate==other.interpolate&&scaling==other.scaling&&controls==other.controls&&navigation==other.navigation&&filtering==other.filtering&&integerScale==other.integerScale&&view==other.view&&practiceGhost==other.practiceGhost&&timing==other.timing;
+        return fullscreen==other.fullscreen&&interpolate==other.interpolate&&scaling==other.scaling&&controls==other.controls&&
+            navigation==other.navigation&&filtering==other.filtering&&integerScale==other.integerScale&&view==other.view&&
+            practiceGhost==other.practiceGhost&&timing==other.timing&&translucentRollCage==other.translucentRollCage;
     }
 };
 NativeDisplayPreferences loadDisplayPreferences(const std::filesystem::path&,bool managed=false);
@@ -53,7 +56,8 @@ int displayWidthAtScale(NativeView,unsigned scale,int width=0,int height=0)noexc
 PresentationRectangle displayRectangle(int width,int height,const NativeDisplayPreferences&,int sourceWidth=0);
 PresentationRectangle displayCanvas(const PresentationRectangle&,int sourceWidth,const NativeDisplayPreferences&);
 // Existing preference row identities stay stable; aspect ratio follows navigation.
-constexpr unsigned displayRowOrder[]{0,1,5,2,3,4,6,7,8};
+constexpr unsigned rollCageRow=9;
+constexpr unsigned displayRowOrder[]{0,1,5,2,3,4,6,rollCageRow,7,8};
 constexpr unsigned displayPreferenceCount=unsigned(std::size(displayRowOrder));
 void changeDisplayPreference(NativeDisplayPreferences&,unsigned row,int direction=1);
 // Bits shared by keyboard and controller navigation: up/down/left/right/A/B.

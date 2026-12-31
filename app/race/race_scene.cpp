@@ -601,9 +601,14 @@ void RaceScene::draw(const PresentationPose& frame,const NearTrackPresentation& 
         captureDepth?&renderer_.worldInverseDepth():nullptr,!depthMask);
     if(extended&&showCockpit){
         if(wide){
-            cage_.assign(pixels_.size(),transparentPixel);composeWidescreenFrame(assets_,cage_);
+            // A solid cage can go straight onto the world, including during
+            // indexed fades. Only the blended version needs a separate layer.
+            auto& cage=translucentRollCage_?cage_:pixels_;
+            if(translucentRollCage_)cage.assign(pixels_.size(),transparentPixel);
+            composeWidescreenFrame(assets_,cage);
             foreground_.assign(320*200,transparentPixel);composeCage(assets_,frame.cockpit,foreground_,true);
-            compositeCentredFrame(foreground_,cage_);compositeUpperFrame(assets_,cage_,pixels_,bitmapOnly_);
+            compositeCentredFrame(foreground_,cage);
+            if(translucentRollCage_)compositeUpperFrame(assets_,cage,pixels_,bitmapOnly_);
         }else composeCockpitFrame(assets_,pixels_);
     }
     if(wide)foreground_.assign(320*200,transparentPixel);

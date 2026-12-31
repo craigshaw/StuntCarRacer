@@ -211,7 +211,7 @@ void WindowsGameDisplay::overlay(HDC dc,int width,int height,const NativeDisplay
         DrawTextW(dc,message,-1,&warning,DT_LEFT|DT_TOP|DT_WORDBREAK|DT_NOPREFIX);
     }
     const auto& prefs=settings.preferences();
-    const wchar_t* labels[]{L"Display mode",L"Image sizing",prefs.scaling==NativeScaling::Integer?L"Integer scale":L"Filtering",L"60 FPS smoothing",L"Driving controls",L"Menu navigation",L"Aspect ratio",L"Practice ghost",L"Timing",L"Apply and back",L"Cancel"};
+    const wchar_t* labels[]{L"Display mode",L"Image sizing",prefs.scaling==NativeScaling::Integer?L"Integer scale":L"Filtering",L"60 FPS smoothing",L"Driving controls",L"Menu navigation",L"Aspect ratio",L"Translucent roll cage",L"Practice ghost",L"Timing",L"Apply and back",L"Cancel"};
     auto detail=prefs.scaling==NativeScaling::Integer?integerScaleName(prefs.integerScale):std::wstring(filteringName(prefs.filtering));
     if(prefs.scaling==NativeScaling::Integer){
         const auto actual=unsigned(displayRectangle(width,height,prefs).height/originalDisplayHeight);
@@ -219,7 +219,9 @@ void WindowsGameDisplay::overlay(HDC dc,int width,int height,const NativeDisplay
         else if(actual!=prefs.integerScale)detail+=L" (using "+integerScaleName(actual)+L")";
     }
     const wchar_t* values[]{prefs.fullscreen?L"Borderless fullscreen":L"Windowed",scalingName(prefs.scaling),detail.c_str(),prefs.interpolate?L"On":L"Off",
-        prefs.controls==DriveControlPreset::Original?L"Original":L"Modern",prefs.navigation==NativeMenuNavigation::Responsive?L"Responsive":L"Original",viewName(prefs.view),prefs.practiceGhost?L"On":L"Off",prefs.timing==TimingCategory::Enhanced?L"Enhanced (milliseconds)":L"Original"};
+        prefs.controls==DriveControlPreset::Original?L"Original":L"Modern",prefs.navigation==NativeMenuNavigation::Responsive?L"Responsive":L"Original",viewName(prefs.view),
+        prefs.translucentRollCage?L"On":L"Off",prefs.practiceGhost?L"On":L"Off",prefs.timing==TimingCategory::Enhanced?L"Enhanced (milliseconds)":L"Original"};
+    static_assert(std::size(labels)==displayPreferenceCount+2&&std::size(values)==displayPreferenceCount);
     for(unsigned n=0;n<settings.optionCount();++n){
         const int y=rows+int(n)*36;
         if(n==settings.selected())fill({left+px(16),top+px(y-3),left+panelWidth-px(16),top+px(y+30)},RGB(35,65,91));
@@ -230,6 +232,7 @@ void WindowsGameDisplay::overlay(HDC dc,int width,int height,const NativeDisplay
     text(24,help+25,confirmation?L"Enter / A: confirm    Esc / B: cancel":L"Enter / A: confirm    Esc / B: back",RGB(167,180,197));
     if(menu){
         const auto hint=settings.selected()==6&&prefs.view==NativeView::AutoNative?L"Use Fit to fill the race view without stretching.":
+            settings.selected()<displayPreferenceCount&&displayRowOrder[settings.selected()]==rollCageRow?L"Widescreen only. Turn off for a solid roll cage.":
             prefs.controls==DriveControlPreset::Modern?L"Hold RT: accel   LT: brake   A / RB: boost":L"Stick / D-pad: accel/brake   A / RB: boost";
         text(24,help+50,hint,RGB(148,213,243));
     }

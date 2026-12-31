@@ -70,7 +70,7 @@ void sharedInstallation(const std::filesystem::path& pack,const std::filesystem:
         "Direct launch did not share the complete installation");
     NativeLauncher launcher(direct.paths);
     require(launcher.preferences().controls==DriveControlPreset::Modern&&launcher.saveForPlay()&&
-        bytes(shared.settings).rfind("SCR display 12\n",0)==0,"Direct launch lost managed settings compatibility");
+        bytes(shared.settings).rfind("SCR display 13\n",0)==0,"Direct launch lost managed settings compatibility");
     auto edited=bytes(shared.settings);
     edited.replace(edited.find("aspect=original"),15,"aspect=auto");
     write(shared.settings,edited);
@@ -85,15 +85,21 @@ void sharedInstallation(const std::filesystem::path& pack,const std::filesystem:
 void managedSettings(const std::filesystem::path& root){
     auto files=paths(root);files.managedSettings=true;
     const auto& ini=files.settings;
-    write(ini,"timing=original\naspect=auto\ncontrols=modern\n");
+    write(ini,"timing=original\naspect=auto\ncontrols=modern\ntranslucent-roll-cage=0\n");
     require(!readDisplayPreferences(ini),"Partial launcher settings weakened standalone validation");
     NativeLauncher first(files);
     require(first.preferences().controls==DriveControlPreset::Modern&&first.preferences().view==NativeView::AutoNative&&
-        first.preferences().timing==TimingCategory::Original&&first.preferences().practiceGhost&&first.saveForPlay(),"First-run edits lost");
+        first.preferences().timing==TimingCategory::Original&&first.preferences().practiceGhost&&!first.preferences().translucentRollCage&&first.saveForPlay(),"First-run edits lost");
     require(savePlayerSelection(ini,"My Driver")&&savePlayerSelection(ini,"My Cup",true),"Cannot save managed selections");
     require(saveDisplayPreferences(ini,{},true),"Cannot return to 4:3");
     const auto original=bytes(ini);
-    require(original.rfind("SCR display 12\n",0)==0,"Returning to 4:3 disabled launcher aspect edits");
+    require(original.rfind("SCR display 13\n",0)==0,"Returning to 4:3 disabled launcher edits");
+    NativeDisplayPreferences previous;previous.view=NativeView::AutoNative;
+    require(saveDisplayPreferences(ini,previous),"Cannot seed v12 settings");
+    write(ini,bytes(ini)+"translucent-roll-cage=0\n");
+    NativeLauncher upgraded(files);
+    require(upgraded.preferences().view==NativeView::AutoNative&&!upgraded.preferences().translucentRollCage&&
+        upgraded.saveForPlay()&&!loadDisplayPreferences(ini).translucentRollCage,"Managed edit during upgrade failed");
     for(const auto& item:displayViews){
         auto text=original;
         text.replace(text.find("aspect=original"),15,std::string("aspect=")+item.key);
@@ -103,7 +109,7 @@ void managedSettings(const std::filesystem::path& root){
         const auto last=loadPlayerSelections(ini);
         require(last.career=="My Driver"&&last.multiplayer=="My Cup","Managed settings lost game selections");
     }
-    for(const auto* bad:{"aspect=auto\naspect=extended\n","controls=bad\n","SCR display 99\naspect=original\n","other=0\n","last-career-folder=Other\n"}){
+    for(const auto* bad:{"aspect=auto\naspect=extended\n","controls=bad\n","translucent-roll-cage=2\n","SCR display 99\naspect=original\n","other=0\n","last-career-folder=Other\n"}){
         write(ini,bad);NativeLauncher damaged(files);
         require(!damaged.saveForPlay()&&bytes(ini)==bad,"Invalid managed settings overwritten");
     }
@@ -111,7 +117,7 @@ void managedSettings(const std::filesystem::path& root){
 }
 void preferences(const std::filesystem::path& root){
     const auto files=paths(root);const NativeDisplayPreferences original{};require(saveDisplayPreferences(files.settings,original),"Cannot seed settings");
-    NativeLauncher staged(files);staged.change(0);staged.change(1);staged.change(2);staged.change(3);
+    NativeLauncher staged(files);staged.change(0);staged.change(1);staged.change(2);staged.change(3);staged.change(rollCageRow);
     require(loadDisplayPreferences(files.settings)==original,"Launcher edits saved before Play");
     {NativeLauncher closed(files);require(closed.preferences()==original,"Closing did not discard pending changes");}
     const auto temporary=std::filesystem::path(files.settings.wstring()+L".tmp");std::filesystem::create_directory(temporary);
@@ -196,6 +202,14 @@ void snapshot(const std::filesystem::path& root,NativeLauncher& model,int width,
         require(model.preferences().view==NativeView::AutoNative,"Launcher did not select Auto");
         SetFocus(raceView);view.navigate(8,model);view.navigate(0,model);
         require(model.preferences().view==NativeView::Original&&SendMessageW(raceView,CB_GETCURSEL,0,0)==0,"Launcher wrap lost Original");
+        const auto cage=GetDlgItem(window,LauncherRollCage);
+        view.navigate(2,model);view.navigate(0,model);
+        require(GetFocus()==cage&&GetNextDlgTabItem(window,raceView,FALSE)==cage&&SendMessageW(cage,CB_GETCURSEL,0,0)==1,
+            "Launcher did not offer the enabled roll cage toggle after aspect ratio");
+        SendMessageW(cage,CB_SETCURSEL,0,0);view.command(LauncherRollCage,model);
+        require(!model.preferences().translucentRollCage,"Launcher did not select a solid cage");
+        view.navigate(8,model);view.navigate(0,model);
+        require(model.preferences().translucentRollCage&&SendMessageW(cage,CB_GETCURSEL,0,0)==1,"Controller did not restore cage translucency");
         model.resetPreferences();if(width<800){model.change(1);model.change(5);}view.sync(model);
     }
     view.focusInitial(model);
@@ -203,7 +217,7 @@ void snapshot(const std::filesystem::path& root,NativeLauncher& model,int width,
     const auto dc=CreateCompatibleDC(nullptr);BITMAPINFO info{};info.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);info.bmiHeader.biWidth=width;info.bmiHeader.biHeight=-height;info.bmiHeader.biPlanes=1;info.bmiHeader.biBitCount=32;
     void* pixels{};const auto bitmap=CreateDIBSection(dc,&info,DIB_RGB_COLORS,&pixels,nullptr,0);const auto previous=SelectObject(dc,bitmap);
     view.paint(dc,width,height,model);
-    for(unsigned id=LauncherAdf;id<=LauncherTiming;++id){const auto child=GetDlgItem(window,int(id));RECT rect{};GetWindowRect(child,&rect);MapWindowPoints(nullptr,window,reinterpret_cast<POINT*>(&rect),2);
+    for(unsigned id=LauncherAdf;id<LauncherAdf+launcherControlCount;++id){const auto child=GetDlgItem(window,int(id));RECT rect{};GetWindowRect(child,&rect);MapWindowPoints(nullptr,window,reinterpret_cast<POINT*>(&rect),2);
         const auto saved=SaveDC(dc);SetViewportOrgEx(dc,rect.left,rect.top,nullptr);SendMessageW(child,WM_PRINT,reinterpret_cast<WPARAM>(dc),PRF_CLIENT);RestoreDC(dc,saved);}
     GdiFlush();UINT count{},size{};Gdiplus::GetImageEncodersSize(&count,&size);std::vector<std::uint8_t> encoders(size);auto codec=reinterpret_cast<Gdiplus::ImageCodecInfo*>(encoders.data());Gdiplus::GetImageEncoders(count,size,codec);
     for(UINT n=0;n<count;++n)if(std::wstring(codec[n].MimeType)==L"image/png"){Gdiplus::Bitmap image(bitmap,nullptr);require(image.Save((root/name).c_str(),&codec[n].Clsid,nullptr)==Gdiplus::Ok,"Cannot save launcher preview");}

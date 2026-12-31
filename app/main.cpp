@@ -332,7 +332,11 @@ private:
     void paint(HWND window){
         // Keep the last completed image visible while rendering. Clearing the
         // window before game_->render exposed black frames to the compositor.
-        if(game_){game_->setPracticeGhostVisible(settings_.preferences().practiceGhost);game_->setTimingCategory(settings_.preferences().timing);}
+        if(game_){
+            game_->setPracticeGhostVisible(settings_.preferences().practiceGhost);
+            game_->setTimingCategory(settings_.preferences().timing);
+            game_->setTranslucentRollCage(settings_.preferences().translucentRollCage);
+        }
         RECT client{};GetClientRect(window,&client);
         const auto& prefs=settings_.preferences();
         const auto view=raceViewForDisplay(prefs.view,client.right,client.bottom);

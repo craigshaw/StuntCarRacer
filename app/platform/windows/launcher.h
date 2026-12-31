@@ -7,7 +7,8 @@
 namespace scr::runtime {
 // Stable native control IDs also form the host integration-test seam.
 enum LauncherControl : unsigned { LauncherAdf=1001,LauncherDetails,LauncherDisplay,LauncherScaling,
-    LauncherMotion,LauncherControls,LauncherNavigation,LauncherReset,LauncherQuit,LauncherPlay,LauncherScaleDetail,LauncherView,LauncherTiming };
+    LauncherMotion,LauncherControls,LauncherNavigation,LauncherReset,LauncherQuit,LauncherPlay,LauncherScaleDetail,LauncherView,LauncherTiming,LauncherRollCage };
+constexpr unsigned launcherControlCount=LauncherRollCage-LauncherAdf+1;
 enum class LauncherAction { None, ChooseAdf, Play, Quit };
 class WindowsLauncher {
 public:
@@ -29,7 +30,7 @@ private:
     struct Artwork;
     std::unique_ptr<Artwork> artwork_;
     HWND parent_{};
-    std::array<HWND,13> controls_{};
+    std::array<HWND,launcherControlCount> controls_{};
     std::array<HFONT,4> fonts_{};
     HBRUSH inputBrush_{};
     bool details_{},visible_{true};

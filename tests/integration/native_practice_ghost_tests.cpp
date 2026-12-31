@@ -94,9 +94,13 @@ void player(const std::filesystem::path& pack,const std::filesystem::path& root,
         if(tick>=35&&tick<155){const auto name=std::to_string(10000+imageIndex++).substr(1);image(*game,display,menu,output/"frames"/(name+".ppm"),864,480);}
     }
     require(counts.visibleQueries&&counts.viewMask==31,"Ghost was not visible through all five race views");
-    NativeDisplaySettings settings;settings.openSettings();for(unsigned n=0;n<7;++n)tap(settings,2);image(*game,display,settings,output/"settings.ppm");
+    NativeDisplaySettings settings;settings.openSettings();for(unsigned n=0;n<8;++n)tap(settings,2);image(*game,display,settings,output/"settings.ppm");
     const auto bestTime=game->practiceGhostTime();menu.setPracticeGhostContext(true,std::wstring(bestTime.begin(),bestTime.end()),true);
     menu.openGameMenu(NativeRaceMenu::Practice);const auto paused=game->render(true,true,NativeView::Widescreen);require(game->render(true,true,NativeView::Widescreen)==paused,"Paused ghost advanced");
+    game->setTranslucentRollCage(false);
+    require(game->render(true,true,NativeView::Widescreen)!=paused,"Paused Practice ignored the solid cage");
+    game->setTranslucentRollCage(true);
+    require(game->render(true,true,NativeView::Widescreen)==paused,"Restoring cage translucency changed paused Practice");
     image(*game,display,menu,output/"pause.ppm");tap(menu,1);tap(menu,1);tap(menu,16);
     require(menu.page()==NativeDisplayPage::ClearGhostConfirmation,"Practice clear confirmation missing");image(*game,display,menu,output/"clear-confirmation.ppm");
     tap(menu,16);require(bool(game->personalBestLaps().best(key)),"Cancelling clear removed the target");

@@ -55,8 +55,10 @@ The game requires no source disk for Play.
 Both launch routes into shared storage use managed preferences, including
 the native launcher's Play button and in-game Apply. The
 [preference writer](../../app/launcher/native_display_settings.cpp)
-always uses `SCR display 12`, so editing `aspect` to `auto` or `21x9` in place
-works after switching to 4:3. Before first launch, the launcher can write
+always uses `SCR display 13`, so all aspect ratios and `translucent-roll-cage`
+can be edited in place. Managed version 12 files also accept the new key
+appended before the first launch after an update. Earlier settings default
+to translucency on. Before first launch, the launcher can write
 just the edited keys. The reader completes these from native defaults and
 validates them in native order. Unknown, duplicate or invalid first-run keys
 fail validation. Damaged versioned documents retain the interactive recovery

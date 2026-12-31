@@ -274,6 +274,7 @@ held controls must be released before resuming, and the fractional tick survives
 | Driving controls | Original or Modern |
 | Menu navigation | Responsive (default) or Original |
 | Aspect ratio | 4:3 Original (default), 4:3 Extended, 16:9, 21:9, 32:9 or Auto (Native) |
+| Translucent roll cage | On (default) lets you see through the upper frame and side braces in widescreen, including Auto above 4:3. Off makes them solid. Both 4:3 views always use a solid cage. |
 | Practice ghost | Show or hide the current target; capture continues while hidden |
 | Timing | Enhanced (default), displaying `m:ss.mmm`, or Original |
 

@@ -54,8 +54,9 @@ whole-height steps. Menus, previews and saved finish images stay 4:3. During
 a resize, a retained fade can only expose the columns it captured.
 
 The launcher and in-game settings share the same ordered choices. Save the
-Auto choice, never its temporary render width. The two new choices use
-display settings version 12. Existing views still write version 11.
+Auto choice, never its temporary render width. Standalone settings keep
+version 11 (12 for Auto and 21:9) with the default translucent cage.
+Choosing a solid cage writes version 13 with `translucent-roll-cage=0`.
 
 Expanded views must update projection admission, clipping, queue storage,
 mountains, opponents and raster bounds together. Their larger buffers and line
@@ -67,8 +68,10 @@ limits far projection to one circuit of the mesh.
 
 Derive exterior transparency from indexed artwork topology, before palette fades;
 a global black colour key would erase opaque car details. Compose the wide cage
-and its damage once before blending, then draw the opaque car/effect layers.
-Fade captures retain both frame and world palette identities for blended pixels.
+and its damage once before drawing the opaque car and effects. With translucency
+on, blend the cage over the world and retain both palette identities in fade
+captures. With it off, draw directly over the world using single palette indices.
+Both 4:3 views ignore this preference.
 
 ## Audio and host state
 

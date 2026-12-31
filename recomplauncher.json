@@ -94,6 +94,17 @@
       "group": "Display"
     },
     {
+      "id": "translucent-roll-cage",
+      "label": "Translucent roll cage",
+      "choices": [
+        { "label": "On", "set": { "translucent-roll-cage": "1" } },
+        { "label": "Off", "set": { "translucent-roll-cage": "0" } }
+      ],
+      "defaults": { "translucent-roll-cage": "1" },
+      "group": "Display",
+      "help": "Turn off for a solid roll cage in widescreen views. Both 4:3 views always use a solid cage."
+    },
+    {
       "id": "scaling",
       "label": "Image sizing",
       "choices": [

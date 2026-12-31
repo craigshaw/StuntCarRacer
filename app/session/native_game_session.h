@@ -105,6 +105,7 @@ public:
     void startEnhancedHallChallenge(std::shared_ptr<const PinnedEnhancedHallGhost>,const NativeMenuInput& held={});
     void requestEnhancedHallChallenge(const EnhancedHallAttempt&);
     void setPracticeGhostVisible(bool visible)noexcept{practiceGhostVisible_=visible;}
+    void setTranslucentRollCage(bool enabled)noexcept{race_.setTranslucentRollCage(enabled);}
     bool practiceGhostActive()const noexcept;
     bool canClearPracticeGhost()const;
     std::string practiceGhostTime()const;

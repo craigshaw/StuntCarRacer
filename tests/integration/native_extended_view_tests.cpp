@@ -84,6 +84,21 @@ void upperCapture(RaceScene& scene,const RaceRenderAssets& assets,NativeView vie
         require(rgb[at]==presentationColor(assets.palette,indices[at],at%width,at/width,width),"Complete-scene upper frame differs during race fades");pairs+=indices[at]>=0x100;
     }
     require(pairs>0,"Complete-scene check missed the translucent upper frame");
+    scene.setTranslucentRollCage(false);
+    const auto solid=scene.renderLive(0,false,false,view);
+    const auto solidIndices=scene.captureLiveIndices(false,view);
+    require(solid.size()==rgb.size()&&solidIndices.size()==indices.size()&&solid!=rgb,"Solid cage did not change the wide view in place");
+    for(unsigned at=0;at<rgb.size();++at){
+        // In a blended pair the high nibble is the cage, the low nibble the world.
+        const bool blended=indices[at]>=0x100;
+        const auto expected=blended?(indices[at]>>4)&15:indices[at];
+        require(solidIndices[at]==expected,"Solid cage fade lost a frame colour or changed a non-cage pixel");
+        require(solid[at]==(blended?assets.palette[expected]:rgb[at]),"Solid cage altered the scene outside the blended artwork");
+    }
+    const auto finish=scene.captureLiveIndices(true,view);
+    require(std::all_of(finish.begin(),finish.end(),[](auto index){return index<16;}),"Finish fade reintroduced cage transparency");
+    scene.setTranslucentRollCage(true);
+    require(scene.renderLive(0,false,false,view)==rgb,"Restoring translucency changed the baseline frame");
 }
 void maskTests(){
     scr::IndexedImage image;image.width=320;image.height=200;image.pixels.assign(320*200,10);
@@ -182,7 +197,14 @@ int main(int argc,char** argv)try{
                 const auto cinemaImage=viewed.renderLive(0,false,false,NativeView::Cinema);
                 require(cinemaImage.size()==576*200&&viewed.renderLive(0,false,false,NativeView::Cinema)==cinemaImage,"21:9 dimensions or determinism differ");
                 compareWidescreen(image,cinemaImage,assets,exact.cockpit,sprites,exact.wheelSprites,exact.wheelTimeline[0]);
-                if(tick==128)for(auto view:{NativeView::Widescreen,NativeView::Cinema,NativeView::Ultrawide})upperCapture(viewed,assets,view);
+                if(tick==128){
+                    for(auto view:{NativeView::Widescreen,NativeView::Cinema,NativeView::Ultrawide})upperCapture(viewed,assets,view);
+                    viewed.setTranslucentRollCage(false);
+                    require(viewed.renderLive(0,false,false)==original&&viewed.renderLive(0,false,false,NativeView::Extended)==image,
+                        "Roll cage preference changed a 4:3 view");
+                    if(track==0){viewed.renderLive(0,false,false,NativeView::Widescreen);viewed.saveBitmap(output/"track-0-widescreen-solid.bmp");}
+                    viewed.setTranslucentRollCage(true);
+                }
                 for(unsigned y=0;y<200;++y)for(unsigned x=0;x<864;++x)if(x<216||x>=648)
                     if(assets.ultrawideFrame[y*864+x]==transparentFrameIndex&&ultra[y*864+x]!=assets.palette[0])++outerWorldPixels;
                 for(unsigned y=144;y<200;++y)for(unsigned x=0;x<432;++x)

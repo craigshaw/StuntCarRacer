@@ -165,7 +165,7 @@ int wmain(int argc,wchar_t** argv)try{
         {PlayerDataOwnership busy(data);require(!busy.acquired(),"Copied player default did not own executable-local data");
             for(unsigned n=0;n<1000&&!window;++n){window=FindWindowW(busy.windowClassName().c_str(),nullptr);if(!window)Sleep(10);}}
         require(window!=nullptr,"Portable default used the working directory or executable basename");
-        require(GetDlgItem(window,LauncherTiming+1)==nullptr,"Saved-data management control leaked into launcher");
+        require(GetDlgItem(window,LauncherAdf+launcherControlCount)==nullptr,"Saved-data management control leaked into launcher");
         if(!fixture.empty()){
             HWND play{};for(unsigned n=0;n<1000;++n){play=GetDlgItem(window,LauncherPlay);if(play&&IsWindowEnabled(play))break;Sleep(10);}
             require(play&&IsWindowEnabled(play),"Relocated player needs its original ADF or cannot read copied assets");

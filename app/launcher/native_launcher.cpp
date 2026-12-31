@@ -35,11 +35,11 @@ bool NativeLauncher::importDisk(const std::filesystem::path& disk){
     catch(const std::exception& failure){error_=launcherErrorText(failure);return false;}
 }
 void NativeLauncher::change(unsigned row,int direction){
-    if(row>8)return;
+    if(row>=displayPreferenceCount)return;
     edited_|=1u<<row;
     changeDisplayPreference(pending_,row,direction);
 }
-void NativeLauncher::resetPreferences(){pending_={};pending_.navigation=NativeMenuNavigation::Original;pending_.timing=TimingCategory::Original;edited_=511;defaultsApproved_=true;}
+void NativeLauncher::resetPreferences(){pending_={};pending_.navigation=NativeMenuNavigation::Original;pending_.timing=TimingCategory::Original;edited_=(1u<<displayPreferenceCount)-1;defaultsApproved_=true;}
 bool NativeLauncher::saveForPlay(){
     if(!ready_)return false;
     auto persisted=pending_;

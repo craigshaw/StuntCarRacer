@@ -39,7 +39,7 @@ def check(executable, adf, install):
     content = pack.read_bytes()
     assert json.loads(Path(str(pack) + '.json').read_text())['source']['filename'] == source.name
     lines = settings.read_text().splitlines()
-    assert lines[0] == 'SCR display 12'
+    assert lines[0] == 'SCR display 13'
     values = dict(line.split('=', 1) for line in lines[1:])
     for row in profile['settings']:
         assert row['defaults'] == {row['id']: values[row['id']]}
@@ -48,9 +48,10 @@ def check(executable, adf, install):
     assert 'wrong-input game ' in run(source, False)
     assert pack.read_bytes() == content
     source.unlink()
-    settings.write_text('aspect=21x9\ninterpolate=1\n', encoding='utf-8')
+    settings.write_text('aspect=21x9\ninterpolate=1\ntranslucent-roll-cage=0\n', encoding='utf-8')
     assert 'progress 1 Already built' in run()
     assert 'aspect=21x9\n' in settings.read_text() and 'interpolate=1\n' in settings.read_text()
+    assert 'translucent-roll-cage=0\n' in settings.read_text()
     pack.write_bytes(b'damaged')
     assert 'wrong-input' not in run(success=False)
     source.write_bytes(original)

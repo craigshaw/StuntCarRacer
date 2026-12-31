@@ -138,7 +138,7 @@ class ReleasePolicyTests(unittest.TestCase):
             'fullscreen': '0 1', 'aspect': 'original extended widescreen 21x9 ultrawide auto',
             'scaling': 'integer fit stretch', 'filtering': 'nearest bilinear', 'interpolate': '0 1',
             'controls': 'original modern', 'navigation': 'responsive original', 'practice-ghost': '1 0',
-            'timing': 'enhanced original', 'integer-scale': '0',
+            'timing': 'enhanced original', 'integer-scale': '0', 'translucent-roll-cage': '1 0',
         }
         for row in profile['settings']:
             key = row['id']

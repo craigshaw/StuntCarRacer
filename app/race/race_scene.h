@@ -118,6 +118,7 @@ public:
     const std::vector<std::uint32_t>& render(unsigned frame,bool wireframe=false);
     // Player HUD enhancement. Exact/original-code tools leave this disabled.
     void setRunningLapHundredths(bool enabled){runningLapHundredths_=enabled;cachedFrame_=~0u;}
+    void setTranslucentRollCage(bool enabled)noexcept{translucentRollCage_=enabled;}
     const std::vector<std::uint32_t>& renderInterpolated(double position,bool wireframe=false);
     // Independent presentation query. Default settings retain the original
     // view; alternate angles/cockpit visibility leave saved frames unchanged.
@@ -174,6 +175,7 @@ private:
     bool lastLiveInterpolate_{true};
     bool bitmapOnly_{};
     bool runningLapHundredths_{};
+    bool translucentRollCage_{true};
     TimingCategory ghostTimingCategory_{TimingCategory::Original};
     const std::vector<std::uint32_t>& renderViewImpl(double,const CameraViewSettings&,bool,
         const GhostCarPose*,const GhostCarStyle*);

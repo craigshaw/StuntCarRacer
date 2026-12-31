@@ -191,6 +191,12 @@ void nativeAspect(WindowsGameDisplay& display,const std::filesystem::path& pack,
             for(int n=0;n<6;++n){settings.navigate(2);settings.navigate(0);}
             display.overlay(surface.dc,size.width,size.height,settings,L"");GdiFlush();
             surface.save(output/"auto-settings.bmp");
+            settings.navigate(2);settings.navigate(0);settings.navigate(8);
+            scene.setTranslucentRollCage(settings.preferences().translucentRollCage);
+            display.paint(surface.dc,size.width,size.height,scene.renderLive(0,false,false,view),prefs);
+            display.overlay(surface.dc,size.width,size.height,settings,L"");GdiFlush();
+            surface.save(output/"solid-cage-settings.bmp");
+            scene.setTranslucentRollCage(true);
         }
     }
 }
@@ -222,13 +228,19 @@ void storage(const std::filesystem::path& output){
         require(header()=="SCR display 12","New aspect did not use version 12");
     }
     wide.practiceGhost=false;require(saveDisplayPreferences(file,wide)&&!loadDisplayPreferences(file).practiceGhost,"Ghost toggle did not persist");
+    wide.translucentRollCage=false;
+    require(saveDisplayPreferences(file,wide)&&header()=="SCR display 13"&&loadDisplayPreferences(file)==wide,"Solid cage did not roundtrip");
+    for(const auto suffix:{"","translucent-roll-cage=2\n","translucent-roll-cage=0\ntranslucent-roll-cage=1\n"}){
+        {std::ofstream out(file);out<<"SCR display 13\nfullscreen=0\nscaling=fit\ninterpolate=0\ncontrols=modern\nnavigation=responsive\nfiltering=nearest\ninteger-scale=0\naspect=auto\npractice-ghost=1\ntiming=enhanced\n"<<suffix;}
+        require(!readDisplayPreferences(file),"Invalid roll cage preference was accepted");
+    }
     const std::string modernFields="fullscreen=1\nscaling=fit\ninterpolate=1\ncontrols=modern\nnavigation=responsive\nfiltering=nearest\ninteger-scale=2\n";
     for(unsigned version:{10u,11u,12u}){
         const auto writeAspect=[&](const char* aspect){
             std::ofstream out(file);out<<"SCR display "<<version<<'\n'<<modernFields<<"aspect="<<aspect<<"\npractice-ghost=0\ntiming=original\n";
         };
         writeAspect("ultrawide");const auto saved=loadDisplayPreferences(file);
-        require(saved.view==NativeView::Ultrawide&&!saved.practiceGhost&&saved.timing==TimingCategory::Original&&saved.integerScale==2,"Migration lost display choices");
+        require(saved.view==NativeView::Ultrawide&&!saved.practiceGhost&&saved.timing==TimingCategory::Original&&saved.integerScale==2&&saved.translucentRollCage,"Migration lost display choices");
         for(const auto key:{"auto","21x9","unknown"}){
             writeAspect(key);
             require(bool(readDisplayPreferences(file))==(version==12&&std::string(key)!="unknown"),"Invalid aspect/version combination");
@@ -309,6 +321,7 @@ void navigation(){
     tap(settings,8);require(settings.preferences().view==NativeView::Ultrawide,"Aspect ratio did not select 32:9");
     tap(settings,8);require(settings.preferences().view==NativeView::AutoNative,"Aspect ratio did not select Auto");
     tap(settings,8);require(settings.preferences().view==NativeView::Original,"Aspect ratio did not cycle from Auto to Original");
+    tap(settings,2);tap(settings,8);require(!settings.preferences().translucentRollCage&&settings.preferences().practiceGhost,"Cage did not toggle independently");
     tap(settings,2);tap(settings,8);require(!settings.preferences().practiceGhost,"Practice ghost did not toggle independently");
     tap(settings,2);require(settings.preferences().timing==TimingCategory::Enhanced,"New settings did not default to Enhanced timing");
     tap(settings,8);require(settings.preferences().timing==TimingCategory::Original,"Timing selector did not select Original");
@@ -319,7 +332,10 @@ void navigation(){
     require(settings.page()==NativeDisplayPage::Pause&&settings.preferences()==saved,"Cancel did not restore preferences and paused state");settings.back();
     settings.openSettings();tap(settings,2);tap(settings,2);tap(settings,2);tap(settings,2);tap(settings,8);
     require(settings.preferences().controls==DriveControlPreset::Original,"Controls did not preview on reopening settings");
-    tap(settings,2);tap(settings,2);tap(settings,2);tap(settings,2);tap(settings,2);tap(settings,2);tap(settings,16);
+    tap(settings,2);tap(settings,2);tap(settings,2);tap(settings,16);
+    require(settings.preferences().translucentRollCage,"Could not preview a translucent cage");
+    while(settings.selected()<displayPreferenceCount+1)tap(settings,2);
+    tap(settings,16);
     require(!settings.blocksGame()&&settings.preferences()==saved,"Cancel row did not restore the saved control preset");
     settings.openSettings();tap(settings,8);settings.suspendRace();settings.applied();
     require(settings.page()==NativeDisplayPage::Pause,"Focus loss allowed settings to resume a race");
@@ -528,6 +544,7 @@ void timing(const std::filesystem::path& pack,const std::filesystem::path& outpu
                 auto presentation=settings.preferences();presentation.scaling=NativeScaling(n%3);presentation.filtering=NativeFiltering(n%2);presentation.integerScale=n%4;
                 presentation.view=displayViews[n%std::size(displayViews)].view;
                 const auto view=raceViewForDisplay(presentation.view,800,500);
+                viewed.setTranslucentRollCage((n/6)%2==0);
                 display.paint(surface.dc,800,500,viewed.render(true,true,view),presentation);display.overlay(surface.dc,800,500,settings,L"");
                 display.fpsOverlay(surface.dc,800,500,60.0);
             }

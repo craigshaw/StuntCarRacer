@@ -13,11 +13,11 @@
 
 namespace scr::runtime {
 namespace {
-constexpr unsigned displayVersion=12;
+constexpr unsigned displayVersion=13;
 void validatePath(const std::filesystem::path& path){
     if(path.extension()!=L".ini")throw std::invalid_argument("Display preferences require an .ini file");
 }
-std::optional<NativeDisplayPreferences> parseDocument(std::istream& input){
+std::optional<NativeDisplayPreferences> parseDocument(std::istream& input,bool managed){
     NativeDisplayPreferences preferences;
     std::string header,full,scale,motion,extra;
     if(!std::getline(input,header)||!std::getline(input,full)||!std::getline(input,scale)||!std::getline(input,motion))return {};
@@ -76,16 +76,26 @@ std::optional<NativeDisplayPreferences> parseDocument(std::istream& input){
     if(version>=9){std::string ghost;if(!std::getline(input,ghost)||(ghost!="practice-ghost=0"&&ghost!="practice-ghost=1"))return {};preferences.practiceGhost=ghost=="practice-ghost=1";}
     if(version>=10){std::string timing;if(!std::getline(input,timing))return {};
         if(timing=="timing=original")preferences.timing=TimingCategory::Original;else if(timing!="timing=enhanced")return {};}
-    while(std::getline(input,extra))if(!extra.empty()&&!playerSelectionLine(extra))return {};
+    // RecompLauncher can append the new key to a v12 file before the first
+    // launch after an update, including after the saved folder selections.
+    bool haveCage=false;
+    while(std::getline(input,extra)){
+        if(extra.empty()||playerSelectionLine(extra))continue;
+        if(haveCage||(version<13&&!(managed&&version==12)))return {};
+        if(extra=="translucent-roll-cage=0")preferences.translucentRollCage=false;
+        else if(extra!="translucent-roll-cage=1")return {};
+        haveCage=true;
+    }
+    if(version>=13&&!haveCage)return {};
     preferences.fullscreen=full=="fullscreen=1";preferences.interpolate=motion=="interpolate=1";return preferences;
 }
 std::string displayDocument(const NativeDisplayPreferences& preferences,bool managed){
     if(preferences.integerScale>maximumIntegerScale)return {};
     const auto index=displayViewIndex(preferences.view);
     if(index==std::size(displayViews))return {};
-    // External edits can select any aspect without updating the header.
-    // Standalone keeps its compatibility with earlier builds.
-    const auto version=managed?displayVersion:std::max(11u,displayViews[index].firstVersion);
+    // Managed files expose all keys for external edits. Standalone can keep
+    // the older format while the cage uses its original translucent style.
+    const auto version=managed||!preferences.translucentRollCage?displayVersion:std::max(11u,displayViews[index].firstVersion);
     std::ostringstream output;output<<"SCR display "<<version<<"\nfullscreen="<<preferences.fullscreen<<"\nscaling=";
     switch(preferences.scaling){case NativeScaling::Integer:output<<"integer";break;
         case NativeScaling::Fit:output<<"fit";break;case NativeScaling::Stretch:output<<"stretch";break;default:return {};}
@@ -101,6 +111,7 @@ std::string displayDocument(const NativeDisplayPreferences& preferences,bool man
     output<<"\ninteger-scale="<<preferences.integerScale<<"\naspect="<<displayViews[index].key;
     output<<"\npractice-ghost="<<preferences.practiceGhost<<"\ntiming=";
     switch(preferences.timing){case TimingCategory::Original:output<<"original";break;case TimingCategory::Enhanced:output<<"enhanced";break;default:return {};}
+    if(version>=13)output<<"\ntranslucent-roll-cage="<<preferences.translucentRollCage;
     output<<'\n';return output.str();
 }
 // Before Easy Setup, RecompLauncher can create a file containing only the
@@ -126,7 +137,7 @@ std::optional<NativeDisplayPreferences> firstRunEdits(std::istream& input){
         complete<<line<<'\n';
     }
     if(!edits.empty())return {};
-    return parseDocument(complete);
+    return parseDocument(complete,true);
 }
 } // namespace
 std::optional<NativeDisplayPreferences> readDisplayPreferences(const std::filesystem::path& path,bool managed){
@@ -136,7 +147,7 @@ std::optional<NativeDisplayPreferences> readDisplayPreferences(const std::filesy
     if(error||size>1024)return {};
     std::ifstream input(path);
     if(managed&&input.peek()!='S')return firstRunEdits(input);
-    return parseDocument(input);
+    return parseDocument(input,managed);
 }
 NativeDisplayPreferences loadDisplayPreferences(const std::filesystem::path& path,bool managed){
     return readDisplayPreferences(path,managed).value_or(NativeDisplayPreferences{});
@@ -236,6 +247,7 @@ void changeDisplayPreference(NativeDisplayPreferences& preferences,unsigned row,
     }
     else if(row==7)preferences.practiceGhost=!preferences.practiceGhost;
     else if(row==8)preferences.timing=preferences.timing==TimingCategory::Original?TimingCategory::Enhanced:TimingCategory::Original;
+    else if(row==rollCageRow)preferences.translucentRollCage=!preferences.translucentRollCage;
     else if(row==5){
         if(preferences.scaling==NativeScaling::Integer)preferences.integerScale=(preferences.integerScale+(direction<0?maximumIntegerScale:1))%(maximumIntegerScale+1);
         else preferences.filtering=preferences.filtering==NativeFiltering::NearestNeighbour?NativeFiltering::Bilinear:NativeFiltering::NearestNeighbour;

@@ -5,6 +5,7 @@
 #include <gdiplus.h>
 #include "launcher/native_launcher.h"
 #include "platform/windows/launcher.h"
+#include "platform/windows/game_display.h"
 #include "assets/local_asset_pack.h"
 #include "persistence/player_preferences.h"
 #include "race/race_scene.h"
@@ -133,6 +134,31 @@ void preferences(const std::filesystem::path& root){
     write(files.settings,"SCR display 99\nfuture settings\n");NativeLauncher future(files);require(!future.saveForPlay()&&bytes(files.settings)=="SCR display 99\nfuture settings\n","Play silently overwrote unsupported settings");future.resetPreferences();require(future.saveForPlay(),"Explicit defaults could not replace preserved future settings");
     bool preserved=false;for(const auto& file:std::filesystem::directory_iterator(root))if(file.path().filename().wstring().find(L"display.ini.unsupported-")==0)preserved|=bytes(file.path())=="SCR display 99\nfuture settings\n";require(preserved,"Reset did not preserve unknown settings bytes");
 }
+void mappedPreferences(const std::filesystem::path& root){
+    const auto file=root/L"bindings.ini";
+    NativeDisplayPreferences custom;
+    custom.bindings[0].keyboard[0]='Z';
+    custom.bindings[1].keyboard[9]=VK_SHIFT;
+    custom.bindings[0].gamepad[8]=PadB;
+    custom.bindings[1].gamepad[1]=PadY;
+    for(bool managed:{false,true}){
+        require(saveDisplayPreferences(file,custom,managed),"Cannot save mappings");
+        require(savePlayerSelection(file,"Example career",false),"Cannot save selection with custom bindings");
+        require(readDisplayPreferences(file,managed)==custom&&bytes(file).rfind("SCR display 14\n",0)==0,"Preset maps failed to round trip");
+        const auto valid=bytes(file);
+        auto invalid=custom;invalid.bindings[1].gamepad[0]=PadA;
+        require(!saveDisplayPreferences(file,invalid,managed)&&bytes(file)==valid,"Duplicate input overwrote bindings");
+        for(auto invalidRow:{"0,0","90,90","80,38","256,38","-1,38","90,38,0"}){
+            auto broken=valid;
+            broken.replace(broken.find("90,38"),5,invalidRow);
+            write(file,broken);
+            require(!readDisplayPreferences(file,managed),"Malformed/duplicate/reserved key was accepted");
+        }
+        write(file,valid);
+        require(saveDisplayPreferences(file,{},managed)&&loadPlayerSelections(file).career=="Example career","Reset discarded the selected career");
+        require(loadDisplayPreferences(file,managed)==NativeDisplayPreferences{},"Legacy preferences failed to recover defaults");
+    }
+}
 void recording(const std::filesystem::path& pack,const std::filesystem::path& root){
     RaceScene normal,recorded;normal.loadNative(pack,{});recorded.loadNative(pack,root/L"explicit-recording");
     require(normal.liveRecording().empty()&&!recorded.liveRecording().empty(),"Recording opt-in differs");
@@ -203,24 +229,115 @@ void snapshot(const std::filesystem::path& root,NativeLauncher& model,int width,
         SetFocus(raceView);view.navigate(8,model);view.navigate(0,model);
         require(model.preferences().view==NativeView::Original&&SendMessageW(raceView,CB_GETCURSEL,0,0)==0,"Launcher wrap lost Original");
         const auto cage=GetDlgItem(window,LauncherRollCage);
-        view.navigate(2,model);view.navigate(0,model);
-        require(GetFocus()==cage&&GetNextDlgTabItem(window,raceView,FALSE)==cage&&SendMessageW(cage,CB_GETCURSEL,0,0)==1,
-            "Launcher did not offer the enabled roll cage toggle after aspect ratio");
-        SendMessageW(cage,CB_SETCURSEL,0,0);view.command(LauncherRollCage,model);
+        SetFocus(GetDlgItem(window,LauncherMotion));view.navigate(2,model);view.navigate(0,model);
+        require(GetFocus()==cage&&GetNextDlgTabItem(window,GetDlgItem(window,LauncherMotion),FALSE)==cage,
+            "Display did not offer the roll cage toggle after smoothing");
+        view.command(LauncherRollCage,model);
         require(!model.preferences().translucentRollCage,"Launcher did not select a solid cage");
         view.navigate(8,model);view.navigate(0,model);
-        require(model.preferences().translucentRollCage&&SendMessageW(cage,CB_GETCURSEL,0,0)==1,"Controller did not restore cage translucency");
-        model.resetPreferences();if(width<800){model.change(1);model.change(5);}view.sync(model);
+        require(model.preferences().translucentRollCage,"Controller did not restore cage translucency");
+        model.resetPreferences();
+        for(auto row:{1,2,3,4,6,6,8})model.change(row);
+        view.sync(model);
     }
     view.focusInitial(model);
-    if(width<800)view.command(LauncherDetails,model);
+
     const auto dc=CreateCompatibleDC(nullptr);BITMAPINFO info{};info.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);info.bmiHeader.biWidth=width;info.bmiHeader.biHeight=-height;info.bmiHeader.biPlanes=1;info.bmiHeader.biBitCount=32;
     void* pixels{};const auto bitmap=CreateDIBSection(dc,&info,DIB_RGB_COLORS,&pixels,nullptr,0);const auto previous=SelectObject(dc,bitmap);
+    NativeDisplaySettings settings(model.preferences());
+    const auto shot=[&](const std::filesystem::path& path){
+    if(settings.blocksGame()){
+        WindowsGameDisplay display;
+        display.paint(dc,width,height,std::vector<std::uint32_t>(320*200,0x284160),model.preferences());
+        display.overlay(dc,width,height,settings,L"");
+    }
     view.paint(dc,width,height,model);
-    for(unsigned id=LauncherAdf;id<LauncherAdf+launcherControlCount;++id){const auto child=GetDlgItem(window,int(id));RECT rect{};GetWindowRect(child,&rect);MapWindowPoints(nullptr,window,reinterpret_cast<POINT*>(&rect),2);
+    for(unsigned id=LauncherAdf;id<LauncherAdf+launcherControlCount;++id){const auto child=GetDlgItem(window,int(id));if(!IsWindowVisible(child))continue;RECT rect{};GetWindowRect(child,&rect);MapWindowPoints(nullptr,window,reinterpret_cast<POINT*>(&rect),2);
         const auto saved=SaveDC(dc);SetViewportOrgEx(dc,rect.left,rect.top,nullptr);SendMessageW(child,WM_PRINT,reinterpret_cast<WPARAM>(dc),PRF_CLIENT);RestoreDC(dc,saved);}
     GdiFlush();UINT count{},size{};Gdiplus::GetImageEncodersSize(&count,&size);std::vector<std::uint8_t> encoders(size);auto codec=reinterpret_cast<Gdiplus::ImageCodecInfo*>(encoders.data());Gdiplus::GetImageEncoders(count,size,codec);
-    for(UINT n=0;n<count;++n)if(std::wstring(codec[n].MimeType)==L"image/png"){Gdiplus::Bitmap image(bitmap,nullptr);require(image.Save((root/name).c_str(),&codec[n].Clsid,nullptr)==Gdiplus::Ok,"Cannot save launcher preview");}
+    for(UINT n=0;n<count;++n)if(std::wstring(codec[n].MimeType)==L"image/png"){Gdiplus::Bitmap image(bitmap,nullptr);require(image.Save((root/path).c_str(),&codec[n].Clsid,nullptr)==Gdiplus::Ok,"Cannot save launcher preview");}
+    };
+    shot(name);
+    if(model.ready()){
+        auto capture=[&](const std::wstring& label){shot(label+(width<800?L"-compact.png":L".png"));};
+        // Compare only the picture, excluding captions and control labels.
+        const auto preview=[&]{
+            std::vector<unsigned> result;
+            const auto bits=static_cast<const unsigned*>(pixels);
+            for(int y=height*43/100;y<height*62/100;++y)for(int x=width*68/100;x<width*95/100;++x)
+                result.push_back(bits[y*width+x]&0xffffff);
+            return result;
+        };
+        const auto translucent=preview();
+        view.command(LauncherRollCage,model);capture(L"solid");
+        require(preview()!=translucent,"Race preview did not update the cage");
+        view.command(LauncherRollCage,model);
+        SendMessageW(GetDlgItem(window,LauncherView),CB_SETCURSEL,4,0);
+        view.command(LauncherView,model);capture(L"ultrawide");
+        require(preview()!=translucent,"Aspect change did not reframe the race preview");
+        SendMessageW(GetDlgItem(window,LauncherView),CB_SETCURSEL,2,0);
+        view.command(LauncherView,model);
+        view.command(ControlsTab,model);capture(L"controls");
+        require(!IsWindowVisible(GetDlgItem(window,LauncherDisplay))&&IsWindowVisible(GetDlgItem(window,BindingLast)),"Tabs did not isolate their controls");
+        view.command(BindingFirst,model);capture(L"binding");
+        const auto press=[&](unsigned key){view.key(key,true,false,model);view.key(key,false,false,model);};
+        press('P');require(model.activeBindings().keyboard[0]=='W',"Pause key was accepted");
+        press('S');capture(L"conflict");
+        require(model.activeBindings().keyboard[0]=='W',"Conflict silently replaced a binding");
+        view.command(ConfirmBinding,model);
+        require(model.activeBindings().keyboard[0]=='S'&&model.activeBindings().keyboard[2]=='W',"Keyboard swap failed");
+        view.command(BindingFirst+17,model);press('S');view.command(ConfirmBinding,model);
+        require(!model.activeBindings().keyboard[0]&&model.activeBindings().keyboard[9]=='S',"Move did not clear the source");
+        view.command(BindingFirst+1,model);press(VK_DELETE);
+        require(model.activeBindings().keyboard[1]==VK_UP,"Clear removed the last keyboard binding");
+        view.releaseNavigation();
+        require(!view.capturing(),"Loss of focus retained capture");
+        view.command(BindingFirst+17,model);press(VK_DELETE);
+        require(!model.activeBindings().keyboard[9],"Delete did not clear the second slot");
+        view.command(BindingFirst+17,model);press(VK_UP);
+        require(!IsWindowVisible(GetDlgItem(window,ConfirmBinding))&&model.activeBindings().keyboard[1]==VK_UP,"Move would leave an action unbound");
+        view.cancelCapture();
+        view.command(BindingFirst,model);press('S');
+        SetFocus(GetDlgItem(window,LauncherControls));view.navigate(0,model);view.navigate(8,model);
+        require(model.activeBindings().keyboard[0]=='W',"Original inherited Modern bindings");
+        view.navigate(0,model);view.navigate(4,model);view.navigate(0,model);
+        require(model.activeBindings().keyboard[0]=='S',"Changing presets lost pending edits");
+        view.command(BindingFirst+2,model);capture(L"picker");
+        view.poll({},model);
+        DrivePad pad{true};pad.buttons=0x2000;
+        view.poll(pad,model);view.poll(pad,model);
+        require(model.activeBindings().gamepad[0]==PadB,"Controller B cancelled instead of binding");
+        view.poll({},model);
+        view.command(ResetKeys,model);
+        require(model.activeBindings().keyboard[0]=='W'&&model.activeBindings().gamepad[0]==PadB,"Keyboard reset affected controller");
+        view.command(ResetPad,model);
+        view.command(TestInputs,model);
+        pad.buttons=0x2200;
+        require(view.poll(pad,model)==LauncherAction::None&&view.capturing()&&IsWindowVisible(GetDlgItem(window,BindingFirst)),"Input test handled B or RB as navigation");
+        press(VK_ESCAPE);view.poll({},model);
+        require(!view.capturing(),"Input test did not release navigation");
+        view.command(GameplayTab,model);capture(L"gameplay");
+        const auto ghost=preview();
+        view.command(LauncherGhost,model);capture(L"solo");
+        require(ghost!=preview(),"Practice preview did not render the ghost");
+        require(!model.preferences().practiceGhost,"Practice ghost toggle did not change");
+        view.command(LauncherGhost,model);
+        settings.openSettings();view.openSettings(settings,model);
+        capture(L"f10-display");
+        view.poll({},model);pad.buttons=0x0200;view.poll(pad,model);view.poll(pad,model);
+        require(IsWindowVisible(GetDlgItem(window,BindingFirst))&&!IsWindowVisible(GetDlgItem(window,LauncherAdf)),"Shoulder button failed to select Controls");
+        capture(L"f10-controls");
+        view.command(BindingFirst,model);press('Z');
+        require(settings.preferences().activeBindings().keyboard[0]=='Z'&&model.activeBindings().keyboard[0]=='W',"In-game edit leaked into launcher");
+        view.command(GameplayTab,model);capture(L"f10-gameplay");
+        view.command(LauncherGhost,model);
+        require(view.command(LauncherQuit,model)==LauncherAction::Cancel,"F10 Cancel requested exit");
+        settings.back();require(settings.preferences()==model.preferences(),"Cancel lost original bindings");
+        settings.openSettings();view.openSettings(settings,model);
+        view.command(ControlsTab,model);view.command(BindingFirst+2,model);view.command(PadFirst+PadY-1,model);
+        require(view.command(LauncherPlay,model)==LauncherAction::Apply&&settings.blocksGame(),"Apply did not request save");
+        settings.applied();require(settings.preferences().activeBindings().gamepad[0]==PadY,"In-game binding did not survive Apply");
+    }
     SelectObject(dc,previous);DeleteObject(bitmap);DeleteDC(dc);DestroyWindow(window);activeView=nullptr;activeModel=nullptr;
     require(drawingStatePreserved,"Owner drawing changed the native control's drawing context");
 }
@@ -228,11 +345,11 @@ void snapshot(const std::filesystem::path& root,NativeLauncher& model,int width,
 int main(int argc,char** argv)try{
     if(argc<3||argc>4)throw std::invalid_argument("native_launcher_tests pack output [adf]");
     const std::filesystem::path root=argv[2];std::filesystem::create_directories(root);const std::filesystem::path adf=argc==4?argv[3]:"";
-    assets(argv[1],root,adf);sharedInstallation(argv[1],root);managedSettings(root);preferences(root);recording(argv[1],root);
+    assets(argv[1],root,adf);sharedInstallation(argv[1],root);managedSettings(root);preferences(root);mappedPreferences(root);recording(argv[1],root);
     ULONG_PTR token{};Gdiplus::GdiplusStartupInput input;require(Gdiplus::GdiplusStartup(&token,&input,nullptr)==Gdiplus::Ok,"Cannot initialize preview capture");
     {NativeLauncher ready(paths(root));snapshot(root,ready,960,720,L"launcher-ready.png");snapshot(root,ready,740,640,L"launcher-compact.png");
     NativeLauncher missing(paths(root/L"first-run"));snapshot(root,missing,960,720,L"launcher-first-run.png");}
     Gdiplus::GdiplusShutdown(token);
-    std::cout<<"{\"status\":\"passed\",\"supported_import\":"<<(adf.empty()?"false":"true")<<",\"atomic_import_failure\":true,\"shared_preferences\":true,\"launch_overrides_transient\":true,\"recording_isolation_ticks\":96,\"recording_final_memory_identical\":true,\"controller_navigation\":true,\"rendered_states\":3}\n";
+    std::cout<<"{\"status\":\"passed\",\"supported_import\":"<<(adf.empty()?"false":"true")<<",\"atomic_import_failure\":true,\"shared_preferences\":true,\"launch_overrides_transient\":true,\"recording_isolation_ticks\":96,\"recording_final_memory_identical\":true,\"controller_navigation\":true,\"rendered_states\":25}\n";
     return 0;
 }catch(const std::exception& failure){std::cerr<<failure.what()<<'\n';return 1;}

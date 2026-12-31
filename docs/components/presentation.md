@@ -53,10 +53,19 @@ within those bounds. Fit can use the entire client while Integer retains its
 whole-height steps. Menus, previews and saved finish images stay 4:3. During
 a resize, a retained fade can only expose the columns it captured.
 
-The launcher and in-game settings share the same ordered choices. Save the
+The launcher and F10 share a native tabbed editor. Display and Gameplay draw
+stills from an isolated, unrecorded RaceScene loaded from the player's pack.
+The sample ghost uses a later pose on that track. No player session, career
+or lap target participates. Controls translates two slots per device for each
+action to the existing five-bit driving mask before latching. Save the
 Auto choice, never its temporary render width. Standalone settings keep
 version 11 (12 for Auto and 21:9) with the default translucent cage.
 Choosing a solid cage writes version 13 with `translucent-roll-cage=0`.
+Custom driving bindings write version 14. Each preset stores ten virtual-key
+codes and ten gamepad codes in action order, with zero for empty slots.
+Every action must retain at least one binding per device. Invalid codes,
+reserved shortcuts and duplicate assignments fail validation. Older files
+receive the original mappings for both presets.
 
 Expanded views must update projection admission, clipping, queue storage,
 mountains, opponents and raster bounds together. Their larger buffers and line

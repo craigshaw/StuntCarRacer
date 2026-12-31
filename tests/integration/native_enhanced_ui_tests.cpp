@@ -37,9 +37,9 @@ void preferences(const fs::path& root){
     }
     auto p=loadDisplayPreferences(path);p.timing=TimingCategory::Original;check(saveDisplayPreferences(path,p)&&loadDisplayPreferences(path)==p,"Explicit Original choice did not round-trip");
     p.timing=TimingCategory::Enhanced;check(saveDisplayPreferences(path,p)&&loadDisplayPreferences(path)==p,"Explicit Enhanced choice did not round-trip");
-    NativeDisplaySettings settings(p);settings.openSettings();for(unsigned n=1;n<displayPreferenceCount;++n)tap(settings,2);tap(settings,8);check(settings.preferences().timing==TimingCategory::Original,"Settings did not preview timing");
+    NativeDisplaySettings settings(p);settings.openSettings();changeDisplayPreference(settings.draft(),8);check(settings.preferences().timing==TimingCategory::Original,"Settings did not preview timing");
     settings.back();check(settings.preferences()==p&&!settings.blocksGame(),"Cancel did not restore timing with all other preferences");
-    settings.openSettings();for(unsigned n=1;n<displayPreferenceCount;++n)tap(settings,2);tap(settings,8);tap(settings,2);settings.navigate(0);check(settings.navigate(16)&&settings.blocksGame(),"Apply did not retain the settings transaction");
+    settings.openSettings();changeDisplayPreference(settings.draft(),8);check(settings.blocksGame(),"Apply did not retain the settings transaction");
     const auto blocked=fs::path(path.wstring()+L".tmp");fs::create_directory(blocked);check(!saveDisplayPreferences(path,settings.preferences())&&loadDisplayPreferences(path)==p,"Failed Apply replaced saved preferences");fs::remove(blocked);
     check(saveDisplayPreferences(path,settings.preferences()),"Timing Apply retry failed");settings.applied();check(!settings.blocksGame()&&loadDisplayPreferences(path).timing==TimingCategory::Original,"Timing Apply did not persist Original");
 }
@@ -78,7 +78,7 @@ void freshTimer(const fs::path& pack,const fs::path& root){
                 shown->setGhostTimingCategory(TimingCategory::Original);check(shown->renderLive(.5,false,true,view)==baseline,"Original mode reused Enhanced timer pixels");shown->setGhostTimingCategory(TimingCategory::Enhanced);
                 const auto paused=shown->renderLiveMessage(0x4c,2,.5,true,view);check(paused==shown->renderLiveMessage(0x4c,2,.5,true,view),"Paused Enhanced time changed");
             }
-            NativeDisplaySettings settings;settings.openSettings();overlay(root/"settings.ppm",shown->renderLive(.5),settings);settings.back();settings.setPracticeGhostContext(true,L"0:07.123",true,L"Enhanced career PB",TimingCategory::Enhanced);settings.openGameMenu(NativeRaceMenu::Practice);overlay(root/"game-menu.ppm",shown->renderLive(.5),settings);
+            NativeDisplaySettings settings;settings.setPracticeGhostContext(true,L"0:07.123",true,L"Enhanced career PB",TimingCategory::Enhanced);settings.openGameMenu(NativeRaceMenu::Practice);overlay(root/"game-menu.ppm",shown->renderLive(.5),settings);
             tap(settings,2);tap(settings,2);tap(settings,2);tap(settings,16);overlay(root/"clear-enhanced.ppm",shown->renderLive(.5),settings);
             auto& synthetic=const_cast<RaceFrame&>(shown->frames().back());const auto retained=synthetic.enhancedClock;synthetic.enhancedClock.changes.clear();synthetic.enhancedClock.before.start=LapTimingBoundary{};
             auto& start=*synthetic.enhancedClock.before.start;start.crossingMicroseconds=0;start.player=11;start.confidence=timing::Reason::missingPrevious;synthetic.enhancedClock.before.movement.player=11;synthetic.enhancedClock.before.movement.confidence=timing::Reason::reliable;

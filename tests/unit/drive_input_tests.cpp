@@ -29,6 +29,15 @@ int main()try{
         modern.buttons&=~3u;
         check(mapDriveControls({},original,DriveControlPreset::Original)==resolveDriveControls(mask),"Original preset changed a digital command");
         check(mapDriveControls({},modern,DriveControlPreset::Modern)==resolveDriveControls(mask),"Modern preset changed a digital command");
+        for(auto preset:{DriveControlPreset::Original,DriveControlPreset::Modern}){
+            const auto defaults=defaultBindings(preset);
+            check(mapBoundDriveControls({},preset==DriveControlPreset::Modern?modern:original,defaults)==resolveDriveControls(mask),"Default controller bindings changed");
+            for(unsigned n=0;n<2;++n){
+                std::array<bool,256> down{};
+                for(unsigned i=0;i<5;++i)if(mask&(1u<<i))down[defaults.keyboard[i*2+(i==4?0:n)]]=true;
+                check(mapBoundDriveControls(down,{},defaults)==resolveDriveControls(mask),"Default key bindings changed");
+            }
+        }
         const DriveKeys keyboard{bool(mask&1),bool(mask&2),bool(mask&4),bool(mask&8),bool(mask&16)};
         check(mapDriveControls(keyboard,{},DriveControlPreset::Original)==mapDriveControls(keyboard,{},DriveControlPreset::Modern),"Preset changed keyboard controls");
     }
@@ -50,6 +59,18 @@ int main()try{
         pad={true,0,0,0,0,0x200};check(mapDriveControls({},pad,preset)==16,"Right shoulder cannot boost");
         pad={false,32767,32767,255,255,0xffff};check(mapDriveControls({},pad,preset)==0,"Disconnected pad affected a preset");
     }
+    auto custom=defaultBindings(DriveControlPreset::Modern);
+    custom.keyboard[0]='Z';custom.gamepad[0]=PadB;custom.gamepad[9]=PadX;
+    check(validBindings(custom.keyboard,false)&&validBindings(custom.gamepad,true),"Valid custom slots were rejected");
+    std::array<bool,256> down{};down['W']=true;
+    check(!mapBoundDriveControls(down,{true,0,0,0,255,0x200},custom),"Old bindings leaked through");
+    down['Z']=true;
+    check(mapBoundDriveControls(down,{true,0,0,31,0,0x4000},custom)==18,"Mapped brake did not override gas");
+    down['Z']=false;
+    check(mapBoundDriveControls(down,{true,0,0,0,0,0x2000},custom)==1,"B did not act as mapped gas");
+    check(padInputs({true,7849,-7849,30,30,0x30})==0,"Dead zones or reserved buttons leaked");
+    check(padInputs({true,-7850,7850,31,31,0xf30f})==((1u<<StickRight)-2-(1u<<StickDown)),"XInput bit mapping differs");
+    check(!padInputs({false,32767,32767,255,255,0xffff}),"Disconnected controller remained active");
     DriveInputLatch latch;latch.sample(16);latch.sample(0);
     check(latch.consume()==16&&latch.consume()==0,"Short boost tap was lost or repeated");
     latch.sample(4);check(latch.consume()==4&&latch.consume()==4,"Held steering did not persist across ticks");

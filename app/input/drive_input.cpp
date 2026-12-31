@@ -4,6 +4,43 @@
 #include <stdexcept>
 
 namespace scr::runtime {
+bool bindableKey(unsigned key)noexcept{
+    // Keep host shortcuts, window management and capture commands available.
+    if(key=='F'||key=='I'||key=='M'||key=='P'||key==0x70||key==0x79||key==0x7a)return false;
+    return (key>='A'&&key<='Z')||(key>='0'&&key<='9')||(key>=0x60&&key<=0x87)||
+        (key>=0x20&&key<=0x28)||(key>=0xba&&key<=0xc0)||(key>=0xdb&&key<=0xdf)||
+        key==0xe2||key==0x10||key==0x11||key==8||key==13||key==0x2d;
+}
+bool validBindings(const DriveSlots& slots,bool gamepad)noexcept{
+    for(unsigned i=0;i<slots.size();++i){
+        const auto code=slots[i];
+        if(!code){if(!slots[i^1])return false;continue;}
+        if(gamepad?code>StickRight:!bindableKey(code))return false;
+        for(unsigned n=0;n<i;++n)if(slots[n]==code)return false;
+    }
+    return true;
+}
+unsigned padInputs(const DrivePad& pad)noexcept{
+    if(!pad.connected)return 0;
+    const auto buttons=pad.buttons;
+    unsigned mask=((buttons>>12)&15)<<PadA|((buttons>>8)&3)<<PadLB|(buttons&15)<<PadUp;
+    if(pad.leftTrigger>30)mask|=1u<<PadLT;
+    if(pad.rightTrigger>30)mask|=1u<<PadRT;
+    if(pad.y>7849)mask|=1u<<StickUp;
+    if(pad.y<-7849)mask|=1u<<StickDown;
+    if(pad.x<-7849)mask|=1u<<StickLeft;
+    if(pad.x>7849)mask|=1u<<StickRight;
+    return mask;
+}
+unsigned mapBoundDriveControls(const std::array<bool,256>& keys,const DrivePad& pad,const DriveBindings& bindings)noexcept{
+    unsigned mask=0;
+    const auto down=padInputs(pad);
+    for(unsigned i=0;i<bindings.keyboard.size();++i){
+        const auto key=bindings.keyboard[i],button=bindings.gamepad[i];
+        if((key&&key<keys.size()&&keys[key])||(button<=StickRight&&(down&(1u<<button))))mask|=1u<<(i/2);
+    }
+    return resolveDriveControls(mask);
+}
 unsigned resolveDriveControls(unsigned mask) noexcept {
     mask&=31;if(mask&2)mask&=~1u;if((mask&12)==12)mask&=~12u;return mask;
 }

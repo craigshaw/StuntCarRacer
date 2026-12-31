@@ -260,7 +260,7 @@ def check_game(args, output, receipt):
                                                             'preview_rng_preserved', 'save_cancellation', 'competition_progression'))):
         raise RuntimeError('Responsive navigation or state-preservation regression failed')
     if (launcher.get('shared_preferences') is not True or launcher.get('launch_overrides_transient') is not True
-            or launcher.get('recording_isolation_ticks') != 96 or launcher.get('rendered_states') != 3
+            or launcher.get('recording_isolation_ticks') != 96 or launcher.get('rendered_states') != 25
             or launcher.get('recording_final_memory_identical') is not True
             or (disk.exists() and launcher.get('supported_import') is not True)):
         raise RuntimeError('Native launcher setup or isolation regression failed')

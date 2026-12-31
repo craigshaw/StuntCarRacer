@@ -202,10 +202,11 @@ if(WIN32)
     app/launcher/native_launcher.cpp
     app/launcher/native_launch_options.cpp
     app/platform/windows/launcher.cpp
+    app/platform/windows/launcher_paint.cpp
   )
   target_include_directories(scr_host_ui PUBLIC app)
   target_include_directories(scr_host_ui PRIVATE "${PROJECT_BINARY_DIR}/generated")
-  target_link_libraries(scr_host_ui PUBLIC scr_runtime scr_player_data user32 gdi32 gdiplus ole32 comctl32)
+  target_link_libraries(scr_host_ui PUBLIC scr_game scr_runtime scr_player_data user32 gdi32 gdiplus ole32 comctl32)
   target_compile_features(scr_host_ui PUBLIC cxx_std_17)
   if(MSVC)
     target_compile_options(scr_host_ui PRIVATE /W4 /utf-8 /permissive-)

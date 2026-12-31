@@ -173,12 +173,12 @@ void WindowsGameDisplay::fpsOverlay(HDC dc,int width,int height,double framesPer
 void WindowsGameDisplay::overlay(HDC dc,int width,int height,const NativeDisplaySettings& settings,const std::wstring& error){
     if(!settings.blocksGame())return;
     {Gdiplus::Graphics graphics(dc);Gdiplus::SolidBrush dim(Gdiplus::Color(176,0,0,0));graphics.FillRectangle(&dim,0,0,width,height);}
-    const bool menu=settings.page()==NativeDisplayPage::Settings;
+    if(settings.page()==NativeDisplayPage::Settings)return; // Shared native editor draws over the dimmed game.
     const bool clear=settings.page()==NativeDisplayPage::ClearGhostConfirmation;
     const bool confirmation=settings.page()==NativeDisplayPage::QuitConfirmation||clear;
-    const int rows=confirmation?166:!menu&&settings.practiceGhostContext()?112:64;
-    const int help=menu?64+int(settings.optionCount())*36+18:confirmation?262:rows+int(settings.optionCount())*36+18;
-    const int baseHeight=menu?help+132:confirmation?334:help+94;
+    const int rows=confirmation?166:settings.practiceGhostContext()?112:64;
+    const int help=confirmation?262:rows+int(settings.optionCount())*36+18;
+    const int baseHeight=confirmation?334:help+94;
     const double scale=std::max(0.3,std::min({1.5,double(width)/800,double(height)/(baseHeight+24)}));
     const auto px=[&](int n){return int(std::lround(n*scale));};
     const int panelWidth=px(560),panelHeight=px(baseHeight),left=(width-panelWidth)/2,top=(height-panelHeight)/2;
@@ -188,14 +188,14 @@ void WindowsGameDisplay::overlay(HDC dc,int width,int height,const NativeDisplay
     const auto font=CreateFontW(-px(19),0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,L"Segoe UI");
     const auto old=SelectObject(dc,font);SetBkMode(dc,TRANSPARENT);
     const auto text=[&](int x,int y,const wchar_t* value,COLORREF colour){SetTextColor(dc,colour);TextOutW(dc,left+px(x),top+px(y),value,int(wcslen(value)));};
-    text(24,18,menu?L"Settings":clear?(settings.practiceTiming()==TimingCategory::Enhanced?L"Clear Enhanced PB?":L"Clear Original PB?"):confirmation?L"Quit to Desktop?":L"Game menu",RGB(245,247,250));
+    text(24,18,clear?(settings.practiceTiming()==TimingCategory::Enhanced?L"Clear Enhanced PB?":L"Clear Original PB?"):confirmation?L"Quit to Desktop?":L"Game menu",RGB(245,247,250));
     std::vector<const wchar_t*> actions{L"Resume",L"Settings"};
     if(settings.canRestartPractice())actions.push_back(L"Restart Practice");
     if(settings.canLeaveRace())actions.push_back(L"Leave Race");
     if(settings.canClearGhost())actions.push_back(settings.practiceTiming()==TimingCategory::Enhanced?L"Clear Enhanced PB...":L"Clear career PB...");actions.push_back(L"Quit to Desktop");
     const wchar_t* confirmActions[]{L"Cancel",clear?(settings.practiceTiming()==TimingCategory::Enhanced?L"Clear Enhanced PB":L"Clear career PB"):L"Quit to Desktop"};
     const auto best=(settings.practiceTiming()==TimingCategory::Enhanced?L"Enhanced PB: ":L"Original PB: ")+settings.bestTime();
-    if(!menu&&!confirmation&&settings.practiceGhostContext()){
+    if(!confirmation&&settings.practiceGhostContext()){
         const auto target=L"Target: "+settings.practiceTarget();text(24,48,target.c_str(),RGB(148,213,243));
         text(24,72,best.c_str(),RGB(148,213,243));
     }
@@ -210,33 +210,14 @@ void WindowsGameDisplay::overlay(HDC dc,int width,int height,const NativeDisplay
         RECT warning{left+px(24),top+px(64),left+panelWidth-px(24),top+px(150)};SetTextColor(dc,RGB(167,180,197));
         DrawTextW(dc,message,-1,&warning,DT_LEFT|DT_TOP|DT_WORDBREAK|DT_NOPREFIX);
     }
-    const auto& prefs=settings.preferences();
-    const wchar_t* labels[]{L"Display mode",L"Image sizing",prefs.scaling==NativeScaling::Integer?L"Integer scale":L"Filtering",L"60 FPS smoothing",L"Driving controls",L"Menu navigation",L"Aspect ratio",L"Translucent roll cage",L"Practice ghost",L"Timing",L"Apply and back",L"Cancel"};
-    auto detail=prefs.scaling==NativeScaling::Integer?integerScaleName(prefs.integerScale):std::wstring(filteringName(prefs.filtering));
-    if(prefs.scaling==NativeScaling::Integer){
-        const auto actual=unsigned(displayRectangle(width,height,prefs).height/originalDisplayHeight);
-        if(!prefs.integerScale)detail+=L" ("+integerScaleName(actual)+L")";
-        else if(actual!=prefs.integerScale)detail+=L" (using "+integerScaleName(actual)+L")";
-    }
-    const wchar_t* values[]{prefs.fullscreen?L"Borderless fullscreen":L"Windowed",scalingName(prefs.scaling),detail.c_str(),prefs.interpolate?L"On":L"Off",
-        prefs.controls==DriveControlPreset::Original?L"Original":L"Modern",prefs.navigation==NativeMenuNavigation::Responsive?L"Responsive":L"Original",viewName(prefs.view),
-        prefs.translucentRollCage?L"On":L"Off",prefs.practiceGhost?L"On":L"Off",prefs.timing==TimingCategory::Enhanced?L"Enhanced (milliseconds)":L"Original"};
-    static_assert(std::size(labels)==displayPreferenceCount+2&&std::size(values)==displayPreferenceCount);
     for(unsigned n=0;n<settings.optionCount();++n){
         const int y=rows+int(n)*36;
         if(n==settings.selected())fill({left+px(16),top+px(y-3),left+panelWidth-px(16),top+px(y+30)},RGB(35,65,91));
-        text(28,y,menu?labels[n]:confirmation?confirmActions[n]:actions[n],RGB(237,242,247));
-        if(menu&&n<displayPreferenceCount)text(250,y,values[n],RGB(148,213,243));
+        text(28,y,confirmation?confirmActions[n]:actions[n],RGB(237,242,247));
     }
-    text(24,help,menu?L"Arrows / D-pad: select and change":L"Arrows / D-pad: select",RGB(167,180,197));
+    text(24,help,L"Arrows / D-pad: select",RGB(167,180,197));
     text(24,help+25,confirmation?L"Enter / A: confirm    Esc / B: cancel":L"Enter / A: confirm    Esc / B: back",RGB(167,180,197));
-    if(menu){
-        const auto hint=settings.selected()==6&&prefs.view==NativeView::AutoNative?L"Use Fit to fill the race view without stretching.":
-            settings.selected()<displayPreferenceCount&&displayRowOrder[settings.selected()]==rollCageRow?L"Widescreen only. Turn off for a solid roll cage.":
-            prefs.controls==DriveControlPreset::Modern?L"Hold RT: accel   LT: brake   A / RB: boost":L"Stick / D-pad: accel/brake   A / RB: boost";
-        text(24,help+50,hint,RGB(148,213,243));
-    }
-    if(!confirmation)text(24,help+(menu?75:50),error.empty()?(menu?L"Preview changes; Apply saves your choices.":L"Esc / P / Start: resume    F11: fullscreen"):error.c_str(),error.empty()?RGB(167,180,197):RGB(255,170,130));
+    if(!confirmation)text(24,help+50,error.empty()?L"Esc / P / Start: resume    F11: fullscreen":error.c_str(),error.empty()?RGB(167,180,197):RGB(255,170,130));
     SelectObject(dc,old);DeleteObject(font);
 }
 void WindowsGameDisplay::ghostFeedback(HDC dc,int width,int height,const std::wstring& value,bool warning){

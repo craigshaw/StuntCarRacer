@@ -41,7 +41,7 @@ void backBuffer(WindowsGameDisplay& display){
     std::vector<std::uint32_t> source(320*200,0x204080);
     NativeDisplayPreferences prefs;
     NativeDisplaySettings settings;
-    settings.openSettings();
+    settings.pause();
     const auto draw=[&](HDC dc,bool overlay){
         display.paint(dc,actual.width,actual.height,source,prefs);
         if(overlay)display.overlay(dc,actual.width,actual.height,settings,L"");
@@ -187,15 +187,9 @@ void nativeAspect(WindowsGameDisplay& display,const std::filesystem::path& pack,
         display.paint(surface.dc,size.width,size.height,scene.renderLive(0,false,false,view),prefs);GdiFlush();
         surface.save(output/("auto-"+std::to_string(size.width)+"x"+std::to_string(size.height)+".bmp"));
         if(size.width==1280){
-            NativeDisplaySettings settings(prefs);settings.openSettings();
-            for(int n=0;n<6;++n){settings.navigate(2);settings.navigate(0);}
-            display.overlay(surface.dc,size.width,size.height,settings,L"");GdiFlush();
-            surface.save(output/"auto-settings.bmp");
-            settings.navigate(2);settings.navigate(0);settings.navigate(8);
-            scene.setTranslucentRollCage(settings.preferences().translucentRollCage);
-            display.paint(surface.dc,size.width,size.height,scene.renderLive(0,false,false,view),prefs);
-            display.overlay(surface.dc,size.width,size.height,settings,L"");GdiFlush();
-            surface.save(output/"solid-cage-settings.bmp");
+            scene.setTranslucentRollCage(false);
+            display.paint(surface.dc,size.width,size.height,scene.renderLive(0,false,false,view),prefs);GdiFlush();
+            surface.save(output/"auto-solid-cage.bmp");
             scene.setTranslucentRollCage(true);
         }
     }
@@ -295,49 +289,43 @@ void storage(const std::filesystem::path& output){
 }
 void navigation(){
     NativeDisplaySettings settings;DrivePad pad{true};pad.buttons=0x1000;
-    settings.openSettings(displayPadNavigation(pad));require(!settings.navigate(displayPadNavigation(pad))&&!settings.preferences().fullscreen,"Held controller A activated newly opened settings");
-    settings.navigate(0);tap(settings,displayPadNavigation(pad));require(settings.preferences().fullscreen,"Controller A cannot change a setting");
-    pad.buttons=0x0002;tap(settings,displayPadNavigation(pad));require(settings.selected()==1,"Controller down did not select scaling");
-    pad.buttons=0x0008;tap(settings,displayPadNavigation(pad));require(settings.preferences().scaling==NativeScaling::Fit,"Controller right did not change scaling");
-    settings.navigate(8);require(settings.preferences().scaling==NativeScaling::Stretch,"New right press was ignored");
-    settings.navigate(8);require(settings.preferences().scaling==NativeScaling::Stretch,"Held direction repeated settings changes");settings.navigate(0);
-    tap(settings,2);tap(settings,8);require(settings.preferences().filtering==NativeFiltering::Bilinear,"Filtering did not preview independently");
-    tap(settings,1);tap(settings,8);tap(settings,2);tap(settings,8);
+    // The native editor owns tab focus and input (native_launcher_tests).
+    // The game menu owns the transaction and its return page.
+    settings.openSettings(displayPadNavigation(pad));
+    settings.navigate(displayPadNavigation(pad));
+    require(!settings.preferences().fullscreen,"Held controller A activated newly opened settings");
+    const auto change=[&](unsigned row,int direction=1){changeDisplayPreference(settings.draft(),row,direction);};
+    change(0);require(settings.preferences().fullscreen,"Fullscreen did not preview");
+    change(1);require(settings.preferences().scaling==NativeScaling::Fit,"Image sizing did not select Fit");
+    change(1);require(settings.preferences().scaling==NativeScaling::Stretch,"Image sizing did not select Stretch");
+    change(5);require(settings.preferences().filtering==NativeFiltering::Bilinear,"Filtering did not preview independently");
+    change(1);change(5);
     require(settings.preferences().scaling==NativeScaling::Integer&&settings.preferences().integerScale==1&&settings.preferences().filtering==NativeFiltering::Bilinear,"Integer scale or retained filter differs");
-    tap(settings,4);require(settings.preferences().integerScale==0,"Left did not restore Integer Auto");
-    tap(settings,2);tap(settings,8);require(settings.preferences().interpolate,"Motion setting did not preview");
-    tap(settings,2);tap(settings,8);require(settings.preferences().controls==DriveControlPreset::Modern,"Controls setting did not select Modern");
-    tap(settings,4);require(settings.preferences().controls==DriveControlPreset::Original,"Controls setting did not restore Original");
-    tap(settings,16);require(settings.preferences().controls==DriveControlPreset::Modern,"Confirm cannot toggle control presets");
-    tap(settings,2);tap(settings,8);require(settings.preferences().navigation==NativeMenuNavigation::Original,"Menu navigation setting did not select Original");
-    tap(settings,8);require(settings.preferences().navigation==NativeMenuNavigation::Responsive,"Menu navigation setting did not restore Responsive");
-    tap(settings,2);tap(settings,8);require(settings.preferences().view==NativeView::Extended,"Aspect ratio did not select Extended");
-    tap(settings,4);require(settings.preferences().view==NativeView::Original,"Aspect ratio did not restore Original");
-    tap(settings,4);require(settings.preferences().view==NativeView::AutoNative,"Aspect ratio cannot select Auto backwards");
-    tap(settings,4);require(settings.preferences().view==NativeView::Ultrawide,"Aspect ratio cannot select 32:9 backwards");
-    tap(settings,4);require(settings.preferences().view==NativeView::Cinema,"Aspect ratio cannot select 21:9 backwards");
-    tap(settings,4);require(settings.preferences().view==NativeView::Widescreen,"Aspect ratio cannot select 16:9 backwards");
-    tap(settings,8);require(settings.preferences().view==NativeView::Cinema,"Aspect ratio did not select 21:9");
-    tap(settings,8);require(settings.preferences().view==NativeView::Ultrawide,"Aspect ratio did not select 32:9");
-    tap(settings,8);require(settings.preferences().view==NativeView::AutoNative,"Aspect ratio did not select Auto");
-    tap(settings,8);require(settings.preferences().view==NativeView::Original,"Aspect ratio did not cycle from Auto to Original");
-    tap(settings,2);tap(settings,8);require(!settings.preferences().translucentRollCage&&settings.preferences().practiceGhost,"Cage did not toggle independently");
-    tap(settings,2);tap(settings,8);require(!settings.preferences().practiceGhost,"Practice ghost did not toggle independently");
-    tap(settings,2);require(settings.preferences().timing==TimingCategory::Enhanced,"New settings did not default to Enhanced timing");
-    tap(settings,8);require(settings.preferences().timing==TimingCategory::Original,"Timing selector did not select Original");
-    tap(settings,2);settings.navigate(0);require(settings.navigate(16)&&settings.blocksGame(),"Apply did not request saving while blocking gameplay");
+    change(5,-1);require(settings.preferences().integerScale==0,"Left did not restore Integer Auto");
+    change(2);require(settings.preferences().interpolate,"Motion setting did not preview");
+    change(3);require(settings.preferences().controls==DriveControlPreset::Modern,"Controls setting did not select Modern");
+    change(3,-1);require(settings.preferences().controls==DriveControlPreset::Original,"Controls setting did not restore Original");
+    change(3);
+    change(4);require(settings.preferences().navigation==NativeMenuNavigation::Original,"Menu navigation setting did not select Original");
+    change(4);require(settings.preferences().navigation==NativeMenuNavigation::Responsive,"Menu navigation setting did not restore Responsive");
+    for(int direction:{1,-1})for(unsigned n=1;n<=std::size(displayViews);++n){
+        change(6,direction);
+        const auto index=(std::size(displayViews)+direction*int(n))%std::size(displayViews);
+        require(settings.preferences().view==displayViews[index].view,"View cycling differs from the aspect menu");
+    }
+    change(rollCageRow);require(!settings.preferences().translucentRollCage&&settings.preferences().practiceGhost,"Cage did not toggle independently");
+    change(7);require(!settings.preferences().practiceGhost,"Practice ghost did not toggle independently");
+    require(settings.preferences().timing==TimingCategory::Enhanced,"New settings did not default to Enhanced timing");
+    change(8);require(settings.preferences().timing==TimingCategory::Original,"Timing selector did not select Original");
     settings.applied();require(!settings.blocksGame(),"Applied direct settings did not return to game");
     const auto saved=settings.preferences();settings.pause();tap(settings,2);tap(settings,16);
-    require(settings.page()==NativeDisplayPage::Settings,"Pause menu did not open settings");tap(settings,8);settings.back();
+    require(settings.page()==NativeDisplayPage::Settings,"Pause menu did not open settings");change(0);settings.back();
     require(settings.page()==NativeDisplayPage::Pause&&settings.preferences()==saved,"Cancel did not restore preferences and paused state");settings.back();
-    settings.openSettings();tap(settings,2);tap(settings,2);tap(settings,2);tap(settings,2);tap(settings,8);
-    require(settings.preferences().controls==DriveControlPreset::Original,"Controls did not preview on reopening settings");
-    tap(settings,2);tap(settings,2);tap(settings,2);tap(settings,16);
-    require(settings.preferences().translucentRollCage,"Could not preview a translucent cage");
-    while(settings.selected()<displayPreferenceCount+1)tap(settings,2);
-    tap(settings,16);
-    require(!settings.blocksGame()&&settings.preferences()==saved,"Cancel row did not restore the saved control preset");
-    settings.openSettings();tap(settings,8);settings.suspendRace();settings.applied();
+    settings.openSettings();change(3);change(rollCageRow);
+    require(settings.preferences().controls==DriveControlPreset::Original&&settings.preferences().translucentRollCage,"Could not preview original controls and cage");
+    settings.back();
+    require(!settings.blocksGame()&&settings.preferences()==saved,"Cancel did not restore the saved control preset");
+    settings.openSettings();change(0);settings.suspendRace();settings.applied();
     require(settings.page()==NativeDisplayPage::Pause,"Focus loss allowed settings to resume a race");
     pad.buttons=0x2000;tap(settings,displayPadNavigation(pad));require(!settings.blocksGame(),"Controller B cannot resume pause");
     pad.buttons=0;pad.x=-20000;pad.y=20000;require(displayPadNavigation(pad)==5,"Controller stick navigation differs");
@@ -424,7 +412,7 @@ unsigned scaling(WindowsGameDisplay& display){
     require(fpsPixels>0&&source==original,"FPS overlay did not compose independently of game pixels");
     display.paint(surface.dc,800,500,source,{});GdiFlush();
     require(std::equal(baseline.begin(),baseline.end(),surface.pixels),"Hiding FPS left pixels on the game surface");
-    NativeDisplaySettings settings;settings.openSettings();display.overlay(surface.dc,800,500,settings,L"");GdiFlush();
+    NativeDisplaySettings settings;settings.pause();display.overlay(surface.dc,800,500,settings,L"");GdiFlush();
     require(!std::equal(baseline.begin(),baseline.end(),surface.pixels)&&source==original,"Overlay did not compose separately from game pixels");
     Surface hd(1920,1080);const auto began=std::chrono::steady_clock::now();
     prefs={};prefs.scaling=NativeScaling::Fit;prefs.filtering=NativeFiltering::Bilinear;

@@ -30,6 +30,7 @@ public:
     NativeLauncher(NativeLaunchPaths,std::optional<bool> fullscreen={},std::optional<bool> interpolate={});
     const NativeLaunchPaths& paths()const noexcept{return paths_;}
     const NativeDisplayPreferences& preferences()const noexcept{return pending_;}
+    DriveBindings& activeBindings()noexcept{return pending_.activeBindings();}
     bool ready()const noexcept{return ready_;}
     const std::wstring& sourceName()const noexcept{return source_;}
     const std::wstring& error()const noexcept{return error_;}

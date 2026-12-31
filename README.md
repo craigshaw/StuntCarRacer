@@ -27,7 +27,7 @@ disk image. No emulator required.
 - **Display options.** Optional 60 FPS smoothing, fullscreen, integer scaling
   and nearest-neighbour or bilinear filtering.
 - **Keyboard and controller.** XInput support, Original and Modern driving
-  presets, responsive menus and in-game Settings.
+  presets, remappable driving controls, responsive menus and in-game Settings.
 - **Original sights and sounds.** Cockpit instruments, animated wheels, engine
   audio and sound effects.
 
@@ -115,6 +115,10 @@ You can also launch `Stunt Car Racer.exe` directly from your RecompLauncher
 installation using the same settings and saves.
 
 ### Controls
+
+Choose **Controls** in the launcher or press **F10** in the game to change
+these driving defaults. Each preset remembers up to two keys and two gamepad
+inputs per action. Menu controls and shortcuts stay fixed.
 
 | Action | Keyboard | Xbox / XInput |
 | --- | --- | --- |

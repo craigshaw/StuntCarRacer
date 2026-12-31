@@ -94,7 +94,7 @@ void player(const std::filesystem::path& pack,const std::filesystem::path& root,
         if(tick>=35&&tick<155){const auto name=std::to_string(10000+imageIndex++).substr(1);image(*game,display,menu,output/"frames"/(name+".ppm"),864,480);}
     }
     require(counts.visibleQueries&&counts.viewMask==31,"Ghost was not visible through all five race views");
-    NativeDisplaySettings settings;settings.openSettings();for(unsigned n=0;n<8;++n)tap(settings,2);image(*game,display,settings,output/"settings.ppm");
+    // Both ghost settings states are captured with the native tabs in native_launcher_tests.
     const auto bestTime=game->practiceGhostTime();menu.setPracticeGhostContext(true,std::wstring(bestTime.begin(),bestTime.end()),true);
     menu.openGameMenu(NativeRaceMenu::Practice);const auto paused=game->render(true,true,NativeView::Widescreen);require(game->render(true,true,NativeView::Widescreen)==paused,"Paused ghost advanced");
     game->setTranslucentRollCage(false);

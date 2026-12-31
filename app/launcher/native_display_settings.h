@@ -25,10 +25,13 @@ struct NativeDisplayPreferences {
     bool practiceGhost{true};
     TimingCategory timing{TimingCategory::Enhanced};
     bool translucentRollCage{true};
+    std::array<DriveBindings,2> bindings{defaultBindings(DriveControlPreset::Original),defaultBindings(DriveControlPreset::Modern)};
+    const DriveBindings& activeBindings()const noexcept{return bindings[unsigned(controls)];}
+    DriveBindings& activeBindings()noexcept{return bindings[unsigned(controls)];}
     bool operator==(const NativeDisplayPreferences& other)const noexcept {
         return fullscreen==other.fullscreen&&interpolate==other.interpolate&&scaling==other.scaling&&controls==other.controls&&
             navigation==other.navigation&&filtering==other.filtering&&integerScale==other.integerScale&&view==other.view&&
-            practiceGhost==other.practiceGhost&&timing==other.timing&&translucentRollCage==other.translucentRollCage;
+            practiceGhost==other.practiceGhost&&timing==other.timing&&translucentRollCage==other.translucentRollCage&&bindings==other.bindings;
     }
 };
 NativeDisplayPreferences loadDisplayPreferences(const std::filesystem::path&,bool managed=false);
@@ -55,10 +58,10 @@ NativeView raceViewForDisplay(NativeView,int width,int height)noexcept;
 int displayWidthAtScale(NativeView,unsigned scale,int width=0,int height=0)noexcept;
 PresentationRectangle displayRectangle(int width,int height,const NativeDisplayPreferences&,int sourceWidth=0);
 PresentationRectangle displayCanvas(const PresentationRectangle&,int sourceWidth,const NativeDisplayPreferences&);
-// Existing preference row identities stay stable; aspect ratio follows navigation.
+// Stable preference IDs are independent of tab and focus order.
 constexpr unsigned rollCageRow=9;
-constexpr unsigned displayRowOrder[]{0,1,5,2,3,4,6,rollCageRow,7,8};
-constexpr unsigned displayPreferenceCount=unsigned(std::size(displayRowOrder));
+constexpr unsigned displayPreferenceCount=10;
+NativeDisplayPreferences originalPreferences()noexcept;
 void changeDisplayPreference(NativeDisplayPreferences&,unsigned row,int direction=1);
 // Bits shared by keyboard and controller navigation: up/down/left/right/A/B.
 unsigned displayPadNavigation(const DrivePad&)noexcept;
@@ -71,6 +74,7 @@ class NativeDisplaySettings {
 public:
     explicit NativeDisplaySettings(NativeDisplayPreferences preferences={}):preferences_(preferences){}
     const NativeDisplayPreferences& preferences()const noexcept{return preferences_;}
+    NativeDisplayPreferences& draft(){return preferences_;}
     NativeDisplayPage page()const noexcept{return page_;}
     bool blocksGame()const noexcept{return page_!=NativeDisplayPage::Closed;}
     unsigned selected()const noexcept{return selected_;}
@@ -90,8 +94,8 @@ public:
     void pause(unsigned held=0);
     void suspendRace(unsigned held=0,NativeRaceMenu race=NativeRaceMenu::Competitive,NativeQuitContext context=NativeQuitContext::General);
     void back();
-    // True requests an atomic preference save. Call applied only on success.
-    bool navigate(unsigned controls);
+    void navigate(unsigned controls);
+    // Commit the draft only after a successful atomic save.
     void applied();
     void releaseNavigation()noexcept{previous_=0;waitForRelease_=true;}
     void toggleFullscreen()noexcept{preferences_.fullscreen=!preferences_.fullscreen;}

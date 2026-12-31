@@ -187,10 +187,10 @@ at the next start-line crossing. Hall recording continues through the clear.
 Clearing does not affect a selected Hall rival, Hall records or other careers.
 
 Original driving controls latch acceleration until braking. Modern accelerates
-only while gas is held and coasts on release; boost alone does not restart gas.
-Modern separates RT/LT throttle from stick/D-pad steering; Original ignores
-triggers. Both presets also accept keyboard driving. Triggers are digital above
-30, not proportional; the stick has a 7,849-unit deadzone. Opposing steering
+only while gas is held and coasts on release. Boost alone does not restart gas.
+The table above shows the defaults. You can [remap driving inputs](#settings)
+without changing how the accelerator works. Triggers switch on above 30 and
+the stick has a 7,849-unit deadzone. Opposing steering
 cancels and brake takes priority over gas across keyboard/controller input.
 
 Start Season proceeds through matchup, overview, racing, results, records and
@@ -257,12 +257,32 @@ retired from the player. Legacy multiplayer saves are not imported.
 
 ## Settings
 
-F10 opens Settings except during Quit confirmation. Arrows/D-pad select rows;
-Left/Right changes values and Enter/A changes a value or activates Apply and Back.
-Changes preview immediately. Apply saves; Cancel/Escape/B/F10/Start restores
-the previous choices and window placement. Settings entered from the Game menu
-return there. Game, audio, fade and animation clocks stop while overlays are open;
-held controls must be released before resuming, and the fractional tick survives.
+The launcher and **F10** share **Display**, **Controls** and **Gameplay**.
+Click a tab or switch with Ctrl+Tab or LB/RB. In the launcher, Tab moves
+between controls. In F10, Tab switches tabs. Use the arrows or D-pad to
+navigate, Left/Right to change a value and Enter/A to select.
+
+**Display** previews the aspect ratio and roll cage. **Gameplay** shows a
+sample lap time and a Practice ghost you can hide. These examples use your
+imported game data and leave your own races and records alone.
+
+On **Controls**, choose Original or Modern, then select a slot for Accelerate,
+Brake, Steer left, Steer right or Boost. Press a key or gamepad input, or pick
+a gamepad input on screen even without a controller connected. Press Escape or
+Start to stop listening. Select **Test inputs** to light up the assigned
+slots without navigating menus. Escape or Start finishes the test.
+
+- Each preset remembers two slots per device for each action. Use **+ Add**
+  for a second input. Delete or **Clear** removes a binding if another remains.
+- When an input is in use, confirm **Swap** or **Move** to reassign it.
+  **Reset** above a column restores that device for the selected preset.
+- Menu navigation, text entry and shortcuts keep their usual controls.
+  Start opens the Game menu and Back/View retains its race-quit shortcut.
+
+**Play** saves launcher choices. **Apply** saves in-game changes.
+Cancel, Escape, B, F10 or Start restores previous choices and window placement
+outside binding capture. Settings opened from the Game menu return there.
+Gameplay and audio pause while editing. Release held controls before resuming.
 
 | Setting | Choices and effect |
 | --- | --- |
@@ -271,7 +291,7 @@ held controls must be released before resuming, and the fractional tick survives
 | Integer scale | Auto (default) or 1×–32×; largest fitting whole scale caps oversized choices |
 | Filtering | Nearest neighbour or Bilinear for Fit/Stretch; Integer always uses nearest neighbour |
 | 60 FPS smoothing | Off holds original update poses; On smooths completed snapshots without changing game speed |
-| Driving controls | Original or Modern |
+| Driving preset | Original or Modern, each with separate keyboard and gamepad bindings |
 | Menu navigation | Responsive (default) or Original |
 | Aspect ratio | 4:3 Original (default), 4:3 Extended, 16:9, 21:9, 32:9 or Auto (Native) |
 | Translucent roll cage | On (default) lets you see through the upper frame and side braces in widescreen, including Auto above 4:3. Off makes them solid. Both 4:3 views always use a solid cage. |

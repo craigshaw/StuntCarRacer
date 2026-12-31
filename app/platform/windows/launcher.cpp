@@ -1,32 +1,25 @@
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
-#include "platform/windows/launcher.h"
+#include "platform/windows/launcher_controls.h"
 #include "assets/local_asset_pack.h"
-#include "version/app_version.h"
 #include <commctrl.h>
-#include <objidl.h>
-#include <gdiplus.h>
 #include <algorithm>
-#include <cmath>
-#include <cstring>
 #include <vector>
 
 namespace scr::runtime {
+using namespace launcher;
 namespace {
-constexpr COLORREF background=RGB(16,21,28),panel=RGB(28,35,44),ink=RGB(241,242,235),muted=RGB(172,184,197),line=RGB(53,65,79),amber=RGB(239,186,75);
-bool isCombo(unsigned id){return (id>=LauncherDisplay&&id<=LauncherNavigation)||(id>=LauncherScaleDetail&&id<=LauncherRollCage);}
-unsigned preferenceRow(unsigned id){return id==LauncherScaleDetail?5:id==LauncherView?6:id==LauncherTiming?8:id==LauncherRollCage?rollCageRow:id-LauncherDisplay;}
-// Two setup buttons, the preference rows, then Reset, Quit and Play.
-constexpr LauncherControl focusOrder[]{LauncherAdf,LauncherDetails,
-    LauncherDisplay,LauncherScaling,LauncherScaleDetail,LauncherMotion,LauncherControls,LauncherNavigation,LauncherView,LauncherRollCage,LauncherTiming,
-    LauncherReset,LauncherQuit,LauncherPlay};
-static_assert(std::size(focusOrder)==launcherControlCount);
-constexpr int settingCount=launcherControlCount-5;
-void fill(HDC dc,RECT rect,COLORREF colour){const auto brush=CreateSolidBrush(colour);FillRect(dc,&rect,brush);DeleteObject(brush);}
-void text(HDC dc,HFONT font,RECT rect,const std::wstring& value,COLORREF colour,unsigned flags=DT_LEFT|DT_VCENTER|DT_SINGLELINE){
-    const auto previous=SelectObject(dc,font);SetTextColor(dc,colour);SetBkMode(dc,TRANSPARENT);
-    DrawTextW(dc,value.c_str(),int(value.size()),&rect,flags|DT_NOPREFIX);SelectObject(dc,previous);
+unsigned preferenceRow(unsigned id){
+    switch(id){
+    case LauncherScaleDetail:return 5;
+    case LauncherView:return 6;
+    case LauncherGhost:return 7;
+    case LauncherTiming:return 8;
+    case LauncherRollCage:return rollCageRow;
+    default:return id-LauncherDisplay;
+    }
 }
+void fill(HDC dc,RECT rect,COLORREF colour){const auto brush=CreateSolidBrush(colour);FillRect(dc,&rect,brush);DeleteObject(brush);}
 LRESULT CALLBACK controlProcedure(HWND child,UINT message,WPARAM key,LPARAM data,UINT_PTR,DWORD_PTR){
     if(message==WM_SETFOCUS||message==WM_KILLFOCUS){
         const auto result=DefSubclassProc(child,message,key,data);
@@ -54,6 +47,7 @@ LRESULT CALLBACK controlProcedure(HWND child,UINT message,WPARAM key,LPARAM data
 }
 unsigned valueAt(const NativeDisplayPreferences& value,unsigned row){
     if(row==rollCageRow)return unsigned(value.translucentRollCage);
+    if(row==7)return unsigned(value.practiceGhost);
     if(row==8)return unsigned(value.timing);
     if(row==6)return displayViewIndex(value.view);
     if(row==5)return value.scaling==NativeScaling::Integer?value.integerScale:unsigned(value.filtering);
@@ -61,190 +55,321 @@ unsigned valueAt(const NativeDisplayPreferences& value,unsigned row){
         row==3?unsigned(value.controls==DriveControlPreset::Modern):unsigned(value.navigation==NativeMenuNavigation::Original);
 }
 }
-struct WindowsLauncher::Artwork {
-    ULONG_PTR token{};IStream* stream{};std::unique_ptr<Gdiplus::Image> image;
-    Artwork(){
-        Gdiplus::GdiplusStartupInput input;
-        if(Gdiplus::GdiplusStartup(&token,&input,nullptr)!=Gdiplus::Ok)return;
-        const auto module=GetModuleHandleW(nullptr);const auto resource=FindResourceW(module,MAKEINTRESOURCEW(101),MAKEINTRESOURCEW(10));
-        if(!resource)return;
-        const auto size=SizeofResource(module,resource);const auto loaded=LoadResource(module,resource);const auto bytes=LockResource(loaded);
-        if(!size||!bytes)return;
-        const auto memory=GlobalAlloc(GMEM_MOVEABLE,size);if(!memory)return;const auto target=GlobalLock(memory);
-        if(!target){GlobalFree(memory);return;}std::memcpy(target,bytes,size);GlobalUnlock(memory);
-        if(FAILED(CreateStreamOnHGlobal(memory,TRUE,&stream))){GlobalFree(memory);return;}
-        image.reset(Gdiplus::Image::FromStream(stream));
-        if(!image||image->GetLastStatus()!=Gdiplus::Ok)image.reset();
+
+std::wstring launcher::inputName(unsigned code,bool pad){
+    if(!code)return L"+ Add";
+    if(pad){
+        static constexpr const wchar_t* names[]{L"",L"A",L"B",L"X",L"Y",L"LT",L"RT",L"LB",L"RB",
+            L"D-pad  ↑",L"D-pad  ↓",L"D-pad  ←",L"D-pad  →",L"Left stick  ↑",L"Left stick  ↓",L"Left stick  ←",L"Left stick  →"};
+        return names[code];
     }
-    ~Artwork(){image.reset();if(stream)stream->Release();if(token)Gdiplus::GdiplusShutdown(token);}
-};
-WindowsLauncher::WindowsLauncher():artwork_(std::make_unique<Artwork>()),inputBrush_(CreateSolidBrush(background)){}
-WindowsLauncher::~WindowsLauncher(){for(auto font:fonts_)if(font)DeleteObject(font);DeleteObject(inputBrush_);}
+    if(code==VK_SPACE)return L"Space";
+    if(code>=VK_LEFT&&code<=VK_DOWN)return std::wstring(1,L"←↑→↓"[code-VK_LEFT]);
+    if((code>='A'&&code<='Z')||(code>='0'&&code<='9'))return std::wstring(1,wchar_t(code));
+    auto scan=MapVirtualKeyW(code,MAPVK_VK_TO_VSC);
+    if(code==VK_INSERT||code==VK_DIVIDE||(code>=VK_PRIOR&&code<=VK_HOME))scan|=0x100;
+    wchar_t label[64]{};
+    if(GetKeyNameTextW(LONG(scan<<16),label,64))return label;
+    return L"Key "+std::to_wstring(code);
+}
 void WindowsLauncher::create(HWND parent){
     parent_=parent;
-    for(unsigned n=0;n<controls_.size();++n){
-        const auto id=LauncherAdf+n;const bool combo=isCombo(id);
-        controls_[n]=CreateWindowExW(0,combo?L"COMBOBOX":L"BUTTON",L"",WS_CHILD|WS_VISIBLE|WS_TABSTOP|
-            (combo?(CBS_DROPDOWNLIST|CBS_OWNERDRAWFIXED|CBS_HASSTRINGS|WS_VSCROLL):BS_OWNERDRAW),0,0,10,10,parent,
+    std::vector<unsigned> order{LauncherAdf,LauncherDetails,DisplayTab,ControlsTab,GameplayTab,LauncherReset};
+    order.insert(order.end(),std::begin(displayIds),std::end(displayIds));
+    order.insert(order.end(),{LauncherControls,ResetKeys,ResetPad});
+    for(unsigned id=BindingFirst;id<=TestInputs;++id)order.push_back(id);
+    order.insert(order.end(),std::begin(gameplayIds),std::end(gameplayIds));
+    order.insert(order.end(),{LauncherQuit,LauncherPlay});
+    for(auto id:order){
+        controls_[id-LauncherAdf]=CreateWindowExW(0,isCombo(id)?L"COMBOBOX":L"BUTTON",L"",WS_CHILD|WS_TABSTOP|
+            (isCombo(id)?(CBS_DROPDOWNLIST|CBS_OWNERDRAWFIXED|CBS_HASSTRINGS|WS_VSCROLL):BS_OWNERDRAW),0,0,10,10,parent,
             reinterpret_cast<HMENU>(UINT_PTR(id)),GetModuleHandleW(nullptr),nullptr);
-        if(!controls_[n])throw std::runtime_error("Cannot create launcher controls.");
-        SetWindowSubclass(controls_[n],controlProcedure,1,0);
+        if(!child(id))throw std::runtime_error("Cannot create launcher controls.");
+        SetWindowSubclass(child(id),controlProcedure,1,0);
     }
-    const wchar_t* choices[][3]{{L"Windowed",L"Borderless fullscreen",nullptr},
-        {scalingName(NativeScaling::Integer),scalingName(NativeScaling::Fit),scalingName(NativeScaling::Stretch)},
-        {L"Off",L"On",nullptr},{L"Original",L"Modern",nullptr},{L"Responsive",L"Original",nullptr}};
-    for(unsigned row=0;row<5;++row)for(const auto choice:choices[row])if(choice)SendMessageW(controls_[row+2],CB_ADDSTRING,0,reinterpret_cast<LPARAM>(choice));
-    for(const auto& choice:displayViews)SendMessageW(controls_[11],CB_ADDSTRING,0,reinterpret_cast<LPARAM>(choice.label));
-    for(const auto label:{L"Original",L"Enhanced (milliseconds)"})SendMessageW(controls_[12],CB_ADDSTRING,0,reinterpret_cast<LPARAM>(label));
-    for(const auto label:{L"Off",L"On"})SendMessageW(controls_[13],CB_ADDSTRING,0,reinterpret_cast<LPARAM>(label));
-    SetWindowTextW(controls_[1],L"Details");SetWindowTextW(controls_[7],L"Restore original defaults");
-    SetWindowTextW(controls_[8],L"Quit");SetWindowTextW(controls_[9],L"Play");
-    for(unsigned n=1;n<std::size(focusOrder);++n)
-        SetWindowPos(controls_[focusOrder[n]-LauncherAdf],controls_[focusOrder[n-1]-LauncherAdf],0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE);
+    const auto add=[&](unsigned id,const wchar_t* label){SendMessageW(child(id),CB_ADDSTRING,0,reinterpret_cast<LPARAM>(label));};
+    for(auto name:{L"Windowed",L"Borderless fullscreen"})add(LauncherDisplay,name);
+    for(auto mode:{NativeScaling::Integer,NativeScaling::Fit,NativeScaling::Stretch})add(LauncherScaling,scalingName(mode));
+    for(auto name:{L"Original",L"Modern"})add(LauncherControls,name);
+    for(auto name:{L"Responsive",L"Original"})add(LauncherNavigation,name);
+    for(auto name:{L"Original",L"Enhanced"})add(LauncherTiming,name);
+    for(const auto& choice:displayViews)add(LauncherView,choice.label);
+    SetWindowTextW(child(LauncherDetails),L"Details");
+    SetWindowTextW(child(LauncherReset),L"Restore original defaults");
+    SetWindowTextW(child(DisplayTab),L"Display");
+    SetWindowTextW(child(ControlsTab),L"Controls");
+    SetWindowTextW(child(GameplayTab),L"Gameplay");
+    SetWindowTextW(child(ResetKeys),L"Reset keyboard");
+    SetWindowTextW(child(ResetPad),L"Reset gamepad");
+    SetWindowTextW(child(CancelBinding),L"Cancel");
+    SetWindowTextW(child(ClearBinding),L"Clear");
+    SetWindowTextW(child(TestInputs),L"Test inputs");
+    for(unsigned id=PadFirst;id<=PadLast;++id)SetWindowTextW(child(id),inputName(id-PadFirst+1,true).c_str());
     layout(parent);
 }
-void WindowsLauncher::visible(bool enabled){visible_=enabled;for(const auto control:controls_)if(control)ShowWindow(control,enabled?SW_SHOW:SW_HIDE);}
-void WindowsLauncher::rebuildFonts(){
-    for(auto& font:fonts_){if(font)DeleteObject(font);font=nullptr;}
-    const int heights[]{42,16,13,15};
-    for(unsigned n=0;n<fonts_.size();++n)fonts_[n]=CreateFontW(-int(std::lround(heights[n]*scale_)),0,0,0,n==0?FW_HEAVY:n==1?FW_SEMIBOLD:FW_NORMAL,
-        n==0,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,L"Segoe UI");
-    for(const auto control:controls_)if(control)SendMessageW(control,WM_SETFONT,reinterpret_cast<WPARAM>(fonts_[3]),FALSE);
+void WindowsLauncher::visible(bool enabled){
+    visible_=enabled;
+    if(!enabled){
+        editing_=nullptr;
+        releaseNavigation();
+        for(auto control:controls_)ShowWindow(control,SW_HIDE);
+    }else layout(parent_);
 }
-void WindowsLauncher::layout(HWND window){
-    if(!parent_)return;RECT client{};GetClientRect(window,&client);width_=client.right;height_=client.bottom;
-    const auto dpi=GetDpiForWindow(window);const double next=std::max(0.65,std::min({double(dpi)/96,double(width_)/820,double(height_)/(details_?952:856)}));
-    if(fonts_[0]==nullptr||std::abs(next-scale_)>0.01){scale_=next;rebuildFonts();}
-    const auto px=[&](int value){return int(std::lround(value*scale_));};
-    margin_=px(40);header_=px(145);assetY_=header_;assetHeight_=px(82);footerY_=height_-px(82);
-    settingsY_=assetY_+assetHeight_+px(details_?106:39);
-    rowHeight_=std::max(px(39),(footerY_-px(68)-settingsY_)/settingCount);
-    const int right=width_-margin_,comboWidth=px(245),buttonHeight=px(40);
-    MoveWindow(controls_[0],right-px(148),assetY_+px(21),px(130),buttonHeight,TRUE);
-    MoveWindow(controls_[1],margin_,assetY_+assetHeight_+px(5),px(110),px(28),TRUE);
-    for(int n=0;n<settingCount;++n){const auto id=focusOrder[n+2];const auto control=controls_[id-LauncherAdf];
-        MoveWindow(control,right-comboWidth,settingsY_+n*rowHeight_+px(4),comboWidth,px(id==LauncherView?245:210),TRUE);
-        SendMessageW(control,CB_SETITEMHEIGHT,WPARAM(-1),px(33));SendMessageW(control,CB_SETITEMHEIGHT,0,px(32));}
-    MoveWindow(controls_[7],margin_,settingsY_+settingCount*rowHeight_+px(5),px(200),px(28),TRUE);
-    MoveWindow(controls_[8],right-px(224),footerY_+px(21),px(82),buttonHeight,TRUE);
-    MoveWindow(controls_[9],right-px(130),footerY_+px(21),px(130),buttonHeight,TRUE);
-    InvalidateRect(window,nullptr,FALSE);
+void WindowsLauncher::openSettings(NativeDisplaySettings& settings,const NativeLauncher& model){
+    editing_=&settings;
+    tab_=DisplayTab;
+    releaseNavigation();
+    visible_=true;
+    sync(model);
+    layout(parent_);
+    SetFocus(child(DisplayTab));
 }
 void WindowsLauncher::sync(const NativeLauncher& model){
     if(!parent_)return;
-    SetWindowTextW(controls_[0],model.ready()?L"Change ADF…":L"Choose ADF…");EnableWindow(controls_[9],model.ready());
-    for(unsigned row=0;row<5;++row)SendMessageW(controls_[row+2],CB_SETCURSEL,valueAt(model.preferences(),row),0);
-    SendMessageW(controls_[11],CB_SETCURSEL,displayViewIndex(model.preferences().view),0);
-    SendMessageW(controls_[12],CB_SETCURSEL,unsigned(model.preferences().timing),0);
-    SendMessageW(controls_[13],CB_SETCURSEL,unsigned(model.preferences().translucentRollCage),0);
-    const auto detail=controls_[10];const bool integer=model.preferences().scaling==NativeScaling::Integer;
+    const auto& value=prefs(model);
+    displayed_=value.activeBindings();
+    SetWindowTextW(child(LauncherAdf),model.ready()?L"Change ADF…":L"Choose ADF…");
+    SetWindowTextW(child(LauncherQuit),editing_?L"Cancel":L"Quit");
+    SetWindowTextW(child(LauncherPlay),editing_?L"Apply":L"Play");
+    EnableWindow(child(LauncherPlay),editing_||model.ready());
+    const auto detail=child(LauncherScaleDetail);
+    const bool integer=value.scaling==NativeScaling::Integer;
     const int count=integer?int(maximumIntegerScale+1):2;
     if(SendMessageW(detail,CB_GETCOUNT,0,0)!=count){
         SendMessageW(detail,CB_RESETCONTENT,0,0);
-        for(int n=0;n<count;++n){const auto label=integer?integerScaleName(unsigned(n)):std::wstring(filteringName(NativeFiltering(n)));
-            SendMessageW(detail,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(label.c_str()));}
+        for(int n=0;n<count;++n){
+            const auto label=integer?integerScaleName(unsigned(n)):std::wstring(filteringName(NativeFiltering(n)));
+            SendMessageW(detail,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(label.c_str()));
+        }
     }
-    SendMessageW(detail,CB_SETCURSEL,valueAt(model.preferences(),5),0);
-    InvalidateRect(parent_,nullptr,FALSE);for(const auto control:controls_)InvalidateRect(control,nullptr,FALSE);
+    for(unsigned id=LauncherAdf;id<=LauncherGhost;++id){
+        if(isCombo(id))SendMessageW(child(id),CB_SETCURSEL,valueAt(value,preferenceRow(id)),0);
+        if(toggle(id)){
+            const auto label=id==LauncherMotion?L"60 FPS smoothing":id==LauncherGhost?L"Practice ghost":L"Translucent roll cage";
+            SetWindowTextW(child(id),(std::wstring(label)+(valueAt(value,preferenceRow(id))?L" On":L" Off")).c_str());
+        }
+    }
+    for(unsigned id=BindingFirst;id<=BindingLast;++id){
+        auto name=std::wstring(actions[(id-BindingFirst)/4])+(padSlot(id)?L" gamepad":L" keyboard")+
+            ((id-BindingFirst)%2?L" alternate":L" primary")+L" · "+inputName(codeAt(value.activeBindings(),id),padSlot(id));
+        SetWindowTextW(child(id),name.c_str());
+    }
+    InvalidateRect(parent_,nullptr,FALSE);
+    for(auto control:controls_)InvalidateRect(control,nullptr,FALSE);
 }
-void WindowsLauncher::focusInitial(const NativeLauncher& model){SetFocus(controls_[model.ready()?9:0]);previous_=~0u;}
-void WindowsLauncher::paint(HDC dc,int width,int height,const NativeLauncher& model){
-    fill(dc,{0,0,width,height},background);
-    const auto px=[&](int value){return int(std::lround(value*scale_));};
-    if(artwork_->image){
-        Gdiplus::Graphics graphics(dc);graphics.SetClip(Gdiplus::Rect(0,0,width,header_));
-        graphics.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
-        const auto imageWidth=artwork_->image->GetWidth(),imageHeight=artwork_->image->GetHeight();
-        const int padding=px(12);
-        const double fit=std::min(double(std::max(1,width-2*margin_))/imageWidth,
-            double(std::max(1,header_-2*padding))/imageHeight);
-        const int w=std::max(1,int(std::lround(imageWidth*fit))),h=std::max(1,int(std::lround(imageHeight*fit)));
-        Gdiplus::ColorMatrix matrix{{{1,0,0,0,0},{0,1,0,0,0},{0,0,1,0,0},{0,0,0,0.24f,0},{0,0,0,0,1}}};
-        Gdiplus::ImageAttributes attributes;attributes.SetColorMatrix(&matrix);
-        graphics.DrawImage(artwork_->image.get(),Gdiplus::Rect(width-margin_-w,(header_-h)/2,w,h),0,0,int(imageWidth),int(imageHeight),Gdiplus::UnitPixel,&attributes);
-        Gdiplus::LinearGradientBrush fade(Gdiplus::Point(0,0),Gdiplus::Point(0,header_),Gdiplus::Color(35,16,21,28),Gdiplus::Color(255,16,21,28));
-        graphics.FillRectangle(&fade,0,0,width,header_);
-    }
-    text(dc,fonts_[0],{margin_,px(48),width-margin_,px(110)},L"STUNT CAR RACER",ink);
-    const int right=width-margin_;
-    fill(dc,{margin_,assetY_,right,assetY_+assetHeight_},panel);
-    text(dc,fonts_[1],{margin_+px(20),assetY_+px(14),right-px(170),assetY_+px(42)},model.ready()?L"✓  Game data ready":L"Original game data needed",model.ready()?RGB(146,211,168):ink);
-    text(dc,fonts_[2],{margin_+px(20),assetY_+px(44),right-px(170),assetY_+px(68)},model.ready()?model.sourceName():L"Choose your supported Amiga ADF to get started.",muted,DT_LEFT|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS);
-    if(details_){
-        text(dc,fonts_[2],{margin_,assetY_+assetHeight_+px(33),right,settingsY_-px(20)},
-            L"Supported ADFs: "+supportedAdfNames()+L"\nGame data: "+model.paths().pack.wstring(),muted,DT_LEFT|DT_TOP|DT_WORDBREAK);
-    }
-    const auto& prefs=model.preferences();
-    const bool integer=prefs.scaling==NativeScaling::Integer;
-    const wchar_t* labels[]{L"Display mode",L"Image sizing",integer?L"Integer scale":L"Filtering",L"60 FPS smoothing",L"Driving controls",L"Menu navigation",L"Aspect ratio",L"Translucent roll cage",L"Timing"};
-    const wchar_t* scalingHelp=integer?L"Crisp enlargement at the selected aspect ratio, with borders.":prefs.scaling==NativeScaling::Fit?L"Largest image that fits, preserving its proportions.":L"Fill the display, stretching the image's proportions.";
-    int targetWidth=width,targetHeight=height;
-    if(prefs.fullscreen){MONITORINFO monitor{sizeof(MONITORINFO)};if(GetMonitorInfoW(MonitorFromWindow(parent_,MONITOR_DEFAULTTONEAREST),&monitor)){targetWidth=monitor.rcMonitor.right-monitor.rcMonitor.left;targetHeight=monitor.rcMonitor.bottom-monitor.rcMonitor.top;}}
-    const auto fit=displayRectangle(targetWidth,targetHeight,prefs);
-    const auto integerHelp=prefs.integerScale?L"Windowed games resize; oversized scales are reduced to fit.":L"Largest fitting scale. Currently "+std::to_wstring(fit.height/originalDisplayHeight)+L"×.";
-    const wchar_t* detailHelp=integer?integerHelp.c_str():prefs.filtering==NativeFiltering::Bilinear?L"Blend pixel edges for a softer image.":L"Keep pixel edges crisp and unfiltered.";
-    const wchar_t* aspectHelp=prefs.view==NativeView::AutoNative?L"Match the race view to the window. Use Fit to fill it.":
-        prefs.view==NativeView::Cinema?L"Exact 21:9. Use Auto (Native) for other ultrawide ratios.":
-        L"Keep the car artwork fixed and reveal more scenery around it.";
-    const wchar_t* help[]{L"Fullscreen takes effect when you press Play.",scalingHelp,detailHelp,prefs.interpolate?L"Smooth animation at 60 FPS.":L"Original, stepped animation. Game speed stays the same.",
-        prefs.controls==DriveControlPreset::Original?L"Original throttle stays on until you brake.":L"Hold gas to accelerate; release to coast. Controller RT / LT.",
-        prefs.navigation==NativeMenuNavigation::Responsive?L"Immediate response. Esc / B goes back.":L"Original menu timing and navigation.",aspectHelp,
-        L"Widescreen only. Turn off for a solid roll cage.",L"Separate records. Enhanced shows thousandths of a second."};
-    static_assert(std::size(labels)==settingCount&&std::size(help)==settingCount);
-    for(int n=0;n<settingCount;++n){const int y=settingsY_+n*rowHeight_;
-        if(n)fill(dc,{margin_,y,right,y+1},line);
-        text(dc,fonts_[1],{margin_,y+px(5),right-px(265),y+px(29)},labels[n],ink);
-        text(dc,fonts_[2],{margin_,y+px(29),right-px(265),y+rowHeight_},help[n],muted,DT_LEFT|DT_TOP|DT_WORDBREAK);
-    }
-    if(!model.error().empty())text(dc,fonts_[2],{margin_,std::max(footerY_-px(42),settingsY_+settingCount*rowHeight_+px(34)),right,footerY_-px(5)},model.error(),RGB(255,177,156),DT_LEFT|DT_TOP|DT_WORDBREAK|DT_END_ELLIPSIS);
-    fill(dc,{0,footerY_,width,height},panel);fill(dc,{0,footerY_,width,footerY_+1},line);
-    text(dc,fonts_[2],{margin_,footerY_+px(17),right-px(250),footerY_+px(42)},L"Choices are saved when you press Play.",muted);
-    text(dc,fonts_[2],{margin_,footerY_+px(40),right-px(250),footerY_+px(66)},L"Arrows / D-pad: navigate   Enter / A: confirm",muted);
-    text(dc,fonts_[2],{right-px(130),footerY_+px(62),right,footerY_+px(78)},applicationVersionLabel,muted,DT_RIGHT|DT_VCENTER|DT_SINGLELINE);
+void WindowsLauncher::focusInitial(const NativeLauncher& model){SetFocus(child(model.ready()?LauncherPlay:LauncherAdf));previous_=~0u;}
+void WindowsLauncher::change(NativeLauncher& model,unsigned id,int direction){
+    if(editing_)changeDisplayPreference(editing_->draft(),preferenceRow(id),direction);
+    else model.change(preferenceRow(id),direction);
 }
-void WindowsLauncher::drawButton(const DRAWITEMSTRUCT& item){
-    const auto dc=item.hDC;const bool combo=isCombo(item.CtlID);
-    const auto saved=SaveDC(dc);
-    const bool selected=(item.itemState&ODS_SELECTED)!=0,disabled=(item.itemState&ODS_DISABLED)!=0;
-    const bool focus=(item.itemState&ODS_FOCUS)!=0;
-    const bool primary=item.CtlID==LauncherPlay;
-    const bool quiet=item.CtlID==LauncherDetails||item.CtlID==LauncherReset;
-    fill(dc,item.rcItem,primary?(disabled?RGB(84,76,54):amber):selected?RGB(46,57,70):quiet?background:panel);
-    if(!quiet&&!combo){const auto brush=CreateSolidBrush(focus?amber:line);FrameRect(dc,&item.rcItem,brush);DeleteObject(brush);}
-    std::wstring label;
-    if(combo){int index=int(item.itemID);if(index<0)index=int(SendMessageW(item.hwndItem,CB_GETCURSEL,0,0));
-        if(index>=0){const auto size=SendMessageW(item.hwndItem,CB_GETLBTEXTLEN,index,0);if(size>=0&&size<256){label.resize(std::size_t(size)+1);SendMessageW(item.hwndItem,CB_GETLBTEXT,index,reinterpret_cast<LPARAM>(label.data()));label.resize(std::size_t(size));}}}
-    else{wchar_t buffer[128]{};GetWindowTextW(item.hwndItem,buffer,128);label=buffer;}
-    RECT rect=item.rcItem;rect.left+=int(10*scale_);rect.right-=int(10*scale_);
-    text(dc,quiet?fonts_[2]:fonts_[3],rect,label,primary?RGB(28,25,19):disabled?muted:ink,DT_VCENTER|DT_SINGLELINE|(combo||quiet?DT_LEFT:DT_CENTER));
-    if(focus&&quiet){const auto brush=CreateSolidBrush(amber);FrameRect(dc,&item.rcItem,brush);DeleteObject(brush);}
-    RestoreDC(dc,saved);
+void WindowsLauncher::selectTab(unsigned id,const NativeLauncher& model){
+    cancelCapture();
+    tab_=id;
+    layout(parent_);
+    sync(model);
+    SetFocus(child(id));
 }
-HBRUSH WindowsLauncher::controlColour(HDC dc){SetTextColor(dc,ink);SetBkColor(dc,background);return inputBrush_;}
+void WindowsLauncher::cancelCapture(){
+    if(testing_){
+        testing_=false;
+        waitPad_=true;
+        SetWindowTextW(child(TestInputs),L"Test inputs");
+        refreshLights();
+    }
+    if(!capture_)return;
+    const auto target=capture_;
+    capture_=conflict_=0;
+    hint_.clear();
+    if(visible_){layout(parent_);SetFocus(child(target));refreshLights();}
+}
+void WindowsLauncher::releaseNavigation(){
+    previous_=~0u;
+    waitPad_=true;
+    padDown_=0;
+    keys_.fill(false);
+    cancelCapture();
+    refreshLights();
+}
+void WindowsLauncher::refreshLights(){
+    if(!visible_||tab_!=ControlsTab)return;
+    InvalidateRect(parent_,nullptr,FALSE);
+    for(unsigned id=BindingFirst;id<=BindingLast;++id)InvalidateRect(child(id),nullptr,FALSE);
+}
+void WindowsLauncher::assign(unsigned code,NativeLauncher& model,bool confirmed){
+    const bool pad=padSlot(capture_);
+    auto& slots=pad?bindings(model).gamepad:bindings(model).keyboard;
+    const auto index=slot(capture_),old=slots[index];
+    const auto other=unsigned(std::find(slots.begin(),slots.end(),code)-slots.begin());
+    if(code==old){cancelCapture();return;}
+    if(!code&&!slots[index^1])hint_=L"Keep one binding for "+std::wstring(actions[index/2])+L". Choose another input.";
+    else if(code&&other<slots.size()&&other/2!=index/2&&!confirmed){
+        const auto action=std::wstring(actions[other/2]);
+        if(!old&&!slots[other^1])hint_=inputName(code,pad)+L" is the only binding for "+action+L". Add another there first.";
+        else{
+            conflict_=code;
+            hint_=inputName(code,pad)+L" is assigned to "+action+(old?L". Swap with "+inputName(old,pad)+L"?":L". Move it here?");
+            SetWindowTextW(child(ConfirmBinding),old?L"Swap":L"Move");
+            layout(parent_);
+            SetFocus(child(ConfirmBinding));
+        }
+    }else{
+        if(code&&other<slots.size())slots[other]=old;
+        slots[index]=code;
+        cancelCapture();
+        sync(model);
+    }
+    refreshLights();
+}
 LauncherAction WindowsLauncher::command(unsigned id,NativeLauncher& model){
-    if(id==LauncherAdf)return LauncherAction::ChooseAdf;
-    if(id==LauncherPlay)return model.ready()?LauncherAction::Play:LauncherAction::None;
-    if(id==LauncherQuit)return LauncherAction::Quit;
-    if(id==LauncherDetails){details_=!details_;SetWindowTextW(controls_[1],details_?L"Hide details":L"Details");layout(parent_);}
-    else if(id==LauncherReset)model.resetPreferences();
-    else if(isCombo(id)){const unsigned row=preferenceRow(id);const auto chosen=SendMessageW(GetDlgItem(parent_,int(id)),CB_GETCURSEL,0,0);
-        for(unsigned n=0;n<=maximumIntegerScale&&chosen>=0&&valueAt(model.preferences(),row)!=unsigned(chosen);++n)model.change(row);}
-    sync(model);return LauncherAction::None;
+    if(testing_){
+        cancelCapture();
+        if(id==TestInputs)return LauncherAction::None;
+    }
+    if(capture_){
+        if(id==ConfirmBinding&&conflict_)assign(conflict_,model,true);
+        else if(id==ClearBinding)assign(0,model);
+        else if(id>=PadFirst&&id<=PadLast&&padSlot(capture_))assign(id-PadFirst+1,model);
+        else if(id==CancelBinding||id==capture_)cancelCapture();
+        else{cancelCapture();return command(id,model);}
+        return LauncherAction::None;
+    }
+    if(id==TestInputs){
+        testing_=true;
+        SetWindowTextW(child(TestInputs),L"Done");
+        refreshLights();
+        return LauncherAction::None;
+    }
+    if(id==LauncherAdf&&!editing_)return LauncherAction::ChooseAdf;
+    if(id==LauncherPlay)return editing_?LauncherAction::Apply:model.ready()?LauncherAction::Play:LauncherAction::None;
+    if(id==LauncherQuit)return editing_?LauncherAction::Cancel:LauncherAction::Quit;
+    if(id==LauncherDetails&&!editing_){
+        const auto info=L"Supported ADFs\n"+supportedAdfNames()+L"\n\nGame data\n"+model.paths().pack.wstring();
+        MessageBoxW(parent_,info.c_str(),L"Game data details",MB_OK|MB_ICONINFORMATION);
+        releaseNavigation();
+    }else if(id>=DisplayTab&&id<=GameplayTab)selectTab(id,model);
+    else if(id==LauncherReset){
+        if(editing_)editing_->draft()=originalPreferences();
+        else model.resetPreferences();
+    }else if(id==ResetKeys||id==ResetPad){
+        const auto defaults=defaultBindings(prefs(model).controls);
+        if(id==ResetKeys)bindings(model).keyboard=defaults.keyboard;
+        else bindings(model).gamepad=defaults.gamepad;
+    }else if(binding(id)){
+        capture_=id;
+        waitPad_=padDown_!=0;
+        hint_=padSlot(id)?L"Press a gamepad input or choose one above. Esc or Start cancels.":
+            L"Press a key for "+std::wstring(actions[slot(id)/2])+L". Esc cancels.";
+        layout(parent_);
+        SetFocus(child(padSlot(id)?PadFirst:id));
+    }else if(toggle(id))change(model,id);
+    else if(isCombo(id)){
+        const auto chosen=SendMessageW(child(id),CB_GETCURSEL,0,0);
+        for(unsigned n=0;n<=maximumIntegerScale&&chosen>=0&&valueAt(prefs(model),preferenceRow(id))!=unsigned(chosen);++n)change(model,id);
+    }
+    sync(model);
+    return LauncherAction::None;
 }
-void WindowsLauncher::selectFocus(int direction,const NativeLauncher& model){
-    const auto focus=GetFocus();int current=-1;
-    for(unsigned n=0;n<controls_.size();++n)if(controls_[focusOrder[n]-LauncherAdf]==focus)current=int(n);
-    for(unsigned n=0;n<controls_.size();++n){current=(current+int(controls_.size())+direction)%int(controls_.size());
-        const auto id=focusOrder[current];if(id!=LauncherPlay||model.ready()){SetFocus(controls_[id-LauncherAdf]);return;}}
+
+bool WindowsLauncher::key(unsigned key,bool down,bool repeat,NativeLauncher& model){
+    if(key>=keys_.size())return false;
+    keys_[key]=down;
+    if(tab_==ControlsTab&&!repeat)refreshLights();
+    if(!down)return false;
+    if(testing_){
+        if(key==VK_ESCAPE)cancelCapture();
+        return true;
+    }
+    if(capture_){
+        if(repeat)return true;
+        if(key==VK_ESCAPE){cancelCapture();return true;}
+        if(key==VK_TAB){
+            if(conflict_)SetFocus(child(GetFocus()==child(ConfirmBinding)?CancelBinding:ConfirmBinding));
+            else if(padSlot(capture_)){
+                const auto current=unsigned(GetDlgCtrlID(GetFocus()));
+                const auto last=IsWindowVisible(child(ClearBinding))?ClearBinding:CancelBinding;
+                if(keys_[VK_SHIFT])SetFocus(child(current==CancelBinding?PadLast:current==PadFirst?last:current-1));
+                else SetFocus(child(current==PadLast?CancelBinding:current==last?PadFirst:current+1));
+            }else cancelCapture();
+            return true;
+        }
+        if(key==VK_DELETE&&!conflict_){assign(0,model);return true;}
+        if(!conflict_&&!padSlot(capture_)){
+            if(bindableKey(key))assign(key,model);
+            else{hint_=L"That key is reserved. Try another key or press Esc.";refreshLights();}
+            return true;
+        }
+        return key!=VK_RETURN&&key!=VK_SPACE&&(key<VK_LEFT||key>VK_DOWN);
+    }
+    if(key==VK_TAB&&(keys_[VK_CONTROL]||editing_)){
+        if(!repeat)selectTab(DisplayTab+(tab_-DisplayTab+(keys_[VK_SHIFT]?2:1))%3,model);
+        return true;
+    }
+    if(key==VK_DELETE&&binding(GetDlgCtrlID(GetFocus()))){
+        if(!repeat){capture_=GetDlgCtrlID(GetFocus());assign(0,model);if(capture_)layout(parent_);}
+        return true;
+    }
+    // Testing an assigned letter must not invoke native combo type-ahead.
+    return tab_==ControlsTab&&key!=VK_RETURN&&key!=VK_SPACE&&(key<VK_LEFT||key>VK_DOWN)&&
+        std::find(displayed_.keyboard.begin(),displayed_.keyboard.end(),key)!=displayed_.keyboard.end();
+}
+void WindowsLauncher::selectFocus(int direction){
+    const auto next=GetNextDlgTabItem(parent_,GetFocus(),direction<0);
+    if(next)SetFocus(next);
 }
 LauncherAction WindowsLauncher::navigate(unsigned navigation,NativeLauncher& model){
-    const unsigned pressed=navigation&~previous_;previous_=navigation;
-    if(!pressed)return LauncherAction::None;
-    if(pressed&32)return LauncherAction::Quit;
-    if(pressed&1)selectFocus(-1,model);else if(pressed&2)selectFocus(1,model);
+    const unsigned pressed=navigation&~previous_;
+    previous_=navigation;
+    if(!pressed||testing_)return LauncherAction::None;
     const auto id=unsigned(GetDlgCtrlID(GetFocus()));
-    if(isCombo(id)&&(pressed&(4|8|16))){model.change(preferenceRow(id),(pressed&4)?-1:1);sync(model);return LauncherAction::None;}
-    if(pressed&16)return command(id,model);
+    if(capture_){
+        if(pressed&32)cancelCapture();
+        else if(pressed&16){
+            if(id==ConfirmBinding||id==CancelBinding||id==ClearBinding||(id>=PadFirst&&id<=PadLast))return command(id,model);
+        }else if(pressed&15){
+            if(conflict_)SetFocus(child(id==ConfirmBinding?CancelBinding:ConfirmBinding));
+            else if(padSlot(capture_)){
+                const auto delta=pressed&1?12:pressed&2?4:pressed&4?15:1;
+                SetFocus(child(PadFirst+(id-PadFirst+delta)%16));
+            }
+        }
+        return LauncherAction::None;
+    }
+    if(pressed&32)return editing_?LauncherAction::Cancel:LauncherAction::Quit;
+    if(pressed&192)selectTab(DisplayTab+(tab_-DisplayTab+(pressed&64?2:1))%3,model);
+    else if(id>=DisplayTab&&id<=GameplayTab&&(pressed&12))selectTab(DisplayTab+(id-DisplayTab+(pressed&4?2:1))%3,model);
+    else if(id>=DisplayTab&&id<=GameplayTab&&(pressed&(2|16))){
+        if(id!=tab_)selectTab(id,model);
+        else SetFocus(child(tab_==DisplayTab?LauncherDisplay:tab_==ControlsTab?LauncherControls:LauncherTiming));
+    }
+    else if(id>=DisplayTab&&id<=GameplayTab&&(pressed&1))SetFocus(child(LauncherReset));
+    else if(id==LauncherReset&&(pressed&2))SetFocus(child(tab_));
+    else if(id==LauncherReset&&(pressed&1))SetFocus(child(editing_?LauncherPlay:LauncherDetails));
+    else if((id==LauncherDisplay||id==LauncherControls||id==LauncherTiming)&&(pressed&1))SetFocus(child(tab_));
+    else if(binding(id)&&(pressed&15)){
+        int next=int(id)+(pressed&1?-4:pressed&2?4:pressed&4?-1:1);
+        SetFocus(child(next<BindingFirst?(padSlot(id)?ResetPad:ResetKeys):next>BindingLast?TestInputs:unsigned(next)));
+    }else if((id==ResetKeys||id==ResetPad)&&(pressed&14)){
+        SetFocus(child(pressed&2?BindingFirst+(id==ResetPad?2:0):id==ResetPad?ResetKeys:ResetPad));
+    }else if(pressed&1)selectFocus(-1);
+    else if(pressed&2)selectFocus(1);
+    else if((isCombo(id)||toggle(id))&&(pressed&(4|8|16))){change(model,id,(pressed&4)?-1:1);sync(model);}
+    else if(pressed&16)return command(id,model);
     return LauncherAction::None;
+}
+LauncherAction WindowsLauncher::poll(const DrivePad& pad,NativeLauncher& model){
+    const auto down=padInputs(pad),fresh=down&~padDown_;
+    if(down!=padDown_){padDown_=down;refreshLights();}
+    const auto nav=displayPadNavigation(pad)|((down&(1u<<PadLB))?64:0)|((down&(1u<<PadRB))?128:0);
+    if(waitPad_){previous_=nav;if(!down)waitPad_=false;return LauncherAction::None;}
+    if(capture_&&padSlot(capture_)&&!conflict_){
+        previous_=nav;
+        for(unsigned code=1;code<=StickRight;++code)if(fresh&(1u<<code)){
+            assign(code,model);
+            waitPad_=true;
+            break;
+        }
+        return LauncherAction::None;
+    }
+    return navigate(nav,model);
 }
 } // namespace scr::runtime

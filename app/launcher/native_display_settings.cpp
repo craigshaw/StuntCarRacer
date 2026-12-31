@@ -13,7 +13,22 @@
 
 namespace scr::runtime {
 namespace {
-constexpr unsigned displayVersion=13;
+constexpr unsigned displayVersion=14;
+constexpr std::string_view bindingKeys[]{"original-keys=","original-pad=","modern-keys=","modern-pad="};
+bool readSlots(std::istream& input,unsigned index,DriveSlots& slots){
+    std::string line;
+    const auto prefix=bindingKeys[index];
+    if(!std::getline(input,line)||line.compare(0,prefix.size(),prefix)!=0)return false;
+    const char* cursor=line.data()+prefix.size();
+    const auto end=line.data()+line.size();
+    for(unsigned n=0;n<slots.size();++n){
+        if(n&&(cursor==end||*cursor++!=','))return false;
+        const auto parsed=std::from_chars(cursor,end,slots[n]);
+        if(parsed.ec!=std::errc{})return false;
+        cursor=parsed.ptr;
+    }
+    return cursor==end&&validBindings(slots,index%2!=0);
+}
 void validatePath(const std::filesystem::path& path){
     if(path.extension()!=L".ini")throw std::invalid_argument("Display preferences require an .ini file");
 }
@@ -76,6 +91,12 @@ std::optional<NativeDisplayPreferences> parseDocument(std::istream& input,bool m
     if(version>=9){std::string ghost;if(!std::getline(input,ghost)||(ghost!="practice-ghost=0"&&ghost!="practice-ghost=1"))return {};preferences.practiceGhost=ghost=="practice-ghost=1";}
     if(version>=10){std::string timing;if(!std::getline(input,timing))return {};
         if(timing=="timing=original")preferences.timing=TimingCategory::Original;else if(timing!="timing=enhanced")return {};}
+    if(version>=14){
+        unsigned index=0;
+        for(auto& map:preferences.bindings){
+            if(!readSlots(input,index++,map.keyboard)||!readSlots(input,index++,map.gamepad))return {};
+        }
+    }
     // RecompLauncher can append the new key to a v12 file before the first
     // launch after an update, including after the saved folder selections.
     bool haveCage=false;
@@ -95,7 +116,8 @@ std::string displayDocument(const NativeDisplayPreferences& preferences,bool man
     if(index==std::size(displayViews))return {};
     // Managed files expose all keys for external edits. Standalone can keep
     // the older format while the cage uses its original translucent style.
-    const auto version=managed||!preferences.translucentRollCage?displayVersion:std::max(11u,displayViews[index].firstVersion);
+    const auto version=preferences.bindings!=NativeDisplayPreferences{}.bindings?displayVersion:
+        managed||!preferences.translucentRollCage?13u:std::max(11u,displayViews[index].firstVersion);
     std::ostringstream output;output<<"SCR display "<<version<<"\nfullscreen="<<preferences.fullscreen<<"\nscaling=";
     switch(preferences.scaling){case NativeScaling::Integer:output<<"integer";break;
         case NativeScaling::Fit:output<<"fit";break;case NativeScaling::Stretch:output<<"stretch";break;default:return {};}
@@ -111,6 +133,16 @@ std::string displayDocument(const NativeDisplayPreferences& preferences,bool man
     output<<"\ninteger-scale="<<preferences.integerScale<<"\naspect="<<displayViews[index].key;
     output<<"\npractice-ghost="<<preferences.practiceGhost<<"\ntiming=";
     switch(preferences.timing){case TimingCategory::Original:output<<"original";break;case TimingCategory::Enhanced:output<<"enhanced";break;default:return {};}
+    if(version>=14){
+        unsigned key=0;
+        for(const auto& map:preferences.bindings){
+            if(!validBindings(map.keyboard,false)||!validBindings(map.gamepad,true))return {};
+            for(const auto* slots:{&map.keyboard,&map.gamepad}){
+                output<<'\n'<<bindingKeys[key++];
+                for(unsigned n=0;n<slots->size();++n)output<<(n?",":"")<<(*slots)[n];
+            }
+        }
+    }
     if(version>=13)output<<"\ntranslucent-roll-cage="<<preferences.translucentRollCage;
     output<<'\n';return output.str();
 }
@@ -144,7 +176,7 @@ std::optional<NativeDisplayPreferences> readDisplayPreferences(const std::filesy
     std::lock_guard<std::mutex> lock(playerPreferencesMutex());
     validatePath(path);
     std::error_code error;const auto size=std::filesystem::file_size(path,error);
-    if(error||size>1024)return {};
+    if(error||size>8192)return {}; // Same bound as the shared selection store.
     std::ifstream input(path);
     if(managed&&input.peek()!='S')return firstRunEdits(input);
     return parseDocument(input,managed);
@@ -234,6 +266,12 @@ PresentationRectangle displayCanvas(const PresentationRectangle& fit,int sourceW
     const int width=int((1LL*fit.width*sourceWidth*aspect.y+divisor/2)/divisor);
     return {fit.x+(fit.width-width)/2,fit.y,width,fit.height};
 }
+NativeDisplayPreferences originalPreferences()noexcept{
+    NativeDisplayPreferences prefs;
+    prefs.navigation=NativeMenuNavigation::Original;
+    prefs.timing=TimingCategory::Original;
+    return prefs;
+}
 void changeDisplayPreference(NativeDisplayPreferences& preferences,unsigned row,int direction){
     if(row==0)preferences.fullscreen=!preferences.fullscreen;
     else if(row==1)preferences.scaling=NativeScaling((unsigned(preferences.scaling)+(direction<0?2:1))%3);
@@ -269,7 +307,7 @@ bool gameMenuShortcut(unsigned key,bool textEntry,bool raceScreen,bool modeChoos
 unsigned NativeDisplaySettings::optionCount()const noexcept{
     switch(page_){
     case NativeDisplayPage::Pause:return 3u+canLeaveRace()+canRestartPractice()+clearGhost_;
-    case NativeDisplayPage::Settings:return displayPreferenceCount+2;
+    case NativeDisplayPage::Settings:return 0; // Native tab controls own focus.
     case NativeDisplayPage::QuitConfirmation:
     case NativeDisplayPage::ClearGhostConfirmation:return 2;
     default:return 0;
@@ -293,10 +331,10 @@ void NativeDisplaySettings::back(){
 void NativeDisplaySettings::applied(){
     if(page_==NativeDisplayPage::Settings){page_=returnPage_;selected_=page_==NativeDisplayPage::Pause?1:0;}
 }
-bool NativeDisplaySettings::navigate(unsigned controls){
-    if(waitForRelease_){previous_=controls;if(controls==0)waitForRelease_=false;return false;}
-    const auto pressed=controls&~previous_;previous_=controls;if(!blocksGame())return false;
-    if(pressed&32){back();return false;}
+void NativeDisplaySettings::navigate(unsigned controls){
+    if(waitForRelease_){previous_=controls;if(controls==0)waitForRelease_=false;return;}
+    const auto pressed=controls&~previous_;previous_=controls;if(!blocksGame()||page_==NativeDisplayPage::Settings)return;
+    if(pressed&32){back();return;}
     const unsigned count=optionCount();
     if(pressed&1)selected_=(selected_+count-1)%count;
     else if(pressed&2)selected_=(selected_+1)%count;
@@ -309,18 +347,15 @@ bool NativeDisplaySettings::navigate(unsigned controls){
             else if(clearGhost_&&selected_==count-2){page_=NativeDisplayPage::ClearGhostConfirmation;selected_=0;}
             else{page_=NativeDisplayPage::QuitConfirmation;selected_=0;}
         }
-        return false;
+        return;
     }
     if(page_==NativeDisplayPage::QuitConfirmation){
         if(pressed&16){if(selected_==0)back();else{action_=NativeDisplayAction::Quit;page_=NativeDisplayPage::Closed;}}
-        return false;
+        return;
     }
     if(page_==NativeDisplayPage::ClearGhostConfirmation){
         if(pressed&16){if(selected_==0)back();else{action_=NativeDisplayAction::ClearGhost;page_=NativeDisplayPage::Pause;selected_=0;}}
-        return false;
+        return;
     }
-    if(selected_<displayPreferenceCount&&(pressed&(4|8|16)))changeDisplayPreference(preferences_,displayRowOrder[selected_],(pressed&4)?-1:1);
-    else if(pressed&16){if(selected_==displayPreferenceCount)return true;if(selected_==displayPreferenceCount+1)back();}
-    return false;
 }
 } // namespace scr::runtime

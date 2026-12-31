@@ -100,7 +100,20 @@ public:
                 tick=wake==WAIT_OBJECT_0;
                 MSG message{};while(PeekMessageW(&message,nullptr,0,0,PM_REMOVE)){
                     if(message.message==WM_QUIT)return int(message.wParam);
-                    if(!game_&&message.message==WM_KEYDOWN&&message.wParam==VK_TAB&&IsDialogMessageW(window,&message))continue;
+                    if(!game_||displayEditing_){
+                        const auto key=unsigned(message.wParam);
+                        const bool down=message.message==WM_KEYDOWN||message.message==WM_SYSKEYDOWN;
+                        if(down||message.message==WM_KEYUP||message.message==WM_SYSKEYUP){
+                            if(!down&&key<blockedKeys_.size())blockedKeys_[key]=false;
+                            // Leave Alt+Tab, Alt+F4 and other system chords to Windows.
+                            if(!(message.lParam&0x20000000)&&launcherView_.key(key,down,(message.lParam&0x40000000)!=0,launcher_))continue;
+                            if(down&&key==VK_TAB&&IsDialogMessageW(window,&message))continue;
+                            if(displayEditing_&&(key==VK_F10||key==VK_F11||key=='P')){
+                                if(down)SendMessageW(window,WM_KEYDOWN,key,message.lParam);
+                                continue;
+                            }
+                        }
+                    }
                     TranslateMessage(&message);DispatchMessageW(&message);
                 }
             }
@@ -139,6 +152,19 @@ private:
         display_.apply(window,settings_.preferences());SetFocus(window);clearGameInput();
     }
     void launcherAction(HWND window,LauncherAction action){
+        if(game_){
+            if(!displayEditing_)return;
+            const bool applied=action==LauncherAction::Apply&&saveSettings();
+            if(applied)settings_.applied();
+            if(action==LauncherAction::Cancel)settings_.back();
+            if(settings_.page()!=NativeDisplayPage::Settings){
+                settingsError_.clear();
+                settings_.releaseNavigation();
+                clearGameInput();
+            }
+            syncDisplay(window,applied);
+            return;
+        }
         if(action==LauncherAction::Quit){DestroyWindow(window);return;}
         if(action==LauncherAction::ChooseAdf){
             std::vector<wchar_t> filename(32768);OPENFILENAMEW chooser{};chooser.lStructSize=sizeof(chooser);chooser.hwndOwner=window;
@@ -215,8 +241,7 @@ private:
                     (keys_[VK_RIGHT]?8:0)|(keys_[VK_RETURN]?16:0));
             value.quit=(p.connected&&(p.buttons&0x0020));return value;
         }
-        value.driveControls=mapDriveControls({keys_['W']||keys_[VK_UP],keys_['S']||keys_[VK_DOWN],
-            keys_['A']||keys_[VK_LEFT],keys_['D']||keys_[VK_RIGHT],keys_[VK_SPACE]},pad_.pad,settings_.preferences().controls);
+        value.driveControls=mapBoundDriveControls(keys_,p,settings_.preferences().activeBindings());
         const bool up=keys_[VK_UP]||keys_['W']||(p.connected&&((p.buttons&0x0001)||p.y>16000));
         const bool down=keys_[VK_DOWN]||keys_['S']||(p.connected&&((p.buttons&0x0002)||p.y<-16000));
         const bool left=keys_[VK_LEFT]||keys_['A']||(p.connected&&((p.buttons&0x0004)||p.x<-16000));
@@ -251,22 +276,35 @@ private:
         }
     }
     void tickGame(HWND window,double elapsed){
-        if(!game_){pad_=controller_.poll();if(focused_)launcherAction(window,launcherView_.navigate(displayPadNavigation(pad_.pad),launcher_));return;}
+        if(!game_){
+            pad_=controller_.poll();
+            if(pad_.disconnected)launcherView_.releaseNavigation();
+            if(pad_.pausePressed)launcherView_.cancelCapture();
+            else if(focused_)launcherAction(window,launcherView_.poll(pad_.pad,launcher_));
+            return;
+        }
         if(freshGame_){elapsed=0;freshGame_=false;}
         const bool wasBlocked=settings_.blocksGame();
         const bool wasConnected=pad_.pad.connected;pad_=controller_.poll();
         if(!wasConnected&&pad_.pad.connected)clearGameInput();
         if(pad_.disconnected){
+            launcherView_.releaseNavigation();
             if(inRace())settings_.suspendRace(navigation(),raceMenu(),quitContext());clearGameInput();
         }
-        if(focused_&&pad_.pausePressed){
+        if(focused_&&displayEditing_){
+            if(pad_.pausePressed){
+                if(launcherView_.capturing())launcherView_.cancelCapture();
+                else launcherAction(window,LauncherAction::Cancel);
+            }
+            else launcherAction(window,launcherView_.poll(pad_.pad,launcher_));
+        }else if(focused_&&pad_.pausePressed){
             toggleGameMenu(window);
         }else if(focused_&&settings_.blocksGame())navigateOverlay(window);
         if(!IsWindow(window))return;
         // Wait for controls from both presets to release after a settings
         // change, so switching layouts cannot turn a held trigger into gas.
         if(suppressInput_&&std::none_of(blockedKeys_.begin(),blockedKeys_.end(),[](bool down){return down;})&&
-            !displayPadNavigation(pad_.pad)&&!mapDriveControls({},pad_.pad))suppressInput_=false;
+            !padInputs(pad_.pad))suppressInput_=false;
         if(!wasBlocked)update(window,elapsed);
         if(!IsIconic(window)){InvalidateRect(window,nullptr,FALSE);UpdateWindow(window);}
         const auto now=std::chrono::steady_clock::now();const auto seconds=std::chrono::duration<double>(now-fpsStart_).count();
@@ -301,9 +339,22 @@ private:
         if(game_){
             game_->setTimingCategory(settings_.preferences().timing);
             const bool editing=settings_.page()==NativeDisplayPage::Settings;
-            if(editing&&!displayEditing_)display_.beginSettings(window);
+            if(editing&&!displayEditing_){
+                display_.beginSettings(window);
+                launcherView_.openSettings(settings_,launcher_);
+            }
             display_.apply(window,settings_.preferences());
-            if(!editing&&displayEditing_)display_.endSettings(window,applied);
+            if(!editing&&displayEditing_){
+                launcherView_.visible(false);
+                SetFocus(window);
+                settings_.releaseNavigation();
+                settingsError_.clear();
+                display_.endSettings(window,applied);
+                // Child controls received the presses. Do not feed held inputs
+                // into the game when Apply or Cancel gives it focus again.
+                for(unsigned key=8;key<blockedKeys_.size();++key)
+                    blockedKeys_[key]=(bindableKey(key)||key==VK_ESCAPE)&&(GetAsyncKeyState(int(key))&0x8000)!=0;
+            }
             displayEditing_=editing;
         }
         InvalidateRect(window,nullptr,FALSE);
@@ -315,10 +366,9 @@ private:
     void navigateOverlay(HWND window){
         syncGhostMenu();
         const auto before=settings_.page();
-        const bool applied=settings_.navigate(navigation())&&saveSettings();
-        if(applied)settings_.applied();
+        settings_.navigate(navigation());
         if(settings_.page()!=before)clearGameInput();
-        syncDisplay(window,applied);
+        syncDisplay(window);
         const auto action=settings_.takeAction();
         if(action==NativeDisplayAction::LeaveRace||action==NativeDisplayAction::RestartPractice)pendingRaceAction_=action;
         else if(action==NativeDisplayAction::Quit)closeApplication(window);
@@ -351,7 +401,8 @@ private:
                     display_.paint(dc,client.right,client.bottom,*pixels,prefs);
                     display_.overlay(dc,client.right,client.bottom,settings_,settingsError_);
                     if(settings_.page()!=NativeDisplayPage::Settings){const auto feedback=game_->ghostFeedback();display_.ghostFeedback(dc,client.right,client.bottom,std::wstring(feedback.begin(),feedback.end()),game_->ghostFeedbackWarning());}
-                    if(showFps_)display_.fpsOverlay(dc,client.right,client.bottom,fps_);
+                    if(settings_.page()==NativeDisplayPage::Settings)launcherView_.paint(dc,client.right,client.bottom,launcher_,settingsError_);
+                    else if(showFps_)display_.fpsOverlay(dc,client.right,client.bottom,fps_);
                 }
                 else launcherView_.paint(dc,client.right,client.bottom,launcher_);
             });
@@ -371,12 +422,13 @@ private:
             const auto suggested=reinterpret_cast<const RECT*>(data);SetWindowPos(window,nullptr,suggested->left,suggested->top,suggested->right-suggested->left,suggested->bottom-suggested->top,SWP_NOZORDER|SWP_NOACTIVATE);if(game_)display_.apply(window,settings_.preferences(),true);return 0;
         }
         case WM_COMMAND:
-            if(!game_&&(HIWORD(key)==BN_CLICKED||HIWORD(key)==CBN_SELCHANGE))launcherAction(window,launcherView_.command(LOWORD(key),launcher_));return 0;
-        case WM_DRAWITEM:if(!game_){launcherView_.drawButton(*reinterpret_cast<DRAWITEMSTRUCT*>(data));return TRUE;}break;
+            if((!game_||displayEditing_)&&(HIWORD(key)==BN_CLICKED||HIWORD(key)==CBN_SELCHANGE))launcherAction(window,launcherView_.command(LOWORD(key),launcher_));return 0;
+        case WM_DRAWITEM:launcherView_.drawButton(*reinterpret_cast<DRAWITEMSTRUCT*>(data));return TRUE;
         case WM_CTLCOLORLISTBOX:case WM_CTLCOLORSTATIC:case WM_CTLCOLORBTN:
-            if(!game_)return reinterpret_cast<LRESULT>(launcherView_.controlColour(reinterpret_cast<HDC>(key)));break;
+            if(!game_||displayEditing_)return reinterpret_cast<LRESULT>(launcherView_.controlColour(reinterpret_cast<HDC>(key)));break;
         case WindowsLauncher::navigationMessage:
-            if(!game_)launcherAction(window,launcherView_.navigate(unsigned(key),launcher_));return 0;
+            if(!game_||displayEditing_)launcherAction(window,launcherView_.navigate(unsigned(key),launcher_));return 0;
+        case WM_LBUTTONDOWN:launcherView_.cancelCapture();return 0;
         case WM_ACTIVATEAPP:
             focused_=key!=0;
             if(!focused_){if(inRace())settings_.suspendRace(0,raceMenu(),quitContext());clearGameInput();blockedKeys_.fill(false);settings_.releaseNavigation();launcherView_.releaseNavigation();}
@@ -397,7 +449,7 @@ private:
                         if(settings_.page()==NativeDisplayPage::QuitConfirmation||settings_.page()==NativeDisplayPage::ClearGhostConfirmation)return 0;
                         if(settings_.page()==NativeDisplayPage::Settings)settings_.back();else settings_.openSettings(navigation());
                         clearGameInput();
-                    }else{settings_.toggleFullscreen();if(settings_.page()!=NativeDisplayPage::Settings)saveSettings();}
+                    }else{settings_.toggleFullscreen();if(settings_.page()!=NativeDisplayPage::Settings)saveSettings();else launcherView_.sync(launcher_);}
                     syncDisplay(window);
                 }
                 return 0;
@@ -439,7 +491,7 @@ private:
             if(suppressInput_||key==VK_F10||key==VK_F11)return 0;
             if(const auto raw=nativeAmigaRawKey(unsigned(key),(unsigned(data)>>16)&255,(data&0x01000000)!=0))rawKeys_.push_back({*raw,false});
             update(window,0);return 0;
-        case WM_SIZE:if(!game_)launcherView_.layout(window);InvalidateRect(window,nullptr,FALSE);return 0;
+        case WM_SIZE:launcherView_.layout(window);InvalidateRect(window,nullptr,FALSE);return 0;
         case WM_WINDOWPOSCHANGED:{
             const auto monitor=MonitorFromWindow(window,MONITOR_DEFAULTTONEAREST);
             if(monitor!=bufferMonitor_){bufferMonitor_=monitor;backBuffer_.reset();}

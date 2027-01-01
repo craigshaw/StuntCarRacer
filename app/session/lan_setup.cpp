@@ -6,8 +6,7 @@ using Command=LanCommand;
 using Page=MultiplayerMenu::Page;
 
 bool LanSetup::validName(const std::string& name){
-    return !name.empty()&&name.size()<=12&&name.front()!=' '&&name.back()!=' '&&
-        name.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 -")==std::string::npos;
+    return DriverNameEditor::valid(name);
 }
 bool LanSetup::allows(unsigned seat,Command command)const{
     if(started_||seat>1)return false;
@@ -43,6 +42,7 @@ bool LanSetup::apply(const NativeMemory& fresh,const std::array<Command,2>& acti
         }
         const auto action=menu_.update(input,menu_.fixture().drivers[0].preset);
         if(action==MultiplayerMenu::Action::Back)return false;
+        if(menu_.page()==Page::Gameplay)totals_={};
         review=action==MultiplayerMenu::Action::StartRace;
     }
     for(unsigned i=0;i<2;++i)if(actions[i]==Command::preset){
@@ -96,6 +96,6 @@ NativeMenuImage LanSetup::image(const NativeMemory& m,unsigned local)const{
     return makeNativeChoiceImage(m,started_?"Race confirmed":"Review single race",
         {"Track   "+std::string(track,track+15),fixture.superLeague?"League  Super":"League  Normal",
          driver(0),driver(1)},2+local,started_?detail:detail+"\n"+
-         (local?"C controls   Esc leave":"C controls  Bksp edit  Esc exit"),"",ready_[local]);
+         (local?"Left / Right controls  Esc exit":"Left/Right controls  Bksp edit"),"",ready_[local]);
 }
 } // namespace scr::runtime

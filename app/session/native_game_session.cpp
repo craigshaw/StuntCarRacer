@@ -59,7 +59,15 @@ NativeMenuImage NativeGameSession::menuImage()const{
     if(page()==NativeMenuPage::HallOfFame)return hallBrowserActive_?makeHallBrowserImage(*data_.memory,hallBrowser_):makeNativeHallOfFameImage(*data_.memory);
     if(openingActive()){
         switch(opening_->page()){
-        case NativeOpeningPage::Name:return nameScreen_->image();
+        case NativeOpeningPage::Name:{
+            auto image=nameScreen_->image();
+            if(choosingRosterDriver()){
+                NativeMenuTextCursor cursor{5,1,166,0,1};
+                for(char c:std::string("Left / Right selects profile"))
+                    drawNativeMenuCharacter(*data_.memory,image,cursor,c);
+            }
+            return image;
+        }
         case NativeOpeningPage::Roster:return makeNativeCompetitionImage(*data_.memory,NativeMenuPage::Roster,(*data_.memory)[0x1c9ce]);
         case NativeOpeningPage::LocalStandings:return makeNativeOpeningStandingsImage(*data_.memory);
         default:return makeNativeMenuImage(*data_.memory,menuState());

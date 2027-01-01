@@ -1,12 +1,56 @@
 #include "menus/multiplayer_menu.h"
+#include <algorithm>
+#include <string_view>
 
 namespace scr::runtime {
 namespace {
 constexpr unsigned turnBased=0,splitScreen=1,lan=2;
 constexpr unsigned singleRace=0,championship=1;
+// Keep the LAN character set plus the original name editor's . / :
+constexpr std::string_view driverCharacters="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 -./:";
 std::string presetName(DriveControlPreset preset){
     return preset==DriveControlPreset::Original?"Original":"Modern";
 }
+}
+DriverNameEditor::DriverNameEditor(std::vector<std::string> profiles):choices_(std::move(profiles)){
+    choices_.insert(choices_.begin(),std::string{});
+}
+bool DriverNameEditor::valid(const std::string& name){
+    return !name.empty()&&name.size()<=12&&name.front()!=' '&&name.back()!=' '&&
+        name.find_first_not_of(driverCharacters)==std::string::npos;
+}
+void DriverNameEditor::open(const std::string& name){
+    draft_=name;
+    fresh_=true;
+    invalid_=false;
+}
+const std::string& DriverNameEditor::nextName(const std::string& current,bool previous)const{
+    const auto it=std::find(choices_.begin(),choices_.end(),current);
+    const auto index=it==choices_.end()?0:std::size_t(it-choices_.begin());
+    const auto step=previous?choices_.size()-1:1;
+    return choices_[(index+step)%choices_.size()];
+}
+bool DriverNameEditor::update(NativeMenuInput pulse,char typed,std::string& accepted){
+    if((pulse.controls&12)&&choices_.size()>1)open(nextName(draft_,(pulse.controls&4)!=0));
+    if(typed==8){
+        if(!draft_.empty())draft_.pop_back();
+        fresh_=invalid_=false;
+    }else if(typed&&driverCharacters.find(typed)!=std::string_view::npos){
+        if(fresh_)draft_.clear();
+        if(draft_.size()<12)draft_+=typed;
+        fresh_=invalid_=false;
+    }
+    if(!(pulse.controls&16))return false;
+    invalid_=!draft_.empty()&&!valid(draft_);
+    if(invalid_)return false;
+    accepted=draft_;
+    return true;
+}
+NativeMenuImage DriverNameEditor::image(const NativeMemory& m,const std::string& heading)const{
+    const std::string help=choices_.size()>1?"Left / Right selects profile":"No saved drivers";
+    return makeNativeChoiceImage(m,heading,{draft_.empty()?"Auto":draft_+"_" },0,
+        help+"\nType a name up to 12 characters\nBackspace to delete\nEnter/A accepts   Esc/B back",
+        invalid_?"Check spaces in name":"");
 }
 void MultiplayerMenu::beginLan(const std::array<DriveControlPreset,2>& presets){
     lan_=true;

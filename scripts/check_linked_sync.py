@@ -164,7 +164,7 @@ def run(output, executables, packs, name, rows, expected=None, track=0, fault=No
                 race = compare(children, rows, None, True)
                 if attempt == 0:
                     report = race
-                elif race != report or revisions[1] != revisions[0] + 1:
+                elif race != report or revisions[1] != revisions[0] + 2:  # Track selection, then review
                     raise RuntimeError(f"Rematch differed: {revisions}, {race} vs {report}")
             report.update(session=str(ids[0]), port=port, revisions=revisions, rematch_verified=True)
         else:

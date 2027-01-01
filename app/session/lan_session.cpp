@@ -16,7 +16,7 @@ using state::checkpoint::Reader;
 using state::checkpoint::Writer;
 constexpr auto limit=5s;
 constexpr std::uint32_t magic=0x4c524353; // SCRL in little-endian byte order
-constexpr std::uint32_t protocol=4; // Wire format and message order.
+constexpr std::uint32_t protocol=5; // Confirm series totals and reopen track selection on rematch.
 constexpr std::uint32_t rules=1;    // Simulation or scoring changes.
 enum class Kind : std::uint32_t {hello=1,offer,confirm,accepted,reject,heartbeat,leave,input,
                                  driver,command,settings,start,startAck,ordered,stateCheck,
@@ -32,7 +32,7 @@ unsigned bodySize(Kind type){
     case Kind::input:case Kind::ordered:return 20;
     case Kind::command:case Kind::vote:case Kind::votes:return 16;
     case Kind::stateCheck:return 52;
-    case Kind::result:case Kind::resultAck:case Kind::resultCommit:case Kind::resultSeen:return 48;
+    case Kind::result:case Kind::resultAck:case Kind::resultCommit:case Kind::resultSeen:return 56;
     case Kind::settings:return 120;
     case Kind::start:case Kind::startAck:return 12;
     case Kind::accepted:case Kind::heartbeat:case Kind::leave:return 0;
@@ -318,13 +318,15 @@ LanDrive unpack(unsigned value){
     if(value>255)throw Mismatch(Reason::controls);
     return {value&31u,bool(value&32),bool(value&64),bool(value&128)};
 }
-Bytes resultReceipt(unsigned revision,unsigned exchanges,const LinkedResult& r,std::uint64_t match){
+Bytes resultReceipt(unsigned revision,unsigned exchanges,const LinkedResult& r,std::uint64_t match,
+                    const std::array<std::uint32_t,2>& totals){
     // The match checksum includes all clocks, record names and display flags.
     Writer w;
     w.u32(revision);w.u32(exchanges);w.u64(match);
     w.u32(unsigned(r.exit));w.u32(r.outcome);w.u32(r.winnerId);w.u32(r.fastestId);
     for(auto points:r.points)w.u32(points);
     for(auto damage:r.damageRemaining)w.u32(damage);
+    for(auto total:totals)w.u32(total);
     return std::move(w.data);
 }
 } // namespace
@@ -389,7 +391,9 @@ void LanSession::confirmExchange(const LinkedRace& race,const NativeMemory& fres
                            " exchange "+std::to_string(race.exchanges())+" ("+domains[byte/8]+")");
         }
         if(race.result()){
-            const auto receipt=resultReceipt(setup_->revision(),race.exchanges(),*race.result(),digest.match);
+            auto totals=setup_->totals_;
+            for(unsigned i=0;i<2;++i)totals[i]+=race.result()->points[i];
+            const auto receipt=resultReceipt(setup_->revision(),race.exchanges(),*race.result(),digest.match,totals);
             if(!seat_)sendFrame(*peer,until,Kind::result,id_,receipt);
             if(receive(*peer,until,seat_?Kind::result:Kind::resultAck,id_).data!=receipt)
                 throw Mismatch(Reason::score);
@@ -401,6 +405,8 @@ void LanSession::confirmExchange(const LinkedRace& race,const NativeMemory& fres
                 sendFrame(*peer,until,Kind::resultCommit,id_,receipt);
                 if(receive(*peer,until,Kind::resultSeen,id_).data!=receipt)throw Mismatch(Reason::score);
             }
+            // Commit exactly once, after both sides have checked the same result.
+            setup_->totals_=totals;
             results_.emplace().score=*race.result();
         }
         ++next_;
@@ -443,15 +449,13 @@ void LanSession::stepResults(LanVote local){
             auto setup=*setup_;
             ++setup.revision_;
             setup.round_=0;
-            if(edit){
-                setup.started_=false;
-                setup.ready_.fill(false);
-                setup.grid_.reset();
-            }
+            setup.started_=false;
+            setup.ready_.fill(false);
+            setup.grid_.reset();
+            setup.menu_.selectTrack();
             const auto snapshot=setup.snapshot();
             sendFrame(*peer,until,Kind::settings,id_,snapshot);
             if(receive(*peer,until,Kind::settings,id_).data!=snapshot)throw Mismatch(Reason::settings);
-            if(!edit)confirmStart(*peer,until,id_,seat_,setup.revision_,snapshot);
             setup_=std::move(setup);
             results_.reset();
             next_=poll_=0;

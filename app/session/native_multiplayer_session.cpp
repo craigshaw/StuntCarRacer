@@ -73,6 +73,9 @@ void NativeGameSession::beginMultiplayer(){
     multiplayerTextMemory_=std::make_unique<NativeMemory>(*checkpointBaseline_);newMultiplayer_.reset();newMultiplayerCheckpoint_.clear();showMultiplayerPanel(MultiplayerPanel::Title);
 }
 void NativeGameSession::beginMultiplayerRoster(){
+    auto profiles=driverProfiles();
+    rosterProfiles_.reset();
+    if(!profiles.empty())rosterProfiles_.emplace(std::move(profiles));
     *data_.memory=*checkpointBaseline_;(*data_.memory)[0x1c9ce]=std::uint8_t(multiplayerDivision_);(*data_.memory)[0x1c9d0]=std::uint8_t(multiplayerLeague_);
     menu_.reset();opening_=std::make_unique<NativeOpeningFlow>(*data_.memory);opening_->setNavigation(navigation_);multiplayerSetup_=true;creatingCareer_=false;finishPending_=false;previewPrepared_=false;transition_=Transition::None;nameLengths_.fill(0);
     multiplayerPanel_=MultiplayerPanel::None;NativeGameUpdate ignored;handleOpeningAction(opening_->beginMultiplayerName(),makeNativeMenuFrame(*data_.memory,multiplayerDivision_),ignored);releaseInput();
@@ -135,6 +138,16 @@ void NativeGameSession::observeMultiplayerState(NativeMenuPage previous){
     if(!transitioning()&&multiplayerDirty_&&menu_->page()!=NativeMenuPage::Race)saveMultiplayerCheckpoint();
     if(!transitioning()&&menu_->page()==NativeMenuPage::Main)showMultiplayerHome();
 }
+std::vector<std::string> NativeGameSession::driverProfiles(){
+    refreshCareerHome();
+    std::vector<std::string> profiles;
+    for(const auto& career:careerList_){
+        if(career.state!=CareerFileState::Valid&&career.state!=CareerFileState::Recovered)continue;
+        if(DriverNameEditor::valid(career.name)&&std::find(profiles.begin(),profiles.end(),career.name)==profiles.end())
+            profiles.push_back(career.name);
+    }
+    return profiles;
+}
 bool NativeGameSession::updateMultiplayer(double elapsed,const NativeGameInput& held,NativeGameUpdate& result){
     if(!multiplayerStore_||careerPanel_!=CareerPanel::None)return false;
     const auto pulse=multiplayerClock_.sample(held.menu,elapsed);
@@ -152,7 +165,13 @@ bool NativeGameSession::updateMultiplayer(double elapsed,const NativeGameInput& 
         const auto previous=split_->phase();
         const auto action=split_->update(elapsed,held,pulse,data_.payload,result);
         if(action!=SplitScreenSession::Action::None){
-            if(action==SplitScreenSession::Action::Multiplayer)multiplayerMenu_.returnFromRace();
+            if(action==SplitScreenSession::Action::Multiplayer){
+                splitSeries_={};
+                multiplayerMenu_.returnFromRace();
+            }else{
+                splitSeries_=split_->series();
+                multiplayerMenu_.selectTrack();
+            }
             split_.reset();
             showMultiplayerPanel(MultiplayerPanel::Menu);
             releaseInput(held.menu);
@@ -164,15 +183,16 @@ bool NativeGameSession::updateMultiplayer(double elapsed,const NativeGameInput& 
         if(multiplayerPanel_==MultiplayerPanel::Menu){
             const auto previous=multiplayerMenu_.page();
             const auto action=multiplayerMenu_.update(pulse,held.drivePreset);
+            if(previous==MultiplayerMenu::Page::SingleRace&&multiplayerMenu_.page()!=previous)splitSeries_={};
             switch(action){
             case MultiplayerMenu::Action::Back:(void)depart(Departure::Mode);break;
             case MultiplayerMenu::Action::TurnBased:showMultiplayerPanel(MultiplayerPanel::Select);break;
             case MultiplayerMenu::Action::ComputerLink:
-                lan_=std::make_unique<LanPlayer>(data_.payload);
+                lan_=std::make_unique<LanPlayer>(data_.payload,driverProfiles());
                 showMultiplayerPanel(MultiplayerPanel::Lan);
                 break;
             case MultiplayerMenu::Action::StartRace:
-                split_=std::make_unique<SplitScreenSession>(multiplayerMenu_.fixture());
+                split_=std::make_unique<SplitScreenSession>(multiplayerMenu_.fixture(),splitSeries_,driverProfiles());
                 showMultiplayerPanel(MultiplayerPanel::Split);
                 break;
             case MultiplayerMenu::Action::None:break;
@@ -230,6 +250,24 @@ bool NativeGameSession::updateMultiplayer(double elapsed,const NativeGameInput& 
         }
         if(multiplayerPanel_==MultiplayerPanel::Title)for(const auto& key:held.rawKeys)setNativeRawKey(*multiplayerTextMemory_,key.code,key.pressed);
         releaseInput(held.menu);return true;
+    }
+    if(choosingRosterDriver()&&(held.menu.controls&12)&&!held.menu.back){
+        if(pulse.controls&12){
+            // Fill just the current original name field. Confirmation,
+            // corrections and roster progression still use the disk rules.
+            const unsigned seat=(*data_.memory)[0x5eb76];
+            auto first=data_.memory->begin()+0x1ecab+(11-seat)*16;
+            const std::string current(first,first+nameEntry_.state().position);
+            const auto& name=rosterProfiles_->nextName(current,(pulse.controls&4)!=0);
+            std::fill_n(first,12,' ');
+            std::copy(name.begin(),name.end(),first);
+            nameLengths_.at(seat)=unsigned(name.size());
+            (void)nameEntry_.beginResponsive(unsigned(name.size()));
+            nameScreen_=std::make_unique<NativeOpeningNameScreen>(*data_.memory);
+            nameScreen_->beginAttempt();
+            for(unsigned char c:name)nameScreen_->drawCharacter(c);
+        }
+        return true;
     }
     if(multiplayerDraft_&&openingActive()&&pulse.back){
         if(opening_->page()==NativeOpeningPage::Name&&(*data_.memory)[0x5eb76]==0){showMultiplayerPanel(MultiplayerPanel::Configuration);return true;}

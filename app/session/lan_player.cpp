@@ -204,8 +204,8 @@ struct LanPlayer::Connection {
     }
 };
 
-LanPlayer::LanPlayer(const std::vector<std::uint8_t>& payload)
-    :game_{freshGameMemory(payload),payload},interfaces_(LanSocket::localAddresses()){}
+LanPlayer::LanPlayer(const std::vector<std::uint8_t>& payload,std::vector<std::string> profiles)
+    :game_{freshGameMemory(payload),payload},driver_(std::move(profiles)),interfaces_(LanSocket::localAddresses()){}
 LanPlayer::~LanPlayer()=default;
 bool LanPlayer::disconnected()const noexcept{return link_&&link_->done;}
 void LanPlayer::show(Page page,unsigned choice){
@@ -286,7 +286,8 @@ NativeMenuImage LanPlayer::image(const NativeMemory& m)const{
     switch(page_){
     case Page::Lobby:
         return makeNativeChoiceImage(m,"Computer Link",{"Host Game","Join Game","Driver   "+(name_.empty()?"Auto":name_),"Back"},
-            choice_,network+arrows+"\nUse a trusted LAN");
+            choice_,choice_==2?"Choose a profile or type a name\nAuto uses Player 1 or Player 2":
+                network+arrows+"\nUse a trusted LAN");
     case Page::Host:
         return makeNativeChoiceImage(m,"Host Game",{"Start Hosting",std::string("Advertise   ")+(advertise_?"On":"Off"),
             "IP   "+address(),"Back"},choice_,"TCP port 28600\nLeft / Right changes options\nShare the IP with player 2");
@@ -301,10 +302,10 @@ NativeMenuImage LanPlayer::image(const NativeMemory& m)const{
         rows.insert(rows.end(),{"Enter IP Address","Search Again","Back"});
         return makeNativeChoiceImage(m,"Join Game",rows,choice_,info+"\n"+network);
     }
-    case Page::Name:case Page::Address:{
-        const bool ip=page_==Page::Address;
-        return makeNativeChoiceImage(m,ip?"Host IP address":"Driver name",{text_+"_" },0,
-            (detail_.empty()?(ip?"Enter IPv4 address":"Up to 12 letters or digits"):detail_)+
+    case Page::Name:return driver_.image(m,"Driver name");
+    case Page::Address:{
+        return makeNativeChoiceImage(m,"Host IP address",{text_+"_" },0,
+            (detail_.empty()?"Enter IPv4 address":detail_)+
             "\nBackspace to delete\nEnter accepts   Esc cancels");
     }
     case Page::Connecting:
@@ -397,7 +398,7 @@ bool LanPlayer::poll(const NativeGameInput& held,NativeMenuInput pulse,NativeGam
     }
     auto command=LanCommand::idle;
     if(edit)command=LanCommand::back;
-    else if(toggle)command=LanCommand::preset;
+    else if(toggle||(shown_.setup.reviewing()&&(pulse.controls&12)))command=LanCommand::preset;
     else if(pulse.controls&16)command=shown_.setup.reviewing()?
         (shown_.setup.ready(seat_)?LanCommand::withdraw:LanCommand::ready):LanCommand::select;
     else if(pulse.controls&1)command=LanCommand::up;
@@ -419,24 +420,24 @@ bool LanPlayer::update(const NativeGameInput& held,NativeMenuInput pulse,NativeG
         return true;
     }
     const bool confirm=pulse.controls&16;
-    if(editing()){
-        const bool ip=page_==Page::Address;
-        const char c=held.lanChar;
+    if(page_==Page::Name){
+        if(driver_.update(pulse,held.textChar,name_))show(Page::Lobby,2);
+        return true;
+    }
+    if(page_==Page::Address){
+        const char c=held.textChar;
         if(c){
             detail_.clear();
             if(c==8){if(!text_.empty())text_.pop_back();fresh_=false;}
-            else if((c>='0'&&c<='9')||(ip?c=='.':((c>='A'&&c<='Z')||c==' '||c=='-'))){
+            else if((c>='0'&&c<='9')||c=='.'){
                 if(fresh_)text_.clear();
                 fresh_=false;
-                if(text_.size()<(ip?15u:12u))text_+=c;
+                if(text_.size()<15)text_+=c;
             }
         }
         if(confirm){
-            if(ip){
-                if(!validAddress(text_))detail_="Invalid IPv4 address";
-                else{ip_=text_;connect(false,ip_,port,held.drivePreset);}
-            }else if(!text_.empty()&&!LanSetup::validName(text_))detail_="Check spaces in name";
-            else{name_=text_;show(Page::Lobby,2);}
+            if(!validAddress(text_))detail_="Invalid IPv4 address";
+            else{ip_=text_;connect(false,ip_,port,held.drivePreset);}
         }
         return true;
     }
@@ -454,7 +455,7 @@ bool LanPlayer::update(const NativeGameInput& held,NativeMenuInput pulse,NativeG
         if(confirm){
             if(!choice_)show(Page::Host);
             else if(choice_==1)browse();
-            else if(choice_==2){text_=name_;fresh_=true;show(Page::Name);}
+            else if(choice_==2){driver_.open(name_);show(Page::Name);}
             else return false;
         }
         break;

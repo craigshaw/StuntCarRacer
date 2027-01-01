@@ -116,9 +116,14 @@ int main(int argc,char** argv)try{
         lan->stepResults(local?LanVote::rematch:LanVote::withdraw);
         if(!lan->results()||lan->results()->votes[0])throw std::runtime_error("Failed to withdraw vote");
         lan->stepResults(local?LanVote::idle:LanVote::rematch);
-        if(lan->results()||lan->setup().revision()!=revision+1)throw std::runtime_error("Rematch did not reset");
+        const auto first=lan->setup().totals();
+        if(lan->results()||lan->setup().revision()!=revision+1||lan->setup().started()||lan->setup().reviewing()||
+           !lan->stepSetup(*game.memory,local?LanCommand::idle:LanCommand::select)||
+           !lan->stepSetup(*game.memory,LanCommand::ready))throw std::runtime_error("Rematch did not reset");
         script.clear();script.seekg(0);
         play();
+        for(unsigned i=0;i<2;++i)
+            if(lan->setup().totals()[i]!=first[i]*2)throw std::runtime_error("Rematch points did not accumulate");
         lan->stepResults(local?LanVote::rematch:LanVote::edit);
         if(lan->results()||lan->setup().started()||lan->setup().ready(0)||lan->setup().ready(1))
             throw std::runtime_error("Change setup did not reset agreement");

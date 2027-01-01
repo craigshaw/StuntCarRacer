@@ -5,6 +5,7 @@
 #include "persistence/player_data_layout.h"
 #include <fstream>
 #include <iostream>
+#include <map>
 #include <thread>
 
 namespace {
@@ -14,6 +15,31 @@ namespace fs=std::filesystem;
 using Page=LanPlayer::Page;
 using Clock=std::chrono::steady_clock;
 void check(bool ok,const char* what){if(!ok)throw std::runtime_error(what);}
+void createDriver(const fs::path& pack,const fs::path& root){
+    auto game=std::make_unique<NativeGameSession>(pack,fs::path{});
+    const auto layout=playerDataLayout(root);
+    game->enableCareers(root,layout.originalHall,layout.enhancedHall);
+    game->setNavigation(NativeMenuNavigation::Responsive);
+    auto enter=[&]{
+        NativeGameInput key;key.menu.controls=16;
+        game->update(0,{});game->update(0,key);game->update(0,{});
+    };
+    enter();enter();check(game->enteringName(),"Missing career name prompt");
+    for(unsigned c:std::string("CRAIG")){
+        NativeGameInput key;key.rawKeys.push_back({*nativeAmigaRawKey(c,0,false),true});
+        game->update(0,key);key.rawKeys[0].pressed=false;game->update(0,key);
+    }
+    enter();enter();
+    check(game->activeCareer()&&game->requestClose(),"Failed to create test career");
+}
+auto savedData(const fs::path& root){
+    std::map<fs::path,std::string> snapshot;
+    for(const auto& item:fs::recursive_directory_iterator(root))if(item.is_regular_file()){
+        std::ifstream file(item.path(),std::ios::binary);
+        snapshot[item.path()]=std::string(std::istreambuf_iterator<char>(file),{});
+    }
+    return snapshot;
+}
 struct Player {
     std::unique_ptr<NativeGameSession> game;
     unsigned starts{},exits{},frames{};
@@ -55,7 +81,7 @@ struct Player {
         input.*key=true;tick(input);tick();
     }
     void type(const std::string& text){
-        for(char c:text){NativeGameInput input;input.lanChar=c;tick(input);}
+        for(char c:text){NativeGameInput input;input.textChar=c;tick(input);}
     }
     void back(){NativeGameInput input;input.menu.back=true;tick(input);tick();}
     void capture(const fs::path& path,NativeView view=NativeView::Original){
@@ -77,7 +103,10 @@ int main(int argc,char** argv)try{
     check(argc>=3,"Expected asset pack, output and optional alternate pack");
     const fs::path out=argv[2];
     fs::create_directories(out);
+    createDriver(argv[1],out/"host");
     Player host(argv[1],out/"host"),guest(argc>3?argv[3]:argv[1],out/"guest");
+    const auto before=savedData(out/"host");
+    check(!before.empty(),"Missing test career data");
     const auto originalHost=std::make_unique<NativeMemory>(host.game->memory());
     const auto originalGuest=std::make_unique<NativeMemory>(guest.game->memory());
     auto both=[&](Page p){return host.on(p)&&guest.on(p);};
@@ -94,6 +123,10 @@ int main(int argc,char** argv)try{
         }
     };
     host.capture(out/"lobby.bmp");
+    host.press(2);host.press(2);host.press(16);host.press(8);
+    host.capture(out/"profile.bmp");
+    host.press(16);host.press(16);host.type("OTHER");host.back();
+    host.press(1);host.press(1);
     host.press(16);host.capture(out/"host.bmp");host.press(16);
     host.back();
     wait([&]{return both(Page::Lobby);},"Cannot cancel host");
@@ -107,6 +140,7 @@ int main(int argc,char** argv)try{
     guest.press(16);
     wait([&]{return both(Page::Setup);},"Unable to pair players");
     check(host.lan().setup().name(1)=="DRIVER TWO","Lost guest name");
+    check(guest.lan().setup().name(0)=="craig"&&!host.game->activeCareer(),"Profile selection or cancellation failed");
     host.press(16);
     wait([&]{return guest.lan().setup().menu().page()==MultiplayerMenu::Page::SingleRace&&
                      host.lan().setup().menu().page()==MultiplayerMenu::Page::SingleRace;},"Missing Single Race");
@@ -119,6 +153,12 @@ int main(int argc,char** argv)try{
     guest.capture(out/"review.bmp");
     guest.press(16);
     wait([&]{return host.lan().setup().ready(1)&&guest.lan().setup().ready(1);},"Ready state lost");
+    const auto originalHostPreset=host.lan().preset();
+    host.press(8);
+    wait([&]{return host.lan().preset()!=originalHostPreset&&!host.lan().setup().ready(1)&&
+                    !guest.lan().setup().ready(1);},"Right did not change preset or clear votes");
+    guest.press(16);
+    wait([&]{return host.lan().setup().ready(1)&&guest.lan().setup().ready(1);},"Could not ready again");
     guest.press(16);
     wait([&]{return !host.lan().setup().ready(1)&&!guest.lan().setup().ready(1);},"Unable to withdraw");
     host.press(16);guest.press(16);
@@ -140,12 +180,29 @@ int main(int argc,char** argv)try{
     host.press(16);
     wait([&]{return guest.lan().results()&&guest.lan().results()->votes[0];},"Single vote skipped results");
     guest.press(16);
+    wait([&]{return both(Page::Setup)&&!host.lan().setup().reviewing()&&!guest.lan().setup().reviewing();},
+         "Rematch bypassed track selection");
+    host.press(8);
+    wait([&]{return host.lan().setup().menu().fixture().track==1&&guest.lan().setup().menu().fixture().track==1;},
+         "Rematch track did not change");
+    host.press(16);
+    wait([&]{return host.lan().setup().reviewing()&&guest.lan().setup().reviewing();},"Missing rematch review");
+    host.press(16);guest.press(16);
     wait([&]{return both(Page::Race)&&host.starts==2&&guest.starts==2;},"Failed to start rematch");
     host.button(&NativeGameInput::quit);
     wait([&]{return both(Page::Results);},"Rematch did not finish");
     check(guest.lan().results()->score.points[1]==3,"Wrong rematch winner");
+    check(guest.lan().setup().totals()==host.lan().setup().totals()&&host.lan().setup().totals()[0]==3&&
+          host.lan().setup().totals()[1]==3,"Points were lost or counted twice");
+    host.capture(out/"totals.bmp");
     host.button(&NativeGameInput::lanEdit);
     wait([&]{return both(Page::Setup);},"Could not change setup");
+    check(host.lan().setup().totals()[1]==3&&guest.lan().setup().totals()[0]==3,"Editing lost the scores");
+    host.button(&NativeGameInput::lanEdit);
+    wait([&]{return host.lan().setup().menu().page()==MultiplayerMenu::Page::Gameplay&&
+                    guest.lan().setup().menu().page()==MultiplayerMenu::Page::Gameplay;},"Cannot leave Single Race");
+    check(host.lan().setup().totals()==std::array<std::uint32_t,2>{}&&
+          guest.lan().setup().totals()==host.lan().setup().totals(),"Leaving Single Race retained points");
     guest.back();
     wait([&]{return guest.on(Page::Lobby)&&(host.on(Page::Lobby)||host.on(Page::Notice));},"Cannot leave setup");
     if(host.on(Page::Notice))host.press(16);
@@ -156,6 +213,7 @@ int main(int argc,char** argv)try{
     check(guest.on(Page::Address),"Invalid address accepted");
     guest.type("\b\b\b127.0.0.1");guest.press(16);
     wait([&]{return both(Page::Setup);},"Manual join failed");
+    check(host.lan().setup().totals()==std::array<std::uint32_t,2>{},"Scores crossed LAN sessions");
     host.press(16);
     wait([&]{return host.lan().setup().menu().page()==MultiplayerMenu::Page::SingleRace;},"New setup missing");
     host.press(16);
@@ -169,6 +227,7 @@ int main(int argc,char** argv)try{
     host.press(16);host.back();guest.back();
     check(!host.game->lanPlayer()&&!guest.game->lanPlayer()&&host.game->menuState().selected==2,"Failed to return to modes");
     check(host.game->memory()==*originalHost&&guest.game->memory()==*originalGuest,"LAN changed the local games");
+    check(before==savedData(out/"host"),"Using a profile changed saved player data");
     std::cout<<"Computer Link discovery, direct join, setup, racing, pause, rematch and departure passed\n";
     return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}

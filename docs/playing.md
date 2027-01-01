@@ -120,9 +120,9 @@ cannot replace or advance a suspended season, including when interrupted.
 There is no single-player manual save/load/Replay route or legacy HALL import.
 
 Open **Hall of Fame** from an active career's main menu to browse **All players**.
-**Driving as** identifies the open career. Completed human laps from
-Practice, Single Race, season races and turn-based multiplayer save into separate Original and
-Enhanced installation-wide archives, together with completed competitive
+**Driving as** identifies the open career. Completed human laps in a
+career (Practice, Single Race and season races) and Turn Based multiplayer
+save into separate Original and Enhanced installation-wide archives, together with completed competitive
 three-lap races. Each track/league/timing/type board retains up to 20 attempts,
 including ties and multiple attempts by one
 name. Incomplete laps and opponents do not enter. Deleting/restoring a career or
@@ -208,12 +208,25 @@ people drive on one PC. **Computer Link - LAN** connects two PCs. Both
 simultaneous modes offer Single Race. Championship is still greyed out.
 Use Esc or controller B to go back.
 
+In both Single Race modes, choose a saved driver with Left or Right in the
+name editor, or type a name of up to 12 characters. Enter or A accepts it.
+An empty name uses Player 1 or Player 2. Only the display name is copied.
+The career, controls and personal bests stay separate.
+
+Results show total points for each seat followed by **+** the points earned
+in that race. Rematches keep the totals across track and league changes.
+Leaving Single Race clears them. Split Screen and LAN use original Computer
+Link scoring and do not submit Hall of Fame records or ghosts. Human laps
+in Turn Based remain eligible.
+
 ### Split Screen
 
 Choose **Multiplayer → Split Screen → Single Race** for a two-player exhibition on this PC.
 Use Up and Down to select a row, then Left and Right to change the track,
 league or either driver's control preset. Press Enter or controller A to choose
-seats. The first person to join gets P1 at the top or left.
+seats. P1 is at the top or left. On **Choose seats**, Up and Down select
+the seat and Left or Right opens its driver name editor. You can also join
+straight away, starting with P1.
 
 | Devices | Joining and driving |
 | --- | --- |
@@ -227,14 +240,15 @@ fits each view separately. A 16:9 window stacks the two views and a 32:9 window
 puts them side by side. The other view settings apply to both players.
 
 Escape, P or Start opens the shared Game menu. Losing focus pauses both drivers.
+Resume restarts the clock immediately. Release and press any held driving
+control again to use it. The other controls work straight away.
 If an assigned controller disconnects, press A on a controller or Enter on the
 keyboard to fill the vacant seat, then release the controls. **Leave Race**
 abandons the exhibition and returns to setup. Controller Back/View retires just
 that driver when the original rules allow it.
 
-The result screen offers a rematch, setup or a return to Multiplayer. Both
-drivers join again for a rematch. Races use original Computer Link timing and
-scoring. They do not write championship saves, Hall records or ghosts.
+Choose **Rematch** to return to the track selector with the last settings
+and driver names. Both drivers join again. **Multiplayer** ends the series.
 
 ### Computer Link - LAN
 
@@ -244,8 +258,9 @@ network. Computer Link has no authentication or encryption.
 
 1. Check the local IP shown on each PC. With **Host Game** or **Join Game**
    selected, use Left and Right to switch networks. **This PC** is only for
-   two installations on the same computer. Optionally select **Driver** and
-   type a name. Auto uses Player 1 for the host and Player 2 for the guest.
+   two installations on the same computer. Optionally select **Driver** to
+   choose a local profile or type a name. Auto uses Player 1 for the host
+   and Player 2 for the guest.
 2. P1 chooses **Host Game → Start Hosting**. The game waits up to two minutes.
    Switch **Advertise** off first to allow direct joins only.
 3. P2 chooses **Join Game**. After a two-second search, choose the host by
@@ -253,8 +268,9 @@ network. Computer Link has no authentication or encryption.
    choose **Enter IP Address**, type the host's IPv4 address and press Enter.
    Hosting uses TCP port 28600. Optional discovery uses UDP port 28601.
 4. The host chooses **Single Race**, selects track and league with the arrow
-   keys or D-pad, then presses Enter or A to review. Each driver uses C or X
-   to toggle their own control preset. The game uses that PC's saved bindings.
+   keys or D-pad, then presses Enter or A to review. On **Review single race**,
+   Left and Right on the keyboard or D-pad change your own control preset.
+   C or controller X also works during setup and review. Each PC uses its own bindings.
    The host can go back with Backspace or Y. Edits clear both Ready votes.
 5. Both press Enter or A to get ready. Press again to withdraw while waiting.
    Esc or B leaves the connection during setup.
@@ -267,17 +283,18 @@ race without scoring it. To retire and concede under the race rules, press
 controller Back/View or R if R is free in your driving bindings.
 
 On the results screen press Enter or A to vote for a rematch or withdraw
-your vote. Both votes start another race on the same settings. The host
-can change setup with Backspace or Y. Esc or B leaves. Like Split Screen,
-these races leave championship saves, Hall records and ghosts untouched.
+your vote. Both votes return you to track selection on the same connection.
+The host can also reopen setup with Backspace or Y. Review the settings
+and ready up again to start. Esc or B leaves.
 
 ### Turn-based championships
 
 Choose **Multiplayer → Turn Based** for Continue, New Game and Browse Saved
 Games as applicable. Existing saves and recovery copies work in place.
 New Game asks for a
-title, any division and Normal/Super League, independently of careers. Add Player
-retains names; Continue requires two, and the eighth name
+title, any division and Normal/Super League, independently of careers. When
+adding a driver, type their name or use Left and Right to select a saved
+career name. Add Player retains names. Continue requires two, and the eighth name
 automatically completes setup. Every driver races the first track, then the
 second. Race/track summaries retain wins, lap/race bonuses and individual damage.
 Scores accumulate across four championships before reset; there is no promotion
@@ -298,7 +315,8 @@ Escape opens the Game menu in a race or mode chooser. In nested original menus
 it retains Back/Cancel. P and controller Start open the Game menu from menus or
 racing; P still types normally in name editors. Controller B has no parent at
 the mode chooser. Focus loss or controller disconnection pauses driving and
-requires explicit resume.
+requires explicit resume. Hover over a Game menu option or confirmation
+and left-click to select it. Drag off the row before releasing to cancel.
 
 Resume returns to the underlying screen. Settings opens the shared display and
 control options. **Restart Practice** takes you straight back to the start of

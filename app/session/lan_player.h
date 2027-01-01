@@ -10,7 +10,7 @@ struct NativeGameUpdate;
 class LanPlayer {
 public:
     enum class Page {Lobby,Host,Join,Address,Name,Connecting,Setup,Race,Results,Leaving,Notice};
-    explicit LanPlayer(const std::vector<std::uint8_t>& payload);
+    explicit LanPlayer(const std::vector<std::uint8_t>& payload,std::vector<std::string> profiles={});
     ~LanPlayer();
     Page page()const noexcept{return page_;}
     bool racing()const noexcept{return page_==Page::Race;}
@@ -39,6 +39,7 @@ private:
     struct Connection;
     struct Search;
     NativeStartupData game_;
+    DriverNameEditor driver_;
     std::unique_ptr<Connection> link_;
     std::unique_ptr<Search> search_;
     View shown_;

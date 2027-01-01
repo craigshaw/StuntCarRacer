@@ -17,7 +17,7 @@ only to separate verification executables.
 | `scr_hall_storage` | `app/persistence/*hall_store.*`, `hall_archive_engine.h`, `app/platform/windows/shared_hall_storage.*` | Separate category archives sharing file locking, recovery and background reads and writes |
 | `scr_player_data` | `app/persistence/player_data_layout.*`, `player_preferences.*`, Windows `player_data_ownership.*` | Canonical layout, coordinated selection/display preferences and process-held root ownership |
 | `scr_runtime` | `app/assets/`, `menus/`, `presentation/`, digital input and shared race drivers | Initialization, original menus/text/screens, competition helpers and headless linked exhibitions |
-| `scr_lan` | `app/session/lan_session.*`, `lan_setup.*`, `lan_race.*`, `app/platform/windows/lan_socket.*` | TCP Host and Join, compatibility, shared setup, ordered inputs, state checks, results and rematches for the development tool and replay tests. |
+| `scr_lan` | `app/session/lan_session.*`, `lan_setup.*`, `app/platform/windows/lan_socket.*` | TCP Host and Join, compatibility, shared setup, ordered inputs, state checks, results and rematches for the player, development tool and replay tests. |
 | `scr_game` | `app/session/`, `race/`, `persistence/`, `input/`, `audio/`, Hall browser in `menus/` and `presentation/` | Session handoff, career storage, gameplay orchestration, snapshots, lap recording and Hall completion delivery |
 | `scr_host_ui` | `app/launcher/`, Windows launcher/display adapters | Setup, preferences, overlays, image scaling and fullscreen |
 | Windows host | `app/main.cpp`, `app/platform/windows/` | Window/event loop, keyboard, XInput and audio device lifetime |
@@ -122,7 +122,8 @@ both seats after every exchange with either a pipe relay or
 use the shared menu and [confirm the selected grid](components/computer-link.md#verify-stage-43)
 before any driving input. The [LAN race worker](../app/session/lan_race.cpp)
 checks both cars after each step before publishing the local view. A rematch
-reuses the connection and starts a fresh race after both players vote.
+reuses the connection and returns both players to track selection for a
+fresh review. Confirmed points accumulate per seat until leaving Single Race.
 The [network playability checks](components/computer-link.md#stage-45--network-playability)
 cover delay, shared recovery pauses, aborted races and diagnostic checksums.
 [LanPlayer](../app/session/lan_player.cpp) owns a private startup image for

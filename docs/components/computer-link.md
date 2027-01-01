@@ -90,18 +90,22 @@ The player still offers the existing local routes only.
 
 [SplitScreenSession](../../app/session/split_screen_session.cpp) handles local
 seats and builds a private exhibition from the validated
-payload on every start. Track, league and each seat's preset survive a rematch.
+payload on every start. Rematch reopens track selection. Track, league,
+driver names, presets and per-seat totals survive until leaving Single Race.
 Neither the saved championship nor career memory supplies racing state.
 The shared result reads the original outcome and points. There is no record
 submission, championship scoring or ghost capture.
 
 - [Windows input](../../app/platform/windows/drive_input.cpp) polls all four
-  XInput indices. Each fresh A or Enter press takes the next vacant seat.
+  XInput indices. Each fresh A or Enter press takes the highlighted vacant
+  seat, falling back to the remaining one.
   Two keyboard joins use disjoint fixed layouts. Other assignments use the
   bindings for each seat's preset. Ready and rematch require both seats and
   release. Device loss freezes the pair until an explicit replacement joins.
   The host Game menu and focus suspension stop the clock for both seats and
-  clear pending input. Back/View goes through the linked retirement gates.
+  clear pending input. Resume advances immediately and masks each held
+  action until its release, independently of the other driver. Back/View
+  goes through the linked retirement gates.
 - [SplitScreenRace](../../app/race/split_screen_race.cpp) completes both
   placement exchanges, then samples both input latches and advances a single
   120 ms clock. Each [RaceScene](../../app/race/race_scene.cpp) owns its own
@@ -141,7 +145,7 @@ input bounds and the RAM used as the checkpoint baseline are unchanged.
 | Route under Multiplayer | Behaviour |
 | --- | --- |
 | Turn Based | Continue, New Game and Browse Saved Games according to availability. An open game retains its championship, Practice and saved-game actions. |
-| Split Screen → Single Race | Choose a track, league and both presets, then assign local seats. Change setup returns to the same choices. A rematch repeats the fixture with new seat assignments. |
+| Split Screen → Single Race | Choose a track, league and both presets, then assign local seats. Rematch returns to track selection before new seat assignments. |
 | Computer Link - LAN | Host or join, then use the shared gameplay and setup screens. Both drivers review and confirm. |
 | Championship under simultaneous modes | Disabled until Stage 5. Use the same championship rules and save format for local and LAN sessions. |
 
@@ -271,7 +275,7 @@ Partial reads and writes share the operation's original deadline.
    A refusal carries a reason code. A disconnect or timeout ends the attempt.
    Each new pairing gets a new ID.
 
-Protocol 4 uses a 24-byte little-endian header with `SCRL`, protocol version,
+Protocol 5 uses a 24-byte little-endian header with `SCRL`, protocol version,
 message type, body length (four bytes each) and session ID (eight bytes).
 Each phase has an exact body size, at most 120 bytes. Bump the protocol
 for incompatible framing or message order, and the rules revision for
@@ -351,7 +355,7 @@ can confirm. A press queued against an older revision is discarded.
    revision and a checksum of the agreed state. The guest validates it and
    acknowledges the same values. Only then can the session expose
    `confirmedFixture()` or accept numbered race inputs. Both peers must
-   support protocol 4, including link pauses and final result receipt.
+   support protocol 5, including link pauses and cumulative result receipts.
 
 ### Try shared setup
 
@@ -369,7 +373,7 @@ spaces or hyphens on each PC.
 | --- | --- |
 | Host Enter | Choose Single Race, then open review. This leaves both players unready. |
 | Host arrows | Move between Track and League with up/down. Change the selection with left/right. |
-| C | Change your own controls on the setup or review screen. |
+| Left or Right on review | Change your own controls. C also works in setup and review. |
 | Enter on review | Mark yourself ready or withdraw your vote. |
 | Host Backspace | Return to editing or the previous page. |
 | Esc | Leave the connection. |
@@ -408,15 +412,16 @@ deadline to avoid a burst of catch-up physics.
 2. Both peers apply the ordered inputs and compare all five Stage 4.1
    checksums and the finish flag after **every exchange**. The next input
    and the new cockpit frame wait for agreement. A mismatch ends the session.
-3. The host sends a 48-byte result with revision, exchange count, match
-   checksum, exit, outcome, winner, fastest driver, points and damage.
+3. The host sends a 56-byte result with revision, exchange count, match
+   checksum, exit, outcome, winner, fastest driver, points, damage and
+   the two updated 32-bit totals. Both peers compute the totals independently.
    The guest checks it against its own result and echoes it. The host
    confirms once and waits for the guest's matching receipt before showing
    results. A dropped connection never counts as a retirement.
-4. Both peers compare numbered votes. Two votes repeat the start handshake
-   on a new revision using the same settings and starting grid. Both rebuild
-   the cars and clear old input, results and counters. Returning to setup
-   takes priority over a vote and clears both Ready flags.
+4. Both peers compare numbered votes. Two votes or a host edit reopen track
+   selection on a new revision. Both clear the old grid, inputs, results and
+   Ready flags. A fresh review and two Ready votes are required before Start.
+   Totals carry through edits and reset on leaving Single Race.
 
 ### Play a LAN race
 
@@ -561,7 +566,7 @@ The original opening's serial path stays unused. See the
   **Join Game** searches the selected network for two seconds. The guest
   explicitly chooses a candidate or types a host IP. Discovery never joins
   on its own. Back cancels a search, connection attempt or wait.
-- A worker owns the socket, protocol 4 session, private simulation and
+- A worker owns the socket, protocol 5 session, private simulation and
   120 ms clock. It publishes agreed setup revisions, the local cockpit,
   confirmed audio and results. The window keeps rendering from completed
   frames. Each driver uses the bindings for the agreed preset and their own
@@ -570,8 +575,11 @@ The original opening's serial path stays unused. See the
   worker exchanges holds. After a sustained stall each PC must resume.
   Disagreement or loss stops the session. Leave Race abandons the match.
   A deliberate retirement follows the original scoring rules. Both votes
-  start a fresh rematch. The host can instead reopen setup. Returning to the
+  or a host edit reopen track selection. Returning to the
   lobby or mode chooser leaves local careers, saved games and records alone.
+- The local picker copies unique names from valid or recovered careers.
+  Only the chosen display name crosses the link. No career state, identity
+  or device bindings enter the simulation or the score.
 
 #### Verify Stage 4.6
 

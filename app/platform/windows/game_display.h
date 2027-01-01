@@ -55,6 +55,7 @@ public:
     void paint(HDC,int width,int height,const std::vector<std::uint32_t>&,const NativeDisplayPreferences&);
     void paintSplit(HDC,int width,int height,const std::array<const std::vector<std::uint32_t>*,2>&,const NativeDisplayPreferences&);
     void overlay(HDC,int width,int height,const NativeDisplaySettings&,const std::wstring& error);
+    static std::optional<unsigned> overlayHit(int width,int height,const NativeDisplaySettings&,POINT);
     void fpsOverlay(HDC,int width,int height,double framesPerSecond);
     void ghostFeedback(HDC,int width,int height,const std::wstring&,bool warning);
 private:

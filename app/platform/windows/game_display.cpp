@@ -196,18 +196,46 @@ void WindowsGameDisplay::fpsOverlay(HDC dc,int width,int height,double framesPer
     TextOutW(dc,margin+padding,margin+padding,value.c_str(),int(value.size()));
     RestoreDC(dc,saved);DeleteObject(font);
 }
+namespace {
+// Paint and hit testing use the same scaled row rectangles on every page.
+struct OverlayLayout {
+    int rows,help,panelWidth,panelHeight,left,top;
+    double scale;
+    int px(int n)const{return int(std::lround(n*scale));}
+    OverlayLayout(int width,int height,const NativeDisplaySettings& settings){
+        const bool confirmation=settings.page()!=NativeDisplayPage::Pause;
+        rows=confirmation?166:settings.practiceGhostContext()?112:64;
+        help=confirmation?262:rows+int(settings.optionCount())*36+18;
+        const int baseHeight=confirmation?334:help+94;
+        scale=std::max(0.3,std::min({1.5,double(width)/800,double(height)/(baseHeight+24)}));
+        panelWidth=px(560);panelHeight=px(baseHeight);
+        left=(width-panelWidth)/2;top=(height-panelHeight)/2;
+    }
+    int label(unsigned n)const{return rows+int(n)*36;}
+    RECT row(unsigned n)const{
+        const auto y=label(n);
+        return {left+px(16),top+px(y-3),left+panelWidth-px(16),top+px(y+30)};
+    }
+};
+}
+std::optional<unsigned> WindowsGameDisplay::overlayHit(int width,int height,const NativeDisplaySettings& settings,POINT point){
+    if(!settings.optionCount()||width<=0||height<=0)return {};
+    const OverlayLayout layout(width,height,settings);
+    for(unsigned i=0;i<settings.optionCount();++i){
+        const auto row=layout.row(i);
+        if(PtInRect(&row,point))return i;
+    }
+    return {};
+}
 void WindowsGameDisplay::overlay(HDC dc,int width,int height,const NativeDisplaySettings& settings,const std::wstring& error){
     if(!settings.blocksGame())return;
     {Gdiplus::Graphics graphics(dc);Gdiplus::SolidBrush dim(Gdiplus::Color(176,0,0,0));graphics.FillRectangle(&dim,0,0,width,height);}
-    if(settings.page()==NativeDisplayPage::Settings)return; // Shared native editor draws over the dimmed game.
+    if(settings.page()==NativeDisplayPage::Settings)return;
     const bool clear=settings.page()==NativeDisplayPage::ClearGhostConfirmation;
     const bool confirmation=settings.page()==NativeDisplayPage::QuitConfirmation||clear;
-    const int rows=confirmation?166:settings.practiceGhostContext()?112:64;
-    const int help=confirmation?262:rows+int(settings.optionCount())*36+18;
-    const int baseHeight=confirmation?334:help+94;
-    const double scale=std::max(0.3,std::min({1.5,double(width)/800,double(height)/(baseHeight+24)}));
-    const auto px=[&](int n){return int(std::lround(n*scale));};
-    const int panelWidth=px(560),panelHeight=px(baseHeight),left=(width-panelWidth)/2,top=(height-panelHeight)/2;
+    const OverlayLayout layout(width,height,settings);
+    const auto px=[&](int n){return layout.px(n);};
+    const int left=layout.left,top=layout.top,panelWidth=layout.panelWidth,panelHeight=layout.panelHeight,help=layout.help;
     const auto fill=[&](RECT r,COLORREF colour){const auto brush=CreateSolidBrush(colour);FillRect(dc,&r,brush);DeleteObject(brush);};
     RECT panel{left,top,left+panelWidth,top+panelHeight};fill(panel,RGB(19,25,35));
     const auto border=CreateSolidBrush(RGB(78,103,130));FrameRect(dc,&panel,border);DeleteObject(border);
@@ -237,11 +265,10 @@ void WindowsGameDisplay::overlay(HDC dc,int width,int height,const NativeDisplay
         DrawTextW(dc,message,-1,&warning,DT_LEFT|DT_TOP|DT_WORDBREAK|DT_NOPREFIX);
     }
     for(unsigned n=0;n<settings.optionCount();++n){
-        const int y=rows+int(n)*36;
-        if(n==settings.selected())fill({left+px(16),top+px(y-3),left+panelWidth-px(16),top+px(y+30)},RGB(35,65,91));
-        text(28,y,confirmation?confirmActions[n]:actions[n],RGB(237,242,247));
+        if(n==settings.selected())fill(layout.row(n),RGB(35,65,91));
+        text(28,layout.label(n),confirmation?confirmActions[n]:actions[n],RGB(237,242,247));
     }
-    text(24,help,L"Arrows / D-pad: select",RGB(167,180,197));
+    text(24,help,L"Click an option or use the arrows / D-pad",RGB(167,180,197));
     text(24,help+25,confirmation?L"Enter / A: confirm    Esc / B: cancel":L"Enter / A: confirm    Esc / B: back",RGB(167,180,197));
     if(!confirmation)text(24,help+50,error.empty()?L"Esc / P / Start: resume    F11: fullscreen":error.c_str(),error.empty()?RGB(167,180,197):RGB(255,170,130));
     SelectObject(dc,old);DeleteObject(font);

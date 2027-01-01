@@ -35,7 +35,12 @@ void lobby(LanSession session,const NativeStartupData& game,const std::string& d
             if(!session.results()||session.results()->score.exit!=scr::RaceTransitionAction::quit||
                session.results()->score.winnerId!=11-round)throw std::runtime_error("Unexpected retirement result");
             std::cout<<"scored "<<session.setup().revision()<<" "<<unsigned(session.results()->score.winnerId)<<std::endl;
-            if(!round)session.stepResults(LanVote::rematch);
+            if(!round){
+                session.stepResults(LanVote::rematch);
+                if(session.setup().started()||session.setup().reviewing()||
+                   !session.stepSetup(fresh,session.seat()?LanCommand::idle:LanCommand::select)||
+                   !session.stepSetup(fresh,LanCommand::ready))throw std::runtime_error("Missing rematch review");
+            }
         }
     }
     if(check){

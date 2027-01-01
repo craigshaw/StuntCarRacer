@@ -344,24 +344,20 @@ void NativeDisplaySettings::navigate(unsigned controls){
     const unsigned count=optionCount();
     if(pressed&1)selected_=(selected_+count-1)%count;
     else if(pressed&2)selected_=(selected_+1)%count;
+    if(pressed&16)activate();
+}
+void NativeDisplaySettings::activate(){
     if(page_==NativeDisplayPage::Pause){
-        if(pressed&16){
-            if(selected_==0)back();
-            else if(selected_==1)openSettings(controls);
-            else if(canRestartPractice()&&selected_==2){action_=NativeDisplayAction::RestartPractice;page_=NativeDisplayPage::Closed;}
-            else if(canLeaveRace()&&selected_==2u+canRestartPractice()){action_=NativeDisplayAction::LeaveRace;page_=NativeDisplayPage::Closed;}
-            else if(clearGhost_&&selected_==count-2){page_=NativeDisplayPage::ClearGhostConfirmation;selected_=0;}
-            else{page_=NativeDisplayPage::QuitConfirmation;selected_=0;}
-        }
-        return;
-    }
-    if(page_==NativeDisplayPage::QuitConfirmation){
-        if(pressed&16){if(selected_==0)back();else{action_=NativeDisplayAction::Quit;page_=NativeDisplayPage::Closed;}}
-        return;
-    }
-    if(page_==NativeDisplayPage::ClearGhostConfirmation){
-        if(pressed&16){if(selected_==0)back();else{action_=NativeDisplayAction::ClearGhost;page_=NativeDisplayPage::Pause;selected_=0;}}
-        return;
+        if(selected_==0)back();
+        else if(selected_==1)openSettings(previous_);
+        else if(canRestartPractice()&&selected_==2){action_=NativeDisplayAction::RestartPractice;page_=NativeDisplayPage::Closed;}
+        else if(canLeaveRace()&&selected_==2u+canRestartPractice()){action_=NativeDisplayAction::LeaveRace;page_=NativeDisplayPage::Closed;}
+        else if(clearGhost_&&selected_==optionCount()-2){page_=NativeDisplayPage::ClearGhostConfirmation;selected_=0;}
+        else{page_=NativeDisplayPage::QuitConfirmation;selected_=0;}
+    }else if(page_==NativeDisplayPage::QuitConfirmation){
+        if(selected_==0)back();else{action_=NativeDisplayAction::Quit;page_=NativeDisplayPage::Closed;}
+    }else if(page_==NativeDisplayPage::ClearGhostConfirmation){
+        if(selected_==0)back();else{action_=NativeDisplayAction::ClearGhost;page_=NativeDisplayPage::Pause;selected_=0;}
     }
 }
 } // namespace scr::runtime

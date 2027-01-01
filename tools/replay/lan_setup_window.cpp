@@ -21,8 +21,8 @@ Command key(const LanSetup& setup,unsigned seat,WPARAM code){
     switch(code){
     case VK_UP:return Command::up;
     case VK_DOWN:return Command::down;
-    case VK_LEFT:return Command::left;
-    case VK_RIGHT:return Command::right;
+    case VK_LEFT:return setup.reviewing()?Command::preset:Command::left;
+    case VK_RIGHT:return setup.reviewing()?Command::preset:Command::right;
     case VK_BACK:return Command::back;
     case 'C':return Command::preset;
     case VK_RETURN:

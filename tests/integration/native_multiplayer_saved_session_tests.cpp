@@ -51,7 +51,18 @@ void create(NativeGameSession& game,unsigned count,unsigned division,unsigned le
     check(gameMenuShortcut('P',game.editingName(),false,false),"Game menu shortcut stayed disabled after title entry");
     if(!snapshots.empty())image(game,snapshots/L"configuration.ppm");
     for(unsigned n=0;n<division;++n){choose(game,0);press(game);}if(league){choose(game,1);press(game);}choose(game,2);press(game);
-    for(unsigned n=0;n<count;++n){check(game.enteringName(),"New game omitted roster name");text(game,"DRIVER"+std::to_string(n+1));key(game,0x0d,true);key(game,0x0d,false);ready(game);
+    for(unsigned n=0;n<count;++n){
+        check(game.enteringName(),"New game omitted roster name");
+        if(!n&&existing){
+            check(game.choosingRosterDriver(),"Saved driver unavailable in Turn Based");
+            const auto first=game.memory().begin()+0x1ecab+11*16;
+            game.update(0,input(8));game.update(0,{});
+            check(std::string(first,first+12)=="career      ","Profile did not populate the first driver's name");
+            game.update(0,input(4));game.update(0,{});
+            check(std::string(first,first+12)==std::string(12,' '),"Cannot return to manual name entry");
+            game.update(0,input(8));game.update(0,{});
+        }else text(game,"DRIVER"+std::to_string(n+1));
+        key(game,0x0d,true);key(game,0x0d,false);ready(game);
         if(n+1<count){choose(game,0);press(game);}else if(count<8){choose(game,1);press(game);}}
     check(game.openingPage()==NativeOpeningPage::LocalStandings&&(existing||!game.activeMultiplayer()),"Draft became active before roster confirmation");if(!snapshots.empty())image(game,snapshots/L"roster.ppm");if(!confirmRoster)return;press(game);
     check(game.multiplayerHome()&&game.activeMultiplayer()&&!game.hasSuspendedChampionship(),"Confirmed roster did not durably create a game home");

@@ -127,7 +127,9 @@ void exercise(LanSession session,const NativeStartupData& game,const fs::path& o
     blocked([&]{session.confirmExchange(race.race(),fresh);});
     if(seat)blocked([&]{session.stepResults(LanVote::edit);});
     session.stepResults(LanVote::rematch);
-    check(!session.results()&&setup.started(),"Two votes did not restart");
+    check(!session.results()&&!setup.started()&&!setup.reviewing()&&!setup.ready(0)&&!setup.ready(1)&&
+          menu.state().selected==0&&menu.fixture().track==5&&setup.totals()[0]==3,"Rematch missed track selection");
+    step(Cmd::select);step(Cmd::ready,Cmd::ready);
     blocked([&]{race.advance(session,{});});
     // Corrupt one peer's first placement input after host ordering. Both
     // must reject the live state before another input or a result can pass.

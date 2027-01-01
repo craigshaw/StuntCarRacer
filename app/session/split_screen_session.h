@@ -1,4 +1,5 @@
 #pragma once
+#include "menus/multiplayer_menu.h"
 #include "menus/native_menu_navigation.h"
 #include "presentation/native_menu_render.h"
 #include "race/split_screen_race.h"
@@ -21,12 +22,21 @@ struct SplitDevices {
     }
 };
 
-// One exhibition. Seat assignments are local to a start or rematch.
+// Names and totals follow the two seats across track changes. Device
+// assignments still belong to a single start.
+struct SplitSeries {
+    std::array<std::string,2> names{};
+    std::array<std::uint32_t,2> totals{};
+    std::string name(unsigned i)const{return names[i].empty()?"Player "+std::to_string(i+1):names[i];}
+};
 class SplitScreenSession {
 public:
-    enum class Phase { Ready, Racing, Reconnect, Results };
+    enum class Phase { Ready, Name, Racing, Reconnect, Results };
     enum class Action { None, Setup, Multiplayer };
-    explicit SplitScreenSession(const LinkedFixture& fixture):fixture_(fixture){}
+    explicit SplitScreenSession(const LinkedFixture& fixture,SplitSeries series={},std::vector<std::string> profiles={})
+        :fixture_(fixture),series_(std::move(series)),driver_(std::move(profiles)){}
+    const SplitSeries& series()const noexcept{return series_;}
+    bool editing()const noexcept{return phase_==Phase::Name;}
     Phase phase()const noexcept{return phase_;}
     const SplitScreenRace* race()const noexcept{return race_.get();}
     const LinkedFixture& fixture()const noexcept{return fixture_;}
@@ -42,12 +52,14 @@ private:
     static constexpr unsigned keyboard=4,empty=5;
     std::array<unsigned,2> devices_{empty,empty};
     const LinkedFixture fixture_;
+    SplitSeries series_;
+    DriverNameEditor driver_;
     Phase phase_{Phase::Ready};
     unsigned choice_{},previousJoin_{};
     bool waitRelease_{true};
+    std::array<LinkedInput,2> blockedInputs_{};
     std::unique_ptr<SplitScreenRace> race_;
     std::array<LinkedInput,2> controls(const SplitDevices&)const;
     bool neutral(const SplitDevices&)const;
-    void rematch();
 };
 } // namespace scr::runtime

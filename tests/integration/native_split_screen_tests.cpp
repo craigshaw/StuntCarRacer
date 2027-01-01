@@ -165,6 +165,14 @@ void session(const fs::path& pack,const fs::path& out,const NativeStartupData& f
     auto split=game->splitScreen();
     check(split&&split->phase()==Phase::Ready,"Missing seat selection");
     input.split.keys[13]=false;tick();image("ready.bmp");
+    press(8);
+    check(game->usingTextInput(),"Split driver editing did not open");
+    for(char c:std::string("FIRST DRIVER")){input.textChar=c;tick();}
+    input.textChar=0;press(16);
+    press(2);press(4);input.textChar='X';tick();input.textChar=0;back();press(1);
+    check(!game->usingTextInput()&&split->series().name(0)=="FIRST DRIVER"&&split->series().name(1)=="Player 2",
+          "Accepted or cancelled name changed the wrong seat");
+    image("named.bmp");
     auto& keys=input.split.keys;
     auto& pads=input.split.pads;
     auto join=[&](unsigned i){
@@ -196,14 +204,18 @@ void session(const fs::path& pack,const fs::path& out,const NativeStartupData& f
     }
     check(split->phase()==Phase::Results&&race.result()->winnerId==11,"Incorrect shared result");
     image("result.bmp");
+    const auto points=race.result()->points;
     keys.fill(false);pads={};tick();press(16);
-    check(!split->race()&&split->phase()==Phase::Ready,"Rematch reused the race");
+    check(on(Page::SingleRace)&&!game->menuState().selected,"Rematch bypassed track selection");
+    press(8);press(16);split=game->splitScreen();
+    check(split&&!split->race()&&split->fixture().track==1&&split->phase()==Phase::Ready&&
+          split->series().totals==points&&split->series().name(0)=="FIRST DRIVER","Rematch lost totals or names");
     join(1);check(!join(1).raceStarted&&join(3).raceStarted,"Duplicate pad took both seats");
     auto& rematch=split->race()->race();
     pads[1].buttons=4;pads[3].buttons=8;tick();
     game->releaseInput();input.split.blocked=true;tick(1);
-    input.split.blocked=false;tick(1);
-    pads[1].buttons=pads[3].buttons=0;tick(1);
+    input.split.blocked=false;tick();
+    pads[1].buttons=pads[3].buttons=0;tick();
     check(rematch.exchanges()==2,"Advanced during suspension or release");
     tick(gameplayTickSeconds);
     check(!rematch.seat(0).controls&&!rematch.seat(1).controls,"Stale controls after focus loss");
@@ -228,9 +240,15 @@ void session(const fs::path& pack,const fs::path& out,const NativeStartupData& f
     for(unsigned i=0;i<160;++i)tick(gameplayTickSeconds);
     check(rematch.seat(0).state.ram[0x1ca20]<initialFuel&&rematch.seat(1).state.ram[0x1ca20]==initialFuel,
           "Boost consumption crossed seats");
-    pads[0].buttons=0x20;tick(gameplayTickSeconds);
+    pads[0].buttons=0x20;
+    // On a different rematch track the car may still be recovering.
+    for(unsigned i=0;i<180&&game->splitRacing();++i)tick(gameplayTickSeconds);
     check(split->phase()==Phase::Results&&rematch.result()->winnerId==10,"Retirement did not use P1's new pad");
-    pads={};tick();press(16);join(4);check(join(4).raceStarted,"Shared keyboard rematch");
+    pads={};tick();tick();
+    for(unsigned i=0;i<2;++i)check(split->series().totals[i]==points[i]+rematch.result()->points[i],"Incorrect cumulative score");
+    image("totals.bmp");
+    press(16);press(16);split=game->splitScreen();
+    join(4);check(join(4).raceStarted,"Shared keyboard rematch");
     keys['W']=true;keys['A']=true;keys[40]=true;keys[39]=true;keys[17]=true;
     tick(gameplayTickSeconds);
     check(split->race()->race().seat(0).controls==5&&split->race()->race().seat(1).controls==26,"Shared keys leaked");
@@ -238,23 +256,65 @@ void session(const fs::path& pack,const fs::path& out,const NativeStartupData& f
     input={};tick();back();back();
     check(on(Page::Modes)&&game->menuState().selected==1&&!game->splitScreen()&&game->memory()==*original&&
           !game->activeMultiplayer()&&!game->activeCareer(),"Exhibition changed saved-game state");
-    // The result screen has two different exits in addition to Rematch.
+    // A new Single Race series has fresh names and totals.
     input.drivePreset=DriveControlPreset::Modern;
     press(16);press(16);
     check(on(Page::SingleRace)&&fixture.drivers[0].preset==DriveControlPreset::Modern&&
           fixture.drivers[1].preset==DriveControlPreset::Modern,"New setup ignored the preferred controls");
     press(8);
-    for(unsigned row:{1u,2u}){
-        press(16);join(0);check(join(1).raceStarted,"Result route did not start new race");
+    for(unsigned row:{0u,1u}){
+        press(16);
+        if(!row)check(game->splitScreen()->series().totals==std::array<std::uint32_t,2>{}&&
+                      game->splitScreen()->series().name(0)=="Player 1","New series kept previous results");
+        join(0);check(join(1).raceStarted,"Result route did not start new race");
         pads[0].buttons=0x20;
         for(unsigned i=0;i<180&&game->splitRacing();++i)tick(gameplayTickSeconds);
         check(game->splitScreen()&&game->splitScreen()->phase()==Phase::Results,"Result route missing after retirement");
         pads={};tick();press(0,1u<<row);press(16);
-        if(row==1)check(on(Page::SingleRace)&&fixture.track==1&&!game->splitScreen(),"Change setup lost the selected circuit");
+        if(!row)check(on(Page::SingleRace)&&fixture.track==1&&!game->splitScreen(),"Rematch lost the selected circuit");
         else check(on(Page::Modes)&&game->menuState().selected==1&&!game->splitScreen(),"Multiplayer missed the mode chooser");
     }
     press(0,8);press(16);
     check(game->openingActive()&&game->openingPage()==NativeOpeningPage::Mode,"Back did not return to player selection");
+}
+void mixedResume(const NativeStartupData& data){
+    LinkedFixture fixture{};
+    fixture.drivers[1].preset=DriveControlPreset::Modern;
+    SplitScreenSession session(fixture);
+    NativeGameInput held;
+    auto& keyboard=held.split.keys;
+    auto& pad=held.split.pads[0];
+    pad.connected=true;
+    auto tick=[&](double elapsed=0){
+        NativeGameUpdate update;
+        session.update(elapsed,held,{},data.payload,update);
+        return update.splitAudio.size();
+    };
+    tick();keyboard[13]=true;tick();keyboard[13]=false;tick();
+    pad.buttons=0x1000;tick();pad.buttons=0;tick();
+    check(session.phase()==SplitScreenSession::Phase::Racing,"Mixed device start");
+    const auto& race=session.race()->race();
+    for(unsigned attempt=0;attempt<10;++attempt){
+        const auto before=race.exchanges();
+        session.release();
+        held.split.blocked=true;tick(1);
+        keyboard['W']=true;pad.rightTrigger=255;pad.buttons=0x1020;
+        held.split.blocked=false;tick();
+        check(before==race.exchanges(),"Pause time advanced the clocks");
+        // Hold inputs across Resume for 5.4 seconds. A menu button or one
+        // driver's throttle must never keep both cars from advancing.
+        unsigned audio=0;
+        for(unsigned frame=0;frame<324;++frame){
+            if(frame==20)keyboard['W']=false;
+            if(frame==25)keyboard['W']=true;
+            audio+=unsigned(tick(1./60));
+        }
+        check(race.exchanges()==before+45&&audio==45,"Held controls froze both cars after Resume");
+        check(race.seat(0).controls==1&&!race.seat(1).controls,"Held menu input leaked or blocked the other seat");
+        pad.buttons=0;pad.rightTrigger=0;keyboard['W']=false;tick();
+        pad.rightTrigger=255;tick(gameplayTickSeconds);
+        check(race.seat(1).controls==1,"Trigger failed after release");
+    }
 }
 void playback(const NativeStartupData& game,const fs::path& out,const std::vector<LinkedInputs>& rows,unsigned track,
               const std::string& name,unsigned mode) {
@@ -303,6 +363,7 @@ void playback(const NativeStartupData& game,const fs::path& out,const std::vecto
 int main(int argc,char** argv)try {
     check(argc==5,"Expected pack, output, finish and wreck inputs");
     const auto game=startNativeGame(argv[1]);
+    mixedResume(game);
     const fs::path out=argv[2];
     const auto finish=scr::test::readLinkedInputs(argv[3],1614);
     auto audio=std::make_unique<SplitScreenRace>(*game.memory,game.payload,LinkedFixture{});

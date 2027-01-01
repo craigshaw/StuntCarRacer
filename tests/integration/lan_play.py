@@ -95,7 +95,7 @@ class Link:
             while not self.stopped.is_set():
                 header = read_exact(source, HEADER.size)
                 magic, version, kind, size, _ = HEADER.unpack(header)
-                check((magic, version) == (b"SCRL", 4) and size <= 120, "Unexpected frame")
+                check((magic, version) == (b"SCRL", 5) and size <= 120, "Unexpected frame")
                 body = read_exact(source, size)
                 if kind in (8, 14, 15):
                     n = int.from_bytes(body[4:8], "little")
@@ -217,6 +217,8 @@ def run(args, case):
                     wait(lambda: "|" not in title(p1) and "|" not in title(p2), "Missing results")
                     key(p1, 13)
                     key(p2, 13)
+                    for hwnd in (p1, p1, p2):
+                        key(hwnd, 13)
                     both("P Pause")
                     key(p1, ord("R"))
                     wait(lambda: "|" not in title(p1) and "|" not in title(p2), "Missing rematch result")

@@ -96,6 +96,8 @@ public:
     void suspendRace(unsigned held=0,NativeRaceMenu race=NativeRaceMenu::Competitive,NativeQuitContext context=NativeQuitContext::General);
     void back();
     void navigate(unsigned controls);
+    void pointAt(unsigned row){if(row<optionCount())selected_=row;}
+    void activate();
     // Commit the draft only after a successful atomic save.
     void applied();
     void releaseNavigation()noexcept{previous_=0;waitForRelease_=true;}

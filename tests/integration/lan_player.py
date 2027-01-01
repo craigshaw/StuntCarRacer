@@ -14,6 +14,25 @@ import time
 from lan_play import Link, check, key, paint_hidden, title, user, wait
 
 
+def click_resume(hwnd):
+    # Four rows on the competitive pause menu. First drag off the button,
+    # then click the same row to resume through the real window procedure.
+    user.GetClientRect.argtypes = [w.HWND, ct.POINTER(w.RECT)]
+    client = w.RECT()
+    check(user.GetClientRect(hwnd, ct.byref(client)), "No client area")
+    width, height = client.right, client.bottom
+    scale = max(.3, min(1.5, width / 800, height / 344))
+    y = (height - round(320 * scale)) // 2 + round(77 * scale)
+    point = (y << 16) | (width // 2)
+    for release in (0, point):
+        check(user.PostMessageW(hwnd, 0x200, 0, point), "Mouse hover failed")
+        check(user.PostMessageW(hwnd, 0x201, 1, point), "Mouse down failed")
+        check(user.PostMessageW(hwnd, 0x202, 0, release), "Mouse up failed")
+        if not release:
+            time.sleep(.2)
+            check("Paused" in title(hwnd), "Dragging off Resume activated it")
+
+
 def launch(stack, exe, data, pack):
     (data / "assets").mkdir(parents=True)
     shutil.copyfile(pack, data / "assets" / "stunt-car-racer.scr-assets")
@@ -87,19 +106,25 @@ def main():
         expect("Gameplay")
         key(host, enter)
         expect("Single Race")
-        key(guest, ord("C"))
         key(host, enter)
         expect("Review single race")
+        key(guest, left)
         key(guest, enter)
         expect("Review single race", "Ready")
         key(host, enter)
         expect("P1 Host", "P2 Guest")
         key(host, escape)
         expect("Paused", "Waiting for other driver")
-        key(host, escape)
+        click_resume(host)
         expect("P1 Host", "P2 Guest")
         key(guest, ord("R"))
         expect("Results")
+        key(host, enter)
+        key(guest, enter)
+        expect("Single Race")
+        key(host, left)
+        key(host, enter)
+        expect("Review single race")
         key(host, enter)
         key(guest, enter)
         expect("P1 Host", "P2 Guest")

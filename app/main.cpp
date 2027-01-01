@@ -142,6 +142,7 @@ private:
     std::wstring settingsError_;
     bool muted_{},focused_{true},suppressInput_{},freshGame_{},showFps_{},displayEditing_{};
     NativeDisplayAction pendingRaceAction_{NativeDisplayAction::None};
+    std::optional<unsigned> pressedRow_;
     bool closeFromMenu_{};
     PlayerDataLayout dataLayout_;
     HANDLE timer_{};
@@ -227,9 +228,23 @@ private:
         value.leaveRace=pendingRaceAction_==NativeDisplayAction::LeaveRace;
         value.restartPractice=pendingRaceAction_==NativeDisplayAction::RestartPractice;
         value.drivePreset=settings_.preferences().controls;
+        if(game_->editingMultiplayerText()){
+            if(suppressInput_)return value;
+            if((pressed>='0'&&pressed<='9')||(pressed>='A'&&pressed<='Z')||pressed==VK_SPACE||pressed==VK_BACK)
+                value.textChar=char(pressed);
+            else if(pressed>=VK_NUMPAD0&&pressed<=VK_NUMPAD9)value.textChar=char('0'+pressed-VK_NUMPAD0);
+            else if(pressed==VK_OEM_PERIOD||pressed==VK_DECIMAL)value.textChar='.';
+            else if(pressed==VK_OEM_MINUS||pressed==VK_SUBTRACT)value.textChar='-';
+            // Space and WASD are characters here. Accept with Enter or A.
+            const auto actions=padNavigation();
+            value.menu.controls=std::uint8_t((actions&28)|(keys_[VK_LEFT]?4:0)|(keys_[VK_RIGHT]?8:0)|(keys_[VK_RETURN]?16:0));
+            value.menu.back=keys_[VK_ESCAPE]||(actions&32);
+            return value;
+        }
         if(game_->splitScreenMode()){
             value.split=splitDevices_;
             value.split.keys=keys_;
+            for(unsigned k=0;k<blockedKeys_.size();++k)if(blockedKeys_[k])value.split.keys[k]=false;
             value.split.bindings=settings_.preferences().bindings;
             value.split.blocked=suppressInput_;
             if(!suppressInput_){
@@ -245,15 +260,6 @@ private:
         const auto& p=pad_.pad;
         value.menu.back=keys_[VK_ESCAPE]||(p.connected&&(p.buttons&0x2000));
         if(const auto* lan=game_->lanPlayer()){
-            if(lan->editing()){
-                if((pressed>='0'&&pressed<='9')||(pressed>='A'&&pressed<='Z')||pressed==VK_SPACE||pressed==VK_BACK)
-                    value.lanChar=char(pressed);
-                else if(pressed>=VK_NUMPAD0&&pressed<=VK_NUMPAD9)value.lanChar=char('0'+pressed-VK_NUMPAD0);
-                else if(pressed==VK_OEM_PERIOD||pressed==VK_DECIMAL)value.lanChar='.';
-                else if(pressed==VK_OEM_MINUS||pressed==VK_SUBTRACT)value.lanChar='-';
-                if(keys_[VK_RETURN]||(p.connected&&(p.buttons&0x1000)))value.menu.controls=16;
-                return value;
-            }
             value.lanPreset=keys_['C']||(p.connected&&(p.buttons&0x4000));
             value.lanEdit=keys_[VK_BACK]||(p.connected&&(p.buttons&0x8000));
             if(lan->racing()){
@@ -276,6 +282,8 @@ private:
             if(settings_.preferences().navigation==NativeMenuNavigation::Responsive)
                 value.menu.controls|=std::uint8_t((keys_[VK_UP]?1:0)|(keys_[VK_DOWN]?2:0)|(keys_[VK_LEFT]?4:0)|
                     (keys_[VK_RIGHT]?8:0)|(keys_[VK_RETURN]?16:0));
+            else if(game_->choosingRosterDriver())
+                value.menu.controls|=std::uint8_t((keys_[VK_LEFT]?4:0)|(keys_[VK_RIGHT]?8:0));
             value.quit=(p.connected&&(p.buttons&0x0020));return value;
         }
         value.driveControls=mapBoundDriveControls(keys_,p,settings_.preferences().activeBindings());
@@ -351,7 +359,8 @@ private:
         }
         if(pad_.disconnected){
             launcherView_.releaseNavigation();
-            if(inRace())settings_.suspendRace(navigation(),raceMenu(),quitContext());clearGameInput();
+            if(inRace()){settings_.suspendRace(navigation(),raceMenu(),quitContext());InvalidateRect(window,nullptr,FALSE);}
+            clearGameInput();
         }
         if(focused_&&displayEditing_){
             if(pad_.pausePressed){
@@ -370,7 +379,7 @@ private:
         if(!wasBlocked)update(window,elapsed);
         // Settings pause the game. The editor invalidates its own changes,
         // so idle controller polls need no game render or preview redraw.
-        if(!displayEditing_&&!IsIconic(window)){InvalidateRect(window,nullptr,FALSE);UpdateWindow(window);}
+        if(!settings_.blocksGame()&&!IsIconic(window)){InvalidateRect(window,nullptr,FALSE);UpdateWindow(window);}
         const auto now=std::chrono::steady_clock::now();const auto seconds=std::chrono::duration<double>(now-fpsStart_).count();
         if(seconds>=1){fps_=frames_/seconds;frames_=0;fpsStart_=now;
             std::wostringstream title;title<<L"Stunt Car Racer";
@@ -392,19 +401,24 @@ private:
     }
     bool inRace()const{return game_&&game_->page()==NativeMenuPage::Race&&!game_->transitioning();}
     bool responsiveMenu()const{return game_&&!inRace()&&settings_.preferences().navigation==NativeMenuNavigation::Responsive;}
-    unsigned navigation()const{
+    unsigned padNavigation()const{
         auto buttons=displayPadNavigation(pad_.pad);
         if(game_&&game_->splitScreenMode())for(const auto& p:splitDevices_.pads)buttons|=displayPadNavigation(p);
-        return buttons|(keys_[VK_UP]?1u:0u)|(keys_[VK_DOWN]?2u:0u)|
+        return buttons;
+    }
+    unsigned navigation()const{
+        return padNavigation()|(keys_[VK_UP]?1u:0u)|(keys_[VK_DOWN]?2u:0u)|
             (keys_[VK_LEFT]?4u:0u)|(keys_[VK_RIGHT]?8u:0u)|((keys_[VK_RETURN]||keys_[VK_SPACE])?16u:0u)|(keys_[VK_ESCAPE]?32u:0u);
     }
     void clearGameInput(){
+        if(pressedRow_){pressedRow_.reset();ReleaseCapture();}
         const auto held=navigation();
         for(unsigned n=0;n<keys_.size();++n)blockedKeys_[n]=blockedKeys_[n]||keys_[n];
         keys_.fill(false);rawKeys_.clear();
         if(game_)game_->releaseInput({std::uint8_t(held&31),0,bool(held&32)});
         if(game_&&(!focused_||settings_.blocksGame()))game_->suspendLan();
-        suppressInput_=!responsiveMenu();
+        // Split driving gates held keys and pad actions individually.
+        suppressInput_=!responsiveMenu()&&!(game_&&game_->splitRacing());
         if(audio_)audio_->setPlaying(false);
     }
     void syncDisplay(HWND window,bool applied=false){
@@ -435,12 +449,13 @@ private:
         const bool saved=saveDisplayPreferences(settingsFile_,settings_.preferences(),launcher_.paths().managedSettings);
         settingsError_=saved?L"":L"Settings could not be saved. Apply to retry.";return saved;
     }
-    void navigateOverlay(HWND window){
+    void navigateOverlay(HWND window,bool click=false){
         syncGhostMenu();
         const auto before=settings_.page();
-        settings_.navigate(navigation());
-        if(settings_.page()!=before)clearGameInput();
-        syncDisplay(window);
+        const auto selected=settings_.selected();
+        if(click)settings_.activate();else settings_.navigate(navigation());
+        if(settings_.page()!=before){clearGameInput();syncDisplay(window);}
+        else if(selected!=settings_.selected())InvalidateRect(window,nullptr,FALSE);
         const auto action=settings_.takeAction();
         if(action==NativeDisplayAction::LeaveRace||action==NativeDisplayAction::RestartPractice)pendingRaceAction_=action;
         else if(action==NativeDisplayAction::Quit)closeApplication(window);
@@ -510,10 +525,31 @@ private:
             if(!game_||displayEditing_)return reinterpret_cast<LRESULT>(launcherView_.controlColour(reinterpret_cast<HDC>(key)));break;
         case WindowsLauncher::navigationMessage:
             if(!game_||displayEditing_)launcherAction(window,launcherView_.navigate(unsigned(key),launcher_));return 0;
-        case WM_LBUTTONDOWN:launcherView_.cancelCapture();return 0;
+        case WM_CAPTURECHANGED:pressedRow_.reset();break;
+        case WM_MOUSEMOVE:case WM_LBUTTONDOWN:case WM_LBUTTONUP:{
+            if(kind==WM_LBUTTONDOWN)launcherView_.cancelCapture();
+            if(!game_||!focused_||!settings_.optionCount())break;
+            RECT client{};GetClientRect(window,&client);
+            const auto hit=display_.overlayHit(client.right,client.bottom,settings_,
+                {short(LOWORD(data)),short(HIWORD(data))});
+            if(hit&&settings_.selected()!=*hit){
+                settings_.pointAt(*hit);
+                InvalidateRect(window,nullptr,FALSE);
+            }
+            if(kind==WM_LBUTTONDOWN&&hit){
+                pressedRow_=hit;
+                SetCapture(window);
+            }else if(kind==WM_LBUTTONUP){
+                const bool activate=hit&&pressedRow_==hit;
+                pressedRow_.reset();
+                if(GetCapture()==window)ReleaseCapture();
+                if(activate)navigateOverlay(window,true);
+            }
+            return 0;
+        }
         case WM_ACTIVATEAPP:
             focused_=key!=0;
-            if(!focused_){if(inRace())settings_.suspendRace(0,raceMenu(),quitContext());clearGameInput();blockedKeys_.fill(false);settings_.releaseNavigation();launcherView_.releaseNavigation();}
+            if(!focused_){if(inRace())settings_.suspendRace(0,raceMenu(),quitContext());clearGameInput();blockedKeys_.fill(false);settings_.releaseNavigation();launcherView_.releaseNavigation();InvalidateRect(window,nullptr,FALSE);}
             else if(responsiveMenu()||(game_&&game_->splitRacing()))for(unsigned n=0;n<blockedKeys_.size();++n)blockedKeys_[n]=(GetAsyncKeyState(int(n))&0x8000)!=0;
             return 0;
         case WM_SYSKEYDOWN:
@@ -541,7 +577,7 @@ private:
                 return 0;
             }
             if(settings_.blocksGame()&&(data&0x40000000))return 0;
-            if(responsiveMenu()&&key<blockedKeys_.size()&&blockedKeys_[key])return 0;
+            if((responsiveMenu()||game_->splitRacing())&&key<blockedKeys_.size()&&blockedKeys_[key])return 0;
             if(key<keys_.size())keys_[key]=true;
             if(settings_.blocksGame()){
                 if(!(data&0x40000000)){

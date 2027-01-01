@@ -335,6 +335,29 @@ void navigation(){
     settings.navigate(0);settings.navigate(16);require(!settings.blocksGame(),"Fresh fire could not resume after focus loss");
 }
 void gameMenu(){
+    {
+        NativeDisplaySettings mouse;
+        mouse.pause();
+        const auto hit=[&](int x,int y){return WindowsGameDisplay::overlayHit(800,500,mouse,{x,y});};
+        require(!hit(30,180)&&!hit(400,100)&&hit(400,170)==0&&hit(400,206)==1&&hit(400,242)==2&&
+                hit(400,278)==3,"Competitive menu hit regions");
+        mouse.pointAt(*hit(400,278));mouse.activate();
+        require(mouse.page()==NativeDisplayPage::QuitConfirmation&&hit(400,260)==0&&hit(400,296)==1,
+                "Confirmation click regions");
+        mouse.pointAt(0);mouse.activate();
+        require(mouse.page()==NativeDisplayPage::Pause&&mouse.takeAction()==NativeDisplayAction::None,"Cancel click");
+        mouse.pointAt(1);mouse.activate();
+        require(mouse.page()==NativeDisplayPage::Settings&&!hit(400,170),"Settings leaked clicks");
+        mouse.back();mouse.pointAt(2);mouse.activate();
+        require(mouse.takeAction()==NativeDisplayAction::LeaveRace&&!mouse.blocksGame(),"Leave Race click");
+        mouse.openGameMenu(NativeRaceMenu::Practice);
+        mouse.setPracticeGhostContext(true,L"45.00",true);
+        require(WindowsGameDisplay::overlayHit(1200,750,mouse,{600,465})==4,"Scaled Practice row");
+        mouse.pointAt(4);mouse.activate();
+        require(mouse.page()==NativeDisplayPage::ClearGhostConfirmation,"Mouse clear skipped confirmation");
+        mouse.pointAt(0);mouse.activate();mouse.pointAt(0);mouse.activate();
+        require(!mouse.blocksGame()&&mouse.takeAction()==NativeDisplayAction::None,"Mouse resume after cancel");
+    }
     require(gameMenuShortcut(VK_ESCAPE,false,true,false)&&gameMenuShortcut(VK_ESCAPE,false,false,true),"Esc did not open the Game menu in a race or at the mode chooser");
     require(!gameMenuShortcut(VK_ESCAPE,false,false,false)&&!gameMenuShortcut(VK_ESCAPE,true,false,false),"Esc intercepted Back in a nested menu or name editor");
     require(gameMenuShortcut('P',false,false,false)&&gameMenuShortcut('P',false,true,false)&&!gameMenuShortcut('P',true,false,false),"P shortcut interfered with name entry or stopped opening the Game menu");

@@ -55,7 +55,7 @@ def outcome(child, error=None, setup=False):
         return
     if setup:
         check("confirmed 3 0 0 Alpha / Bravo" in output, f"Unexpected fixture: {output}")
-        expected = "confirmed 3 0 0 Alpha / Bravo\nscored 3 11\nscored 4 10"
+        expected = "confirmed 3 0 0 Alpha / Bravo\nscored 3 11\nscored 5 10"
         check(expected in output, f"Unexpected result or rematch: {output}")
         output = output.replace(expected, "")
     fields = output.split()
@@ -82,8 +82,8 @@ def discovery(args):
                                   creationflags=subprocess.CREATE_NO_WINDOW) as find:
                 # Malformed, obsolete and zero-port adverts must be ignored.
                 for _ in range(5):
-                    for packet in (b"SCRL", struct.pack("!4sIH", b"SCRL", 3, 1234),
-                                   struct.pack("!4sIH", b"SCRL", 4, 0), bytes(11)):
+                    for packet in (b"SCRL", struct.pack("!4sIH", b"SCRL", 4, 1234),
+                                   struct.pack("!4sIH", b"SCRL", 5, 0), bytes(11)):
                         udp.sendto(packet, (ADDRESS, 28601))
                     time.sleep(.05)
                 output, _ = find.communicate(timeout=5)
@@ -105,7 +105,7 @@ def read_exact(stream, size):
 def frame(stream, expected):
     header = read_exact(stream, HEADER.size)
     magic, version, kind, length, session = HEADER.unpack(header)
-    check((magic, version, kind) == (b"SCRL", 4, expected) and length <= 120, f"Bad frame {kind}")
+    check((magic, version, kind) == (b"SCRL", 5, expected) and length <= 120, f"Bad frame {kind}")
     return header + read_exact(stream, length)
 
 
@@ -213,8 +213,8 @@ def race_mismatch(args, fault, error):
             if struct.unpack_from("<I", local, HEADER.size + 48)[0]:
                 break
         result = frame(server, 16)
-        if fault == "score":
-            result[HEADER.size + 32] ^= 1
+        if fault in ("score", "total"):
+            result[HEADER.size + (32 if fault == "score" else 48)] ^= 1
             return refuse(guest, result, 0)
         guest.sendall(result)
         ack = frame(guest, 17)
@@ -238,6 +238,8 @@ def race_mismatch(args, fault, error):
         server.sendall(vote)
         both(20)
         both(11)
+        for kind in (10, 11, 10, 11):
+            both(kind)
         guest.sendall(frame(server, 12))
         server.sendall(frame(guest, 13))
         frame(guest, 8)
@@ -305,7 +307,7 @@ def main():
         ("duplicate input", "Invalid numbered input"), ("wrong seat", "Invalid numbered input"),
         ("altered echo", "Invalid numbered input"), ("checkpoint", "Race state differs"),
         ("score", "Race result differs"), ("acknowledgement", "Race result differs"),
-        ("commit", "Race result differs"),
+        ("commit", "Race result differs"), ("total", "Race result differs"),
         ("duplicate result", "Invalid LAN frame"), ("stale vote", "Invalid or stale rematch vote"),
         ("previous race", "Invalid numbered input"),
     ]:

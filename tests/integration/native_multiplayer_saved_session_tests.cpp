@@ -27,17 +27,24 @@ void text(NativeGameSession& game,const std::string& text){ready(game);for(unsig
 std::unique_ptr<NativeGameSession> open(const fs::path& pack,const fs::path& root,NativeMenuNavigation navigation){
     const auto layout=playerDataLayout(root);auto game=std::make_unique<NativeGameSession>(pack,fs::path{},NativeGameStart::OriginalOpening,root/L"saves/legacy.scr-save");game->enableCareers(root,layout.originalHall,layout.enhancedHall,{});game->enableMultiplayerGames();game->setNavigation(navigation);ready(*game);return game;
 }
-void selectMode(NativeGameSession& game){
+void openModes(NativeGameSession& game){
+    check(game.menuState().count==1&&!game.menuState().disabledRows,"Player chooser must only show Single and Multi Player");
     choose(game,1);
-    for(unsigned frame=0;frame<120&&!game.multiplayerSelection();++frame)game.update(1.0/60,input(16));
-    check(game.multiplayerSelection(),"Multiplayer mode did not open saved-game selection");
+    for(unsigned frame=0;frame<120&&!game.multiplayerMenu();++frame)game.update(1.0/60,input(16));
     game.update(1.0/60,input(16));
-    check(game.multiplayerSelection(),"Held mode confirmation also chose a saved-game action");
+    check(game.multiplayerMenu()&&game.multiplayerMenu()->page()==MultiplayerMenu::Page::Modes&&game.menuState().selected==0,
+          "Held confirmation bypassed multiplayer modes");
+    ready(game);
+}
+void selectMode(NativeGameSession& game){
+    openModes(game);
+    game.update(0,input(16));game.update(.25,input(16));
+    check(game.multiplayerSelection(),"Held Turn Based confirmation also chose a saved-game action");
     ready(game);
 }
 void image(NativeGameSession&,const fs::path&);
 void create(NativeGameSession& game,unsigned count,unsigned division,unsigned league,bool confirmRoster=true,bool existing=false,const fs::path& snapshots={}){
-    selectMode(game);check(game.menuState().count==(existing?3u:1u),"Multiplayer selection exposed the wrong saved-game actions");if(existing)choose(game,1);press(game);check(game.usingTextInput()&&!game.enteringName(),"New game did not request its independent title");
+    selectMode(game);check(game.menuState().count==(existing?2u:0u),"Turn Based exposed the wrong saved-game actions");if(existing)choose(game,1);press(game);check(game.usingTextInput()&&!game.enteringName(),"New game did not request its independent title");
     if(!snapshots.empty())image(game,snapshots/L"title.ppm");
     check(!gameMenuShortcut('P',game.editingName(),false,false),"Game menu intercepted P during title entry");
     text(game,"GRAND PRIX");press(game);check(game.menuState().count==3,"New game omitted configuration");
@@ -51,13 +58,46 @@ void create(NativeGameSession& game,unsigned count,unsigned division,unsigned le
     check(game.activeMultiplayer()->name=="grand prix","Typed title lost a character");
     check(game.activeMultiplayer()->players==count&&game.memory()[0x1c9ce]==division&&game.memory()[0x1c9d0]==league,"Saved-game setup lost unrestricted division/league/roster");++setups;
 }
-void continueLast(NativeGameSession& game){selectMode(game);check(game.menuState().count==3,"Saved game did not expose Continue/New/Browse");press(game);check(game.multiplayerHome(),"Continue bypassed the saved-game home");}
+void continueLast(NativeGameSession& game){selectMode(game);check(game.menuState().count==2,"Saved game did not expose Continue/New/Browse");press(game);check(game.multiplayerHome(),"Continue bypassed the saved-game home");}
 MultiplayerBytes fileBytes(const fs::path& file){std::ifstream input(file,std::ios::binary);return {std::istreambuf_iterator<char>(input),{}};}
 std::map<fs::path,MultiplayerBytes> files(const fs::path& root){std::map<fs::path,MultiplayerBytes> result;if(fs::exists(root))for(const auto& entry:fs::recursive_directory_iterator(root))if(entry.is_regular_file())result[entry.path().lexically_relative(root)]=fileBytes(entry.path());return result;}
 void image(NativeGameSession& game,const fs::path& path){fs::create_directories(path.parent_path());std::ofstream file(path,std::ios::binary);file<<"P6\n320 200\n255\n";for(auto colour:game.render())for(unsigned shift:{16u,8u,0u})file.put(char(colour>>shift));check(bool(file),"Cannot capture saved-game menu");}
 std::unique_ptr<NativeMemory> baseline(const fs::path& pack){auto data=startNativeGame(pack);initializeNativeOpeningSession(*data.memory);NativeOpeningFlow opening(*data.memory);return std::move(data.memory);}
 std::vector<SavedGameEntry> entries(const fs::path& pack,const fs::path& root){const auto base=baseline(pack);NativeCareerStore actor(root);NativeMultiplayerStore games(actor,*base);return games.list();}
 std::vector<std::uint8_t> progression(const NativeMemory& m){std::vector<std::uint8_t> value(m.begin()+0x1c9c2,m.begin()+0x1ca42);value.insert(value.end(),m.begin()+0x625a2,m.begin()+0x625a7);value.insert(value.end(),m.begin()+0x636b8,m.begin()+0x636bc);return value;}
+// Leave a suspended championship in memory, play a real split race, and
+// compare the entire save tree before Continue updates its last-played time.
+void splitDetour(NativeGameSession& game,const fs::path& folder){
+    check(game.multiplayerHome()&&game.hasSuspendedChampionship(),"Expected suspended game");
+    const auto memory=std::make_unique<NativeMemory>(game.memory());
+    const auto key=game.activeMultiplayer()->key();
+    back(game);check(game.multiplayerSelection(),"Back missed Turn Based");
+    back(game);check(game.multiplayerMenu()&&game.multiplayerMenu()->page()==MultiplayerMenu::Page::Modes,"Back missed modes");
+    const auto saves=files(folder/L"multiplayer");
+    const auto preferences=fileBytes(folder/L"settings.ini");
+    choose(game,1);press(game);press(game);
+    check(game.multiplayerMenu()&&game.multiplayerMenu()->page()==MultiplayerMenu::Page::SingleRace,
+          "Split Screen did not reach shared setup");
+    press(game);
+    NativeGameInput join;join.split.keys[13]=true;
+    for(unsigned i=0;i<2;++i){game.update(0,join);game.update(0,{});}
+    check(game.splitRacing(),"Shared keyboard did not start");
+    NativeGameInput drive;drive.split.keys['W']=drive.split.keys[38]=true;
+    for(unsigned n=0;n<12;++n)game.update(.12,drive);
+    for(unsigned i=0;i<2;++i)(void)game.render(true,false,NativeView::Widescreen,i);
+    NativeGameInput leave;leave.leaveRace=true;
+    check(game.update(0,leave).raceExited,"Split Screen did not exit");
+    back(game);back(game);
+    check(game.multiplayerMenu()&&game.multiplayerMenu()->page()==MultiplayerMenu::Page::Modes&&
+          game.activeMultiplayer()&&game.activeMultiplayer()->key()==key&&game.memory()==*memory,
+          "Split Screen changed the suspended championship");
+    choose(game,0);press(game);
+    check(game.multiplayerSelection()&&game.flushRecords()&&files(folder/L"multiplayer")==saves&&
+          fileBytes(folder/L"settings.ini")==preferences,"Mode switching changed a save, recovery copy or preference");
+    press(game);
+    check(game.multiplayerHome()&&game.hasSuspendedChampionship()&&game.memory()==*memory,
+          "Turn Based did not restore the suspended championship");
+}
 void matrix(const fs::path& pack,const fs::path& root){
     for(auto navigation:{NativeMenuNavigation::Responsive,NativeMenuNavigation::Original})for(unsigned count:{2u,8u})for(unsigned division=0;division<4;++division)for(unsigned league:{0u,11u}){
         const auto folder=root/(std::to_string(unsigned(navigation))+"-"+std::to_string(count)+"-"+std::to_string(division)+"-"+std::to_string(league));auto game=open(pack,folder,navigation);create(*game,count,division,league,true,false,count==2&&division==0&&!league?folder:fs::path{});
@@ -65,9 +105,42 @@ void matrix(const fs::path& pack,const fs::path& root){
         const auto memory=std::make_unique<NativeMemory>(game->memory());back(*game);check(game->multiplayerHome()&&game->hasSuspendedChampionship()&&game->memory()==*memory,"Back advanced the prepared competition");
         const auto first=game->render();check(game->render()==first&&game->memory()==*memory,"Saved-game home rendering changed native memory");check(game->requestClose(),"Matrix game did not drain before close");game.reset();
         game=open(pack,folder,navigation);continueLast(*game);check(game->activeMultiplayer()->id==id&&game->memory()==*memory&&game->hasSuspendedChampionship(),"Reopen changed configuration, native bytes or RNG");
+        if(count==8&&division==3&&league)splitDetour(*game,folder);
         game->update(0,input(16));for(unsigned n=0;n<4;++n)game->update(.25,input(16));check(game->page()==NativeMenuPage::Matchup,"Held Resume acknowledged the next matchup");game->update(0,{});++resumes;
         check(game->requestClose(),"Resumed matrix game did not close");
     }
+}
+// Optional comparison against the matrix directory from an earlier build.
+// Always resume on a copy, never in the supplied baseline.
+void previousBuild(const fs::path& pack,const fs::path& root,const fs::path& source){
+    check(!fs::exists(root),"Compatibility output must be a new directory");
+    const auto base=baseline(pack);
+    for(auto navigation:{NativeMenuNavigation::Responsive,NativeMenuNavigation::Original})
+    for(unsigned count:{2u,8u})for(unsigned division=0;division<4;++division)for(unsigned league:{0u,11u}){
+        const auto name=std::to_string(unsigned(navigation))+"-"+std::to_string(count)+"-"+std::to_string(division)+"-"+std::to_string(league);
+        const auto folder=root/name;
+        fs::create_directories(folder);
+        fs::copy(source/name/L"multiplayer",folder/L"multiplayer",fs::copy_options::recursive);
+        fs::copy_file(source/name/L"settings.ini",folder/L"settings.ini");
+        const auto selection=loadPlayerSelections(folder/L"settings.ini").multiplayer;
+        const auto path=folder/L"multiplayer"/selection/L"game.scr-multiplayer";
+        const auto saved=decodeNativeMultiplayerSave(*base,fileBytes(path));
+        const auto expected=decodeNativeMultiplayerCheckpoint(*base,saved.checkpoint);
+        auto game=open(pack,folder,navigation);
+        continueLast(*game);
+        check(game->activeMultiplayer()->id==saved.info.id&&game->activeMultiplayer()->players==count&&
+              game->memory()==*expected.memory,"Earlier build's saved game changed on Continue");
+        splitDetour(*game,folder);
+        press(*game);
+        check(game->page()==NativeMenuPage::Matchup&&game->memory()==*expected.memory,
+              "Earlier build's prepared matchup changed on Resume");
+        check(game->requestClose(),"Earlier build's game failed to close");
+        game.reset();
+        check(decodeNativeMultiplayerSave(*base,fileBytes(path)).checkpoint==saved.checkpoint,
+              "Resaving changed the earlier build's checkpoint");
+        ++resumes;
+    }
+    std::cout<<resumes<<" prior saves resumed, unchanged checkpoints after mode switching and close\n";
 }
 void liveFlow(const fs::path& pack,const fs::path& root,NativeMenuNavigation navigation){
     fs::create_directories(root/L"saves");{std::ofstream file(root/L"saves/legacy.scr-save",std::ios::binary);file<<"legacy is not a native game";}const auto legacy=fileBytes(root/L"saves/legacy.scr-save");
@@ -134,7 +207,7 @@ void failures(const fs::path& pack,const fs::path& root,NativeMenuNavigation nav
         check(game->multiplayerSelection()&&!game->activeMultiplayer()&&fileBytes(head)==good,"Leave unsaved retained discarded RAM or changed the disk checkpoint");fs::remove(head.wstring()+L".tmp");press(*game);check(game->multiplayerHome()&&progression(game->memory())==state,"Continue after Leave unsaved restored discarded progress");check(game->requestClose(),"Discard fixture did not close");++failureCases;}
 }
 void browse(NativeGameSession& game,unsigned row){
-    if(game.multiplayerHome()){choose(game,2);press(game);}check(game.multiplayerSelection(),"Browse helper requires saved-game selection");choose(game,game.menuState().count-1);press(game);
+    if(game.multiplayerHome()){choose(game,2);press(game);}check(game.multiplayerSelection(),"Browse helper requires saved-game selection");choose(game,game.menuState().count);press(game);
     for(unsigned n=0;n<8;++n){game.update(0,input(1));game.update(0,{});}
     for(unsigned n=0;n<row;++n){game.update(0,input(2));game.update(0,{});}
 }
@@ -142,7 +215,7 @@ void copiedFolders(const fs::path& pack,const fs::path& root,NativeMenuNavigatio
     auto game=open(pack,root,navigation);create(*game,2,1,11);press(*game);const auto id=game->activeMultiplayer()->id;back(*game);check(game->requestClose(),"Copy fixture did not close");game.reset();
     const auto original=entries(pack,root).front();const auto originalFiles=files(original.folder);const auto incoming=root/L"multiplayer/incoming";fs::copy(original.folder,incoming,fs::copy_options::recursive);
     auto save=decodeNativeMultiplayerSave(*baseline(pack),fileBytes(incoming/L"game.scr-multiplayer"));auto c=decodeNativeMultiplayerCheckpoint(*baseline(pack),save.checkpoint);(*c.memory)[0x1ca36+11]=3;save.info.lastPlayed=0;save.checkpoint=encodeNativeMultiplayerCheckpoint(*baseline(pack),c);std::string error;check(career_files::atomicWrite(incoming/L"game.scr-multiplayer",encodeNativeMultiplayerSave(*baseline(pack),save),error),"Cannot seed divergent copy");
-    const auto before=files(root/L"multiplayer");game=open(pack,root,navigation);selectMode(*game);check(game->menuState().count==3,"Copied folder hid Continue");browse(*game,1);image(*game,root/L"copied-folders.ppm");check(before==files(root/L"multiplayer"),"Discovery rewrote copied games");press(*game);
+    const auto before=files(root/L"multiplayer");game=open(pack,root,navigation);selectMode(*game);check(game->menuState().count==2,"Copied folder hid Continue");browse(*game,1);image(*game,root/L"copied-folders.ppm");check(before==files(root/L"multiplayer"),"Discovery rewrote copied games");press(*game);
     check(game->multiplayerHome()&&game->activeMultiplayer()->id==id&&game->activeMultiplayer()->folder==incoming&&game->memory()[0x1ca36+11]==3,"Chooser did not directly open the selected copy");image(*game,root/L"copied-game-home.ppm");press(*game);check(game->page()==NativeMenuPage::Matchup,"Copied game lost Resume");check(game->requestClose()&&files(original.folder)==originalFiles,"Saving a copy changed its sibling");game.reset();
     game=open(pack,root,navigation);continueLast(*game);check(game->activeMultiplayer()->folder==incoming,"Continue selected the wrong matching internal ID");check(game->requestClose(),"Copied game did not close");++copyCases;
 }
@@ -150,7 +223,7 @@ void reopenReport(std::unique_ptr<NativeGameSession>& game,const fs::path& pack,
     const auto page=game->page();const auto state=progression(game->memory());back(*game);check(game->requestClose(),"Boundary did not drain");game.reset();game=open(pack,root,navigation);continueLast(*game);check(progression(game->memory())==state,"Report reopen changed accumulated progress/RNG");press(*game);check(game->page()==page,"Resume acknowledged a pending boundary");++reports;
 }
 void independentGames(const fs::path& pack,const fs::path& root,NativeMenuNavigation navigation){
-    auto game=open(pack,root,navigation);create(*game,2,3,11);const auto first=game->activeMultiplayer()->id;press(*game);const auto state=progression(game->memory());back(*game);back(*game);back(*game);
+    auto game=open(pack,root,navigation);create(*game,2,3,11);const auto first=game->activeMultiplayer()->id;press(*game);const auto state=progression(game->memory());back(*game);back(*game);back(*game);back(*game);
     choose(*game,0);press(*game);press(*game);text(*game,"CAREER");press(*game);press(*game);check(game->activeCareer()&&!game->activeMultiplayer(),"Creating a career retained multiplayer ownership");choose(*game,2);press(*game);back(*game);back(*game);check(game->careerHome(),"Mixed career did not return home");check(game->requestClose(),"Mixed career did not close");game.reset();
     const auto careers=files(root/L"careers");
     game=open(pack,root,navigation);create(*game,8,1,0,true,true);const auto second=game->activeMultiplayer()->id;press(*game);back(*game);check(second!=first&&game->requestClose(),"Second named game reused the first identity");game.reset();
@@ -165,7 +238,7 @@ void finishAndChampionships(const fs::path& pack,const fs::path& root,NativeMenu
     const auto entry=entries(pack,root).front();const auto head=entry.folder/L"game.scr-multiplayer";auto saved=decodeNativeMultiplayerSave(*base,fileBytes(head));auto finish=decodeNativeMultiplayerCheckpoint(*base,saved.checkpoint);check(finish.finishPending,"Autosave omitted pending finish");
     // A controlled display fixture adds notices without inventing live Hall attempts.
     finish.enhancedRecordNotice=EnhancedRecordNotice{{EnhancedRecordLine{"DRIVER1",123457}},{EnhancedRecordLine{"DRIVER2",234567}}};saved.checkpoint=encodeNativeMultiplayerCheckpoint(*base,finish);std::string error;check(career_files::atomicWrite(head,encodeNativeMultiplayerSave(*base,saved),error),"Cannot seed record notice");
-    const auto committed=progression(*finish.memory);game=open(pack,root,navigation);continueLast(*game);check(progression(game->memory())==committed,"Continue rescored the stored finish");back(*game);back(*game);check(game->openingActive()&&game->openingPage()==NativeOpeningPage::Mode,"Pending finish leaked through the mode chooser");continueLast(*game);press(*game);check(game->raceEnded(),"Resume lost the pending finish");
+    const auto committed=progression(*finish.memory);game=open(pack,root,navigation);continueLast(*game);check(progression(game->memory())==committed,"Continue rescored the stored finish");back(*game);back(*game);back(*game);check(game->openingActive()&&game->openingPage()==NativeOpeningPage::Mode,"Pending finish leaked through the mode chooser");continueLast(*game);press(*game);check(game->raceEnded(),"Resume lost the pending finish");
     game->setTimingCategory(TimingCategory::Enhanced);image(*game,root/L"finish-restored.ppm");press(*game);check(game->page()==NativeMenuPage::Results&&progression(game->memory())==committed,"Finish acknowledgement repeated scoring");press(*game);check(game->page()==NativeMenuPage::Records,"Saved Enhanced notice was lost");image(*game,root/L"records.ppm");reopenReport(game,pack,root,navigation);game->setTimingCategory(TimingCategory::Enhanced);
     for(unsigned n=0;n<8&&game->page()!=NativeMenuPage::Matchup;++n)press(*game);check(game->page()==NativeMenuPage::Matchup&&game->memory()[0x5eb79]==10,"Saved terminal/report journey repeated a turn");
     for(unsigned championship=0;championship<4;++championship){
@@ -177,7 +250,8 @@ void finishAndChampionships(const fs::path& pack,const fs::path& root,NativeMenu
 }
 }
 int main(int argc,char** argv)try{
-    check(argc==3,"Usage: native_multiplayer_saved_session_tests pack isolated-output");const fs::path pack=argv[1],root=argv[2];
+    check(argc==3||argc==4,"Usage: native_multiplayer_saved_session_tests pack isolated-output [previous-matrix]");const fs::path pack=argv[1],root=fs::absolute(argv[2]);
+    if(argc==4){previousBuild(pack,root,argv[3]);return 0;}
     matrix(pack,root/L"matrix");liveFlow(pack,root/L"responsive",NativeMenuNavigation::Responsive);liveFlow(pack,root/L"original",NativeMenuNavigation::Original);
     for(auto navigation:{NativeMenuNavigation::Responsive,NativeMenuNavigation::Original}){const auto folder=root/(navigation==NativeMenuNavigation::Responsive?L"responsive-extra":L"original-extra");failures(pack,folder/L"failures",navigation);copiedFolders(pack,folder/L"copies",navigation);independentGames(pack,folder/L"independent",navigation);finishAndChampionships(pack,folder/L"championships",navigation);}
     std::cout<<"{\"status\":\"passed\",\"checks\":"<<checks<<",\"setups\":"<<setups<<",\"resumes\":"<<resumes<<",\"reopened_reports\":"<<reports<<",\"interrupted_races\":"<<races<<",\"failure_lifecycles\":"<<failureCases<<",\"independent_folder_copies\":"<<copyCases<<",\"championships\":"<<completedChampionships<<",\"both_navigation_modes\":true,\"unrestricted_division_league\":true,\"legacy_routes_excluded\":true,\"hall_isolation\":true}\n";return 0;

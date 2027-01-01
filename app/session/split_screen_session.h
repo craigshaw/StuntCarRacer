@@ -24,14 +24,15 @@ struct SplitDevices {
 // One exhibition. Seat assignments are local to a start or rematch.
 class SplitScreenSession {
 public:
-    enum class Phase { Setup, Ready, Racing, Reconnect, Results };
-    explicit SplitScreenSession(DriveControlPreset);
+    enum class Phase { Ready, Racing, Reconnect, Results };
+    enum class Action { None, Setup, Multiplayer };
+    explicit SplitScreenSession(const LinkedFixture& fixture):fixture_(fixture){}
     Phase phase()const noexcept{return phase_;}
     const SplitScreenRace* race()const noexcept{return race_.get();}
     const LinkedFixture& fixture()const noexcept{return fixture_;}
     NativeMenuRenderState menuState()const;
     NativeMenuImage image(const NativeMemory&)const;
-    bool update(double,const NativeGameInput&,NativeMenuInput,
+    Action update(double,const NativeGameInput&,NativeMenuInput,
                 const std::vector<std::uint8_t>& payload,NativeGameUpdate&);
     void release()noexcept;
     const std::vector<std::uint32_t>& render(unsigned seat,bool smooth,NativeView view,bool translucent){
@@ -40,13 +41,13 @@ public:
 private:
     static constexpr unsigned keyboard=4,empty=5;
     std::array<unsigned,2> devices_{empty,empty};
-    LinkedFixture fixture_;
-    Phase phase_{Phase::Setup};
+    const LinkedFixture fixture_;
+    Phase phase_{Phase::Ready};
     unsigned choice_{},previousJoin_{};
     bool waitRelease_{true};
     std::unique_ptr<SplitScreenRace> race_;
     std::array<LinkedInput,2> controls(const SplitDevices&)const;
     bool neutral(const SplitDevices&)const;
-    void prepare(Phase);
+    void rematch();
 };
 } // namespace scr::runtime

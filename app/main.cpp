@@ -202,7 +202,7 @@ private:
         return canLeaveRace()?NativeRaceMenu::Competitive:NativeRaceMenu::None;
     }
     NativeQuitContext quitContext()const{
-        if(game_->splitScreen())return NativeQuitContext::General;
+        if(game_->splitScreenMode())return NativeQuitContext::General;
         if(game_->singleRace())return NativeQuitContext::Career;
         if(game_->multiplayer())return NativeQuitContext::Multiplayer;
         if(game_->activeCareer())return canLeaveRace()&&game_->competitive()?NativeQuitContext::CareerRace:NativeQuitContext::Career;
@@ -227,7 +227,7 @@ private:
         value.leaveRace=pendingRaceAction_==NativeDisplayAction::LeaveRace;
         value.restartPractice=pendingRaceAction_==NativeDisplayAction::RestartPractice;
         value.drivePreset=settings_.preferences().controls;
-        if(game_->splitScreen()){
+        if(game_->splitScreenMode()){
             value.split=splitDevices_;
             value.split.keys=keys_;
             value.split.bindings=settings_.preferences().bindings;
@@ -307,7 +307,7 @@ private:
         if(freshGame_){elapsed=0;freshGame_=false;}
         const bool wasBlocked=settings_.blocksGame();
         const bool wasConnected=pad_.pad.connected;
-        if(game_->splitScreen()){
+        if(game_->splitScreenMode()){
             const auto polled=controller_.pollSplit();
             splitDevices_.poll(polled.pads);
             pad_={};
@@ -334,7 +334,7 @@ private:
         // Wait for controls from both presets to release after a settings
         // change, so switching layouts cannot turn a held trigger into gas.
         if(suppressInput_&&std::none_of(blockedKeys_.begin(),blockedKeys_.end(),[](bool down){return down;})&&
-            (game_->splitScreen()||!padInputs(pad_.pad)))suppressInput_=false;
+            (game_->splitScreenMode()||!padInputs(pad_.pad)))suppressInput_=false;
         if(!wasBlocked)update(window,elapsed);
         // Settings pause the game. The editor invalidates its own changes,
         // so idle controller polls need no game render or preview redraw.
@@ -358,7 +358,7 @@ private:
     bool responsiveMenu()const{return game_&&!inRace()&&settings_.preferences().navigation==NativeMenuNavigation::Responsive;}
     unsigned navigation()const{
         auto buttons=displayPadNavigation(pad_.pad);
-        if(game_&&game_->splitScreen())for(const auto& p:splitDevices_.pads)buttons|=displayPadNavigation(p);
+        if(game_&&game_->splitScreenMode())for(const auto& p:splitDevices_.pads)buttons|=displayPadNavigation(p);
         return buttons|(keys_[VK_UP]?1u:0u)|(keys_[VK_DOWN]?2u:0u)|
             (keys_[VK_LEFT]?4u:0u)|(keys_[VK_RIGHT]?8u:0u)|((keys_[VK_RETURN]||keys_[VK_SPACE])?16u:0u)|(keys_[VK_ESCAPE]?32u:0u);
     }

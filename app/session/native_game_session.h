@@ -16,6 +16,7 @@
 #include "persistence/native_multiplayer_checkpoint.h"
 #include "persistence/native_multiplayer_store.h"
 #include "menus/hall_browser.h"
+#include "menus/multiplayer_menu.h"
 #include "session/split_screen_session.h"
 #include <optional>
 
@@ -51,6 +52,9 @@ public:
         const std::filesystem::path& settings={});
     bool requestClose();
     void enableMultiplayerGames(const std::filesystem::path& settings={});
+    const MultiplayerMenu* multiplayerMenu()const noexcept{
+        return multiplayerPanel_==MultiplayerPanel::Menu?&multiplayerMenu_:nullptr;
+    }
     bool multiplayerHome()const noexcept{return multiplayerPanel_==MultiplayerPanel::Home;}
     bool multiplayerSelection()const noexcept{return multiplayerPanel_==MultiplayerPanel::Select;}
     const std::optional<SavedGameEntry>& activeMultiplayer()const noexcept{return activeMultiplayer_;}
@@ -63,6 +67,9 @@ public:
     bool closePending()const noexcept{return departure_==Departure::Close;}
     bool multiplayer()const noexcept{return (*data_.memory)[0x5eb76]!=0;}
     const SplitScreenSession* splitScreen()const noexcept{return split_.get();}
+    bool splitScreenMode()const noexcept{
+        return split_||(multiplayerMenu()&&multiplayerMenu_.page()!=MultiplayerMenu::Page::Modes);
+    }
     bool splitRacing()const noexcept{return split_&&split_->phase()==SplitScreenSession::Phase::Racing;}
     bool competitive()const noexcept{return splitRacing()||(menu_&&menu_->competitive());}
     bool singleRace()const noexcept{return menu_&&menu_->singleRace();}
@@ -93,7 +100,12 @@ public:
             else state.count=2;
             return state;
         }
-        return openingActive()?opening_->renderState():menu_->renderState();
+        if(!openingActive())return menu_->renderState();
+        auto state=opening_->renderState();
+        // The player groups all modes under Multi Player. Leave the recovered
+        // menu bounds in RAM intact for input, checkpoints and original tests.
+        if(multiplayerStore_&&openingPage()==NativeOpeningPage::Mode){state.count=1;state.disabledRows=0;}
+        return state;
     }
     bool openingActive()const noexcept{return careerPanel_==CareerPanel::None&&multiplayerPanel_==MultiplayerPanel::None&&opening_&&!opening_->complete();}
     NativeOpeningPage openingPage()const noexcept{return opening_?opening_->page():NativeOpeningPage::Complete;}
@@ -129,7 +141,7 @@ public:
     void releaseInput(const NativeMenuInput& held={})noexcept;
 private:
     enum class CareerPanel {None,Home,List,Notice,SaveError,CreateError,Departure};
-    enum class Departure {None,Close,NewCareer,LoadCareer,Multiplayer,MultiplayerSelect,NewMultiplayer,LoadMultiplayer,Mode};
+    enum class Departure {None,Close,NewCareer,LoadCareer,Multiplayer,MultiplayerMenu,MultiplayerSelect,NewMultiplayer,LoadMultiplayer,Mode};
     enum class HomeAction {Continue,NewCareer,Browse};
     std::unique_ptr<NativeMemory> checkpointBaseline_;
     MultiplayerBytes multiplayerRaceCheckpoint_;
@@ -141,7 +153,8 @@ private:
     unsigned draftNameLength_{};
     std::unique_ptr<NativeCareerStore> careerStore_;
     std::unique_ptr<NativeMultiplayerStore> multiplayerStore_;
-    enum class MultiplayerPanel {None,Select,Home,List,Title,Configuration,CreateError,Notice,Split};
+    enum class MultiplayerPanel {None,Menu,Select,Home,List,Title,Configuration,CreateError,Notice,Split};
+    MultiplayerMenu multiplayerMenu_;
     std::unique_ptr<SplitScreenSession> split_;
     bool translucent_{true};
     MultiplayerPanel multiplayerPanel_{MultiplayerPanel::None};

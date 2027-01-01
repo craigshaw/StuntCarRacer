@@ -36,7 +36,8 @@ void NativeGameSession::showMultiplayerPanel(MultiplayerPanel panel){
 NativeMenuRenderState NativeGameSession::multiplayerMenuState()const{
     NativeMenuRenderState state;state.selected=multiplayerPanel_==MultiplayerPanel::List?multiplayerListChoice_%3:multiplayerChoice_;state.division=(*data_.memory)[0x1c9ce];
     switch(multiplayerPanel_){
-    case MultiplayerPanel::Select:state.count=unsigned(multiplayerActions_.size());break;
+    case MultiplayerPanel::Menu:return multiplayerMenu_.state();
+    case MultiplayerPanel::Select:state.count=unsigned(multiplayerActions_.size()-1);break;
     case MultiplayerPanel::Split:return split_->menuState();
     case MultiplayerPanel::Configuration:state.count=3;break;
     case MultiplayerPanel::Title:case MultiplayerPanel::CreateError:state.count=1;break;
@@ -46,14 +47,13 @@ NativeMenuRenderState NativeGameSession::multiplayerMenuState()const{
     }return state;
 }
 NativeMenuImage NativeGameSession::multiplayerImage()const{
-    std::string heading="Multiplayer",detail;std::vector<std::string> rows;unsigned selected=multiplayerChoice_;
+    std::string heading="Turn Based",detail;std::vector<std::string> rows;unsigned selected=multiplayerChoice_;
     switch(multiplayerPanel_){
+    case MultiplayerPanel::Menu:return multiplayerMenu_.image(*data_.memory);
     case MultiplayerPanel::Split:return split_->image(*data_.memory);
     case MultiplayerPanel::Select:
         for(auto action:multiplayerActions_)rows.push_back(action==HomeAction::Continue?"Continue":action==HomeAction::NewCareer?"New Game":"Browse Saved Games");
-        rows.push_back("Split Screen");
-        if(selected==rows.size()-1)detail="2 players on this PC";
-        else for(const auto& entry:multiplayerList_)if(entry.key()==lastMultiplayer_)detail=entry.name;
+        for(const auto& entry:multiplayerList_)if(entry.key()==lastMultiplayer_)detail=entry.name;
         break;
     case MultiplayerPanel::Home:heading=activeMultiplayer_->name;rows={multiplayerSuspended_?"Resume Championship":"Start Championship","Practise","Saved Games"};detail=summary(*activeMultiplayer_);break;
     case MultiplayerPanel::Title:heading="Game name";rows={"Continue","Cancel"};detail=(multiplayerTitle_.size()>29?multiplayerTitle_.substr(multiplayerTitle_.size()-29):multiplayerTitle_)+"_\nType a name, then confirm";break;
@@ -138,16 +138,32 @@ bool NativeGameSession::updateMultiplayer(double elapsed,const NativeGameInput& 
     const auto pulse=multiplayerClock_.sample(held.menu,elapsed);
     if(multiplayerPanel_==MultiplayerPanel::Split){
         const auto previous=split_->phase();
-        if(split_->update(elapsed,held,pulse,data_.payload,result)){
+        const auto action=split_->update(elapsed,held,pulse,data_.payload,result);
+        if(action!=SplitScreenSession::Action::None){
+            if(action==SplitScreenSession::Action::Multiplayer)multiplayerMenu_.returnFromRace();
             split_.reset();
-            showMultiplayerPanel(MultiplayerPanel::Select);
-            multiplayerChoice_=unsigned(multiplayerActions_.size());
+            showMultiplayerPanel(MultiplayerPanel::Menu);
             releaseInput(held.menu);
         }else if(previous!=split_->phase())multiplayerClock_.enterScreen(held.menu);
         return true;
     }
     if(multiplayerPanel_!=MultiplayerPanel::None){
         if(storesFailed()&&!errorAcknowledged_&&!multiplayerDraft_&&multiplayerPanel_!=MultiplayerPanel::Notice){returnPanel_=CareerPanel::None;showCareerPanel(CareerPanel::SaveError);return false;}
+        if(multiplayerPanel_==MultiplayerPanel::Menu){
+            const auto previous=multiplayerMenu_.page();
+            const auto action=multiplayerMenu_.update(pulse,held.drivePreset);
+            switch(action){
+            case MultiplayerMenu::Action::Back:(void)depart(Departure::Mode);break;
+            case MultiplayerMenu::Action::TurnBased:showMultiplayerPanel(MultiplayerPanel::Select);break;
+            case MultiplayerMenu::Action::StartRace:
+                split_=std::make_unique<SplitScreenSession>(multiplayerMenu_.fixture());
+                showMultiplayerPanel(MultiplayerPanel::Split);
+                break;
+            case MultiplayerMenu::Action::None:break;
+            }
+            if(previous!=multiplayerMenu_.page()||action!=MultiplayerMenu::Action::None)releaseInput(held.menu);
+            return true;
+        }
         auto selection=pulse;bool textConfirm=false;
         if(multiplayerPanel_==MultiplayerPanel::Title){
             for(const auto& key:held.rawKeys)setNativeRawKey(*multiplayerTextMemory_,key.code,key.pressed);
@@ -164,7 +180,7 @@ bool NativeGameSession::updateMultiplayer(double elapsed,const NativeGameInput& 
         else{if((selection.controls&1)&&multiplayerChoice_)--multiplayerChoice_;if((selection.controls&2)&&multiplayerChoice_+1<count)++multiplayerChoice_;for(unsigned n=0;n<count&&n<4;++n)if(selection.numberedKeys&(1u<<n))multiplayerChoice_=n;}
         if(selection.back){
             switch(multiplayerPanel_){
-            case MultiplayerPanel::Select:(void)depart(Departure::Mode);break;
+            case MultiplayerPanel::Select:(void)depart(Departure::MultiplayerMenu);break;
             case MultiplayerPanel::Home:(void)depart(Departure::MultiplayerSelect);break;
             case MultiplayerPanel::Title:cancelMultiplayerDraft();break;
             case MultiplayerPanel::Configuration:showMultiplayerPanel(MultiplayerPanel::Title);break;
@@ -178,10 +194,7 @@ bool NativeGameSession::updateMultiplayer(double elapsed,const NativeGameInput& 
         if(!(selection.controls&16)&&!textConfirm)return true;const auto choice=multiplayerChoice_;
         switch(multiplayerPanel_){
         case MultiplayerPanel::Select:
-            if(choice==multiplayerActions_.size()){
-                split_=std::make_unique<SplitScreenSession>(held.drivePreset);
-                showMultiplayerPanel(MultiplayerPanel::Split);
-            }else switch(multiplayerActions_.at(choice)){
+            switch(multiplayerActions_.at(choice)){
                 case HomeAction::Continue:(void)depart(Departure::LoadMultiplayer,lastMultiplayer_);break;
                 case HomeAction::NewCareer:(void)depart(Departure::NewMultiplayer);break;
                 case HomeAction::Browse:showMultiplayerPanel(MultiplayerPanel::List);break;

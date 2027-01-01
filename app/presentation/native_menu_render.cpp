@@ -117,7 +117,7 @@ NativeMenuImage makeNativeMenuImage(const NativeMemory& m,const NativeMenuRender
     return image;
 }
 NativeMenuImage makeNativeChoiceImage(const NativeMemory& m,const std::string& heading,
-        const std::vector<std::string>& options,unsigned selected,const std::string& detail,const std::string& status,bool confirmed){
+        const std::vector<std::string>& options,unsigned selected,const std::string& detail,const std::string& status,bool confirmed,unsigned disabledRows){
     if(options.empty()||options.size()>4||selected>=options.size())throw std::invalid_argument("Invalid career menu options");
     auto image=makeNativeMenuFrame(m,m[0x1c9ce],false);
     const auto text=[&](const std::string& value,unsigned column,unsigned row,unsigned colour){
@@ -128,9 +128,14 @@ NativeMenuImage makeNativeChoiceImage(const NativeMemory& m,const std::string& h
     if(!detail.empty())do{const auto end=detail.find('\n',first);lines.push_back(detail.substr(first,end==std::string::npos?end:end-first));if(end==std::string::npos)break;first=end+1;}while(lines.size()<(options.size()==4?4u:5u));
     // Host-authored copy summaries need room below the choices. Existing short
     // menus retain their original rows; no recovered menu state is changed.
-    const bool compact=lines.size()>2;
+    const bool compact=lines.size()>2||(options.size()==4&&!lines.empty());
     text(heading,5,compact?9:11,15);
-    for(unsigned n=0;n<options.size();++n){const unsigned row=compact?11+2*n:m[0x64af4+n];strip(m,image,row,n==selected?(confirmed?0:1):2);text(std::to_string(n+1)+". "+options[n],5,row,0);}
+    for(unsigned n=0;n<options.size();++n){
+        const unsigned row=compact?11+2*n:m[0x64af4+n];
+        const bool disabled=disabledRows&(1u<<n);
+        strip(m,image,row,!disabled&&n==selected?(confirmed?0:1):2);
+        text(std::to_string(n+1)+". "+options[n],5,row,disabled?3:0);
+    }
     if(!lines.empty()){
         const auto start=23-unsigned(lines.size());for(unsigned n=0;n<lines.size();++n)text(lines[n],5,start+n,1);
     }

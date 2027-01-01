@@ -9,10 +9,11 @@ perspective. A roster of 2–8 people can rotate through these seats.
 
 - [Connection, menu control, serial and block formats](computer-link-setup.md)
 - [Competition, rotating drivers, scores and records](computer-link-competition.md)
-- [Native linked simulation and proposed split-screen and LAN stages](../components/computer-link.md)
+- [Native linked simulation, split-screen and LAN plan](../components/computer-link.md)
 
 This guide describes the disk and its comparison with the headless native
-simulation. The Windows player still disables Computer Link.
+simulation. The Windows player uses this simulation for Split Screen and
+reserves Computer Link under Multiplayer for LAN play.
 The [paired original-code test](../../tests/oracle/computer_link_oracle.cpp)
 executes selected paths in two independent MC68000 contexts with a simulated
 cable. The [coverage table](#reproduce-the-original-code-checks) distinguishes

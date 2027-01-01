@@ -62,7 +62,7 @@ NativeMenuImage NativeGameSession::menuImage()const{
         case NativeOpeningPage::Name:return nameScreen_->image();
         case NativeOpeningPage::Roster:return makeNativeCompetitionImage(*data_.memory,NativeMenuPage::Roster,(*data_.memory)[0x1c9ce]);
         case NativeOpeningPage::LocalStandings:return makeNativeOpeningStandingsImage(*data_.memory);
-        default:return makeNativeMenuImage(*data_.memory,opening_->renderState());
+        default:return makeNativeMenuImage(*data_.memory,menuState());
         }
     }
     if(page()==NativeMenuPage::Records&&effectiveTimingCategory()==TimingCategory::Enhanced)
@@ -540,7 +540,7 @@ void NativeGameSession::replayGame(const NativeMenuImage& previous){
 }
 void NativeGameSession::handleOpeningAction(NativeOpeningAction action,const NativeMenuImage& previous,NativeGameUpdate& result){
     if(action==NativeOpeningAction::BeginName){
-        if(multiplayerStore_&&opening_->multiplayer()&&!multiplayerDraft_){(void)depart(Departure::MultiplayerSelect);return;}
+        if(multiplayerStore_&&opening_->multiplayer()&&!multiplayerDraft_){(void)depart(Departure::MultiplayerMenu);return;}
         if(careerStore_&&opening_->multiplayer()&&!multiplayerSetup_){(void)depart(Departure::Multiplayer);return;}
         if(careerStore_&&!opening_->multiplayer()&&!creatingCareer_){
             showCareerPanel(CareerPanel::Home);

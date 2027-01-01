@@ -30,10 +30,10 @@
 ## Implementation plans
 
 - [Simultaneous multiplayer](components/computer-link.md) covers the headless
-  two-driver simulation, local split-screen and the plan for LAN.
+  two-driver simulation, local split-screen, shared gameplay menus and LAN plans.
   [Computer Link research](research/computer-link.md)
   documents the original exchange, setup, competition and paired 68000 tests.
-  The player still disables Computer Link.
+  Computer Link is reserved for LAN under Multiplayer.
 - [Portable player data and multiplayer saves](components/portable-player-data.md):
   agreed ownership and folder structure, native multiplayer autosave/Resume,
   copying, recovery and the staged implementation plan. Portable defaults,

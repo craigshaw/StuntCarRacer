@@ -31,7 +31,8 @@ void packNativeMenuPixels(const NativeMenuImage&,std::vector<std::uint32_t>&);
 [[nodiscard]] NativeMenuImage makeNativeMenuImage(const NativeMemory&,const NativeMenuRenderState&);
 // Authored options reuse the supplied artwork, strips and original glyphs.
 NativeMenuImage makeNativeChoiceImage(const NativeMemory&,const std::string& heading,
-    const std::vector<std::string>& options,unsigned selected,const std::string& detail={},const std::string& status={},bool confirmed=false);
+    const std::vector<std::string>& options,unsigned selected,const std::string& detail={},const std::string& status={},bool confirmed=false,
+    unsigned disabledRows=0);
 // Original in-race message glyphs (0x5e540..0x5e64e). The caller composes
 // object 51 first and decides when the message is active or blinking.
 void drawNativeGameMessage(const NativeMemory&,std::vector<std::uint32_t>&,

@@ -174,6 +174,7 @@ if(WIN32)
     app/session/native_hall_session.cpp
     app/session/native_enhanced_session.cpp
     app/menus/hall_browser.cpp
+    app/menus/multiplayer_menu.cpp
     app/presentation/hall_browser_render.cpp
     app/session/native_career_session.cpp
     app/session/native_multiplayer_checkpoint_session.cpp

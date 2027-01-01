@@ -200,9 +200,17 @@ matchup forfeits the remaining fixtures using the original scoring rules.
 Winning normal Division 1 begins Super League Division 4. Super League victory
 uses its original message without the separate division-winner award image.
 
-## Split Screen
+## Multiplayer
 
-Choose **Multi Player → Split Screen** for a two-player exhibition on this PC.
+Choose **Multiplayer** on the opening screen, then choose how to play.
+**Turn Based** opens your saved championships. **Split Screen** lets two
+people drive at the same time. Computer Link - LAN and the Championship
+option under Split Screen are greyed out until those features are available.
+Esc or controller B goes back one menu at a time.
+
+### Split Screen
+
+Choose **Multiplayer → Split Screen → Single Race** for a two-player exhibition on this PC.
 Use Up and Down to select a row, then Left and Right to change the track,
 league or either driver's control preset. Press Enter or controller A to choose
 seats. The first person to join gets P1 at the top or left.
@@ -228,16 +236,18 @@ The result screen offers a rematch, setup or a return to Multiplayer. Both
 drivers join again for a rematch. Races use original Computer Link timing and
 scoring. They do not write championship saves, Hall records or ghosts.
 
-## Turn-based championships
+### Turn-based championships
 
-Multiplayer also offers Continue, New Game and Browse Saved Games as applicable. New Game asks for a
+Choose **Multiplayer → Turn Based** for Continue, New Game and Browse Saved
+Games as applicable. Existing saves and recovery copies work in place.
+New Game asks for a
 title, any division and Normal/Super League, independently of careers. Add Player
 retains names; Continue requires two, and the eighth name
 automatically completes setup. Every driver races the first track, then the
 second. Race/track summaries retain wins, lap/race bonuses and individual damage.
 Scores accumulate across four championships before reset; there is no promotion
 or relegation. F1 at a matchup forfeits the remaining turns on that track.
-Computer Link remains greyed out and unavailable. Setup stays a draft until the
+Setup stays a draft until the
 roster is confirmed and its first save succeeds. A failed first save offers Retry
 or Cancel without entering a championship.
 

@@ -1,9 +1,9 @@
 # Simultaneous multiplayer implementation plan
 
-**Stages 1–3** cover the original protocol, the native two-driver simulation
-and [playable local split-screen](../playing.md#split-screen). The original
-Computer Link option remains disabled. Stages 4–6 are proposals for LAN play
-and competition support.
+**Stages 1–3.5** cover the original protocol, the native two-driver simulation,
+[local split-screen](../playing.md#split-screen) and a common multiplayer
+entry point. Stages 4–6 are planned. The player reserves Computer Link for
+LAN under Multiplayer.
 
 Read the [race findings and original-code tests](../research/computer-link.md),
 [setup protocol](../research/computer-link-setup.md) and
@@ -51,7 +51,7 @@ race.step({{{1}, {2}}}); // Independent accelerator and reverse inputs.
   and engine updates. Placement and fade waits are counted separately.
   The initial pair of swaps accounts for six wait periods in total, with
   another six pending at the fade. These are counts at the original
-  boundaries. Stage 3 must still choose the host's wall-clock fade pacing.
+  boundaries. Split Screen completes both placements before showing the grid.
 - [Both cars](../../src/race/linked_exchange.h) are captured before either
   receive. The [adapter](../../src/state/linked_exchange_adapter.h) imports
   segment and progress first. Off-grid lookup has its own opponent update.
@@ -85,8 +85,8 @@ The player still offers the existing local routes only.
 
 ## Stage 3 — Local split-screen
 
-[SplitScreenSession](../../app/session/split_screen_session.cpp) is the last
-choice under Multi Player. It builds a private exhibition from the validated
+[SplitScreenSession](../../app/session/split_screen_session.cpp) handles local
+seats and builds a private exhibition from the validated
 payload on every start. Track, league and each seat's preset survive a rematch.
 Neither the saved championship nor career memory supplies racing state.
 The shared result reads the original outcome and points. There is no record
@@ -129,13 +129,57 @@ physical controllers, Alt+Tab, a disconnect during play, monitoring both
 engines and measuring frame delivery on a real display. The paired original
 comparison covers the simulation. It does not compare host pixels or latency.
 
+## Stage 3.5 — Shared multiplayer menus and race setup
+
+The player presents Single Player and Multiplayer at the opening. It keeps the
+original unselectable third row in the underlying opening model so the recovered
+input bounds and the RAM used as the checkpoint baseline are unchanged.
+
+| Route under Multiplayer | Behaviour |
+| --- | --- |
+| Turn Based | Continue, New Game and Browse Saved Games according to availability. An open game retains its championship, Practice and saved-game actions. |
+| Split Screen → Single Race | Choose a track, league and both presets, then assign local seats. Change setup returns to the same choices. A rematch repeats the fixture with new seat assignments. |
+| Computer Link - LAN | Disabled until Stage 4. Connect first, then use the same gameplay and setup screens. |
+| Championship under simultaneous modes | Disabled until Stage 5. Use the same championship rules and save format for local and LAN sessions. |
+
+[MultiplayerMenu](../../app/menus/multiplayer_menu.cpp) owns the mode chooser,
+gameplay choices and editable [LinkedFixture](../../app/session/linked_fixture.h).
+The [session controller](../../app/session/native_multiplayer_session.cpp)
+passes a copy of the confirmed fixture to the selected session. Device IDs,
+key bindings, connection details, draw settings and audio stay local. Back
+unwinds one menu at a time. Held input must be released across transitions.
+
+Turn Based keeps its version-1 checkpoint, folder selection, recovery files,
+writer and departure checks. A split race has no access to that writer.
+Switching modes must preserve a suspended matchup or report, including RNG,
+damage, driver order and unacknowledged results. Explicitly loading a named
+game still updates its normal last-played metadata.
+
+**Verification.** The saved-session tests perform a split-screen detour under
+both navigation policies, compare the multiplayer file tree and settings and
+resume the same championship. For cross-build checks, preserve the previous
+build's `native_multiplayer_saved_session_tests/matrix` directory outside the
+CTest output before rebuilding. Run the new test executable with the asset
+pack, a new output directory and the preserved matrix as its third argument.
+It copies the 32 fixtures, checks restored memory at home and at the matchup,
+and compares the encoded checkpoints after close. The source saves stay
+untouched. See [development checks](../development.md#choose-verification-by-change).
+
 ## Stage 4 — LAN through Computer Link
 
-Start with Host and Join by address, then optional local discovery. The host
-chooses track, league and seats. Each PC uses its own verified assets and
-renders its own cockpit. Treat the original serial routines as the rules
+Use **Multiplayer → Computer Link - LAN → Host or Join**. After pairing,
+the host controls the shared gameplay menu and Single Race setup. The guest
+sees the same selections. Both players confirm their own controls and readiness.
+Each PC uses its own verified assets, cockpit and audio. Treat the original serial routines as the rules
 reference. A native connection has explicit versions, length limits, deadlines
 and disconnection handling.
+
+1. Verify deterministic replay in two separate processes before adding sockets.
+2. Implement Host and Join by address, compatibility checks and session identity.
+3. Connect the common gameplay menu and confirm the same fixture on both PCs.
+4. Run races with local presentation, shared results and a rematch handshake.
+5. Verify pause, loss, delay, disconnection and divergence. Add optional LAN
+   discovery. Enable the LAN row only after the decision gate below passes.
 
 **First prototype.** Run the same two-seat simulation on both PCs. Exchange
 numbered inputs for the seats due to drive, with the host confirming their
@@ -165,16 +209,25 @@ Do not expose LAN until the selected approach passes.
 
 ## Stage 5 — Championships and additional displays
 
+Enable **Championship** alongside **Single Race** in both simultaneous modes.
+Use one competition controller for Continue, New Championship, Browse Saved
+Games and progression. A host should be able to resume the same competition
+on this PC in Split Screen or over LAN. Reassign seats when changing modes.
+
 Port the ordered pair schedule, driver changes, two-track series, bonuses,
 four-championship reset and post-race reporting. Cover all roster sizes, F1,
 name and binding ownership, and the minutes-based prior-total rule. Use a
 separate versioned checkpoint with the roster, series and fixture counters,
-pending matchup, damage, RNG and exactly-once results. The host owns saves.
+pending matchup, damage, RNG and exactly-once results. The local machine or
+LAN host owns saves. Exclude device slots and network session identity.
 Never reinterpret the existing [local multiplayer checkpoints](multiplayer-checkpoints.md).
 Decide competitive record eligibility before enabling writes. Add dual-monitor
 presentation using the local two-view path and test unplugging one screen.
 
 ## Stage 6 — Internet play, subject to LAN results
+
+Add Internet under Multiplayer only after testing. Reuse the gameplay choices,
+race setup and championship controller after connecting.
 
 Measure wide-area latency and jitter before selecting prediction, rollback or
 host corrections. Account for irreversible audio, reports and saves on replay.

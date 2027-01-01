@@ -124,22 +124,44 @@ void session(const fs::path& pack,const fs::path& out,const NativeStartupData& f
         input.menu={};tick();
     };
     auto image=[&](const char* name){bitmap(out/name,game->render().data(),320,200);};
+    auto back=[&]{input.menu.back=true;tick();input.menu.back=false;tick();};
+    using Page=MultiplayerMenu::Page;
+    auto on=[&](Page page){return game->multiplayerMenu()&&game->multiplayerMenu()->page()==page;};
     for(unsigned i=0;i<4;++i)tick(1);
+    image("opening.bmp");
     press(0,2);
     input.menu.controls=16;
-    for(unsigned i=0;i<120&&!game->multiplayerSelection();++i)tick(1./60);
+    for(unsigned i=0;i<120&&!on(Page::Modes);++i)tick(1./60);
     input.menu={};tick();
-    check(game->multiplayerSelection(),"Missing multiplayer selection");
-    press(0,1u<<game->menuState().count);image("choice.bmp");press(16);
-    auto split=game->splitScreen();
-    check(split&&split->phase()==Phase::Setup,"Missing split setup");
+    check(on(Page::Modes)&&game->menuState().disabledRows==4,"Missing mode selection");
+    press(0,4);check(game->menuState().selected==0,"LAN accepted number 3");
+    press(2);press(2);check(game->menuState().selected==3,"Down did not skip LAN");
+    press(1);check(game->menuState().selected==1,"Up did not skip LAN");
+    image("choice.bmp");
+    input.menu.controls=16;tick();tick(.5);input.menu={};tick();
+    check(on(Page::Gameplay)&&game->menuState().disabledRows==2&&!game->splitScreen(),"Held confirm skipped gameplay");
+    image("gameplay.bmp");
+    press(0,2);check(game->menuState().selected==0,"Unavailable championship selected");
+    press(2);check(game->menuState().selected==2,"Down did not skip championship");
+    press(16);check(on(Page::Modes)&&game->menuState().selected==1,"Back forgot Split Screen");
+    press(16);press(16);
+    check(on(Page::SingleRace)&&!game->splitScreen(),"Missing single race setup");
     image("setup.bmp");
     const auto original=std::make_unique<NativeMemory>(game->memory());
-    press(4);check(split->fixture().track==7,"Track selection");press(8);
-    press(0,2);press(8);check(split->fixture().superLeague,"League selection");press(4);
-    press(0,8);press(8);check(split->fixture().drivers[1].preset==DriveControlPreset::Modern,"Preset selection");press(4);
+    const auto& fixture=game->multiplayerMenu()->fixture();
+    press(4);check(fixture.track==7,"Track selection");
+    press(0,2);press(8);check(fixture.superLeague,"League selection");
+    press(0,8);press(8);check(fixture.drivers[1].preset==DriveControlPreset::Modern,"Preset selection");
+    press(16);
+    check(game->splitScreen()&&game->splitScreen()->fixture().track==7&&game->splitScreen()->fixture().superLeague&&
+          game->splitScreen()->fixture().drivers[1].preset==DriveControlPreset::Modern,"Setup lost on handoff");
+    back();check(on(Page::SingleRace)&&!game->splitScreen()&&fixture.track==7,"Seat cancellation discarded setup");
+    back();check(on(Page::Gameplay),"Setup skipped gameplay on Back");
+    press(16);check(fixture.track==7&&fixture.superLeague,"Setup reset while choosing gameplay");
+    press(8);press(0,2);press(4);press(0,8);press(4);
     input.split.keys[13]=true;press(16);tick();
-    check(split->phase()==Phase::Ready,"Missing seat selection");
+    auto split=game->splitScreen();
+    check(split&&split->phase()==Phase::Ready,"Missing seat selection");
     input.split.keys[13]=false;tick();image("ready.bmp");
     auto& keys=input.split.keys;
     auto& pads=input.split.pads;
@@ -210,10 +232,27 @@ void session(const fs::path& pack,const fs::path& out,const NativeStartupData& f
     keys['W']=true;keys['A']=true;keys[40]=true;keys[39]=true;keys[17]=true;
     tick(gameplayTickSeconds);
     check(split->race()->race().seat(0).controls==5&&split->race()->race().seat(1).controls==26,"Shared keys leaked");
-    input.leaveRace=true;check(tick().raceExited&&split->phase()==Phase::Setup,"Leave Race");
-    input={};tick();input.menu.back=true;tick();
-    check(game->multiplayerSelection()&&!game->splitScreen()&&game->memory()==*original&&
+    input.leaveRace=true;check(tick().raceExited&&on(Page::SingleRace)&&!game->splitScreen(),"Leave Race");
+    input={};tick();back();back();
+    check(on(Page::Modes)&&game->menuState().selected==1&&!game->splitScreen()&&game->memory()==*original&&
           !game->activeMultiplayer()&&!game->activeCareer(),"Exhibition changed saved-game state");
+    // The result screen has two different exits in addition to Rematch.
+    input.drivePreset=DriveControlPreset::Modern;
+    press(16);press(16);
+    check(on(Page::SingleRace)&&fixture.drivers[0].preset==DriveControlPreset::Modern&&
+          fixture.drivers[1].preset==DriveControlPreset::Modern,"New setup ignored the preferred controls");
+    press(8);
+    for(unsigned row:{1u,2u}){
+        press(16);join(0);check(join(1).raceStarted,"Result route did not start new race");
+        pads[0].buttons=0x20;
+        for(unsigned i=0;i<180&&game->splitRacing();++i)tick(gameplayTickSeconds);
+        check(game->splitScreen()&&game->splitScreen()->phase()==Phase::Results,"Result route missing after retirement");
+        pads={};tick();press(0,1u<<row);press(16);
+        if(row==1)check(on(Page::SingleRace)&&fixture.track==1&&!game->splitScreen(),"Change setup lost the selected circuit");
+        else check(on(Page::Modes)&&game->menuState().selected==1&&!game->splitScreen(),"Multiplayer missed the mode chooser");
+    }
+    press(0,8);press(16);
+    check(game->openingActive()&&game->openingPage()==NativeOpeningPage::Mode,"Back did not return to player selection");
 }
 void playback(const NativeStartupData& game,const fs::path& out,const std::vector<LinkedInputs>& rows,unsigned track,
               const std::string& name,unsigned mode) {

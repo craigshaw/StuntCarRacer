@@ -219,6 +219,12 @@ void NativeGameSession::completeDeparture(){
     if(action==Departure::Close){closeReady_=true;return;}
     if(action==Departure::NewCareer){beginCareer();return;}
     if(action==Departure::LoadCareer){(void)loadCareer(loadCareer_);return;}
+    if(action==Departure::MultiplayerMenu){
+        careerPanel_=CareerPanel::None;
+        multiplayerMenu_={};
+        showMultiplayerPanel(MultiplayerPanel::Menu);
+        return;
+    }
     if(action==Departure::MultiplayerSelect){careerPanel_=CareerPanel::None;showMultiplayerPanel(MultiplayerPanel::Select);return;}
     if(action==Departure::NewMultiplayer){careerPanel_=CareerPanel::None;beginMultiplayer();return;}
     if(action==Departure::LoadMultiplayer){careerPanel_=CareerPanel::None;loadMultiplayer(loadCareer_);return;}

@@ -107,7 +107,10 @@ polling RNG advances are not reproduced.
 The faithful baseline remains selectable. Future camera, aspect, filter and graphics
 options belong to presentation. [Computer Link](research/computer-link.md)
 has a [native race driver](components/computer-link.md) and a test-only paired
-oracle. Split Screen runs two local seats on one fixed clock. Each camera uses
+oracle. [MultiplayerMenu](../app/menus/multiplayer_menu.h) separates mode and
+gameplay choices. Turn Based uses the named-game controller. Single Race passes
+a copy of the shared linked fixture to the session for seat assignment.
+Split Screen runs two local seats on one fixed clock. Each camera uses
 its own completed frames, cockpit and drawing buffers. The host mixes two
 audio streams and draws one shared pause overlay. The exhibition is separate
 from the turn-based championship. LAN remains planned.

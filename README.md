@@ -20,10 +20,10 @@ disk image. No emulator required.
   Practice, with an optional translucent ghost. Practice, Single Race and season races save best laps.
 - **[Enhanced timing](#enhanced-timing).** Millisecond clocks and separate records,
   with Original timing selectable in Settings and the Hall of Fame.
-- **[Split Screen](docs/playing.md#split-screen).** Two people race at once on
-  one PC with two controllers, a controller and keyboard, or a shared keyboard.
-- **Local championships.** Named turn-based games for 2–8 drivers, with
-  autosave and Resume Championship.
+- **[Multiplayer](docs/playing.md#multiplayer).** Choose Turn Based for saved
+  championships with 2–8 drivers or Split Screen → Single Race for two people
+  racing at once with two controllers, a controller and keyboard, or a shared
+  keyboard.
 - **Widescreen and ultrawide.** Original and Extended 4:3, 16:9, 21:9, 32:9
   and Auto (Native) views keep the original car artwork at the same scale.
   The Display tab previews each aspect ratio and lets you switch between a
@@ -35,7 +35,7 @@ disk image. No emulator required.
 - **Original sights and sounds.** Cockpit instruments, animated wheels, engine
   audio and sound effects.
 
-The original Computer Link menu entry remains reserved for future LAN play.
+Computer Link (LAN) and split-screen championships are planned.
 
 ### Enhanced timing
 

@@ -35,8 +35,11 @@ The game-menu action that returns one logical level and restores the previous se
 **Career**:
 A persistent single-player driver identity and its progress across seasons. Multiple careers may use the same driver name.
 
-**Multiplayer game**:
-A named, persistent local competition for two to eight human drivers, including its roster and progress across championships. It is independent of any single-player career.
+**Multiplayer game**
+
+A named, persistent Turn Based competition for two to eight human drivers,
+including its roster and championship progress. A Split Screen single race is
+a separate exhibition and leaves the saved competition intact.
 
 **Driver name**:
 The name shown for a player in the original game's rosters, races and record tables. It does not uniquely identify a career.

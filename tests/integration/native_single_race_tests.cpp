@@ -58,7 +58,7 @@ void leave(NativeGameSession& game){
 }
 void run(const fs::path& pack,const fs::path& root,NativeMenuNavigation policy){
     auto session=open(pack,root,policy);auto& g=*session;
-    check(g.menuState().count==2&&g.menuState().disabledRows==4,"Opening choices or Computer Link changed");
+    check(g.menuState().count==1&&!g.menuState().disabledRows,"Expected only Single and Multi Player on opening menu");
     press(g,0,4);check(g.menuState().selected==0,"Computer Link was selectable");
     image(g,root/"mode.ppm");
     press(g);press(g);text(g,"CRAIG");press(g);press(g);

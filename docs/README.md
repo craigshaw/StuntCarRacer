@@ -32,7 +32,7 @@
 - [Simultaneous multiplayer](components/computer-link.md) covers the headless
   two-driver simulation, local split-screen, shared gameplay menus,
   [two-process verification](components/computer-link.md#reproduce-stage-41)
-  and the [LAN Host and Join tool](components/computer-link.md#try-host-and-join).
+  and [LAN Host, Join and shared setup](components/computer-link.md#try-shared-setup).
   [Computer Link research](research/computer-link.md)
   documents the original exchange, setup, competition and paired 68000 tests.
   Computer Link is reserved for LAN under Multiplayer.

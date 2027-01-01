@@ -16,9 +16,10 @@ using state::checkpoint::Reader;
 using state::checkpoint::Writer;
 constexpr auto limit=5s;
 constexpr std::uint32_t magic=0x4c524353; // SCRL in little-endian byte order
-constexpr std::uint32_t protocol=1; // Wire format and message order.
+constexpr std::uint32_t protocol=2; // Wire format and message order.
 constexpr std::uint32_t rules=1;    // Simulation or scoring changes.
-enum class Kind : std::uint32_t {hello=1,offer,confirm,accepted,reject,heartbeat,leave,input};
+enum class Kind : std::uint32_t {hello=1,offer,confirm,accepted,reject,heartbeat,leave,input,
+                                 driver,command,settings,start,startAck};
 constexpr unsigned helloSize=20,proofSize=8+2*40; // Two presets and two five-part digests.
 unsigned bodySize(Kind type){
     switch(type){
@@ -26,12 +27,16 @@ unsigned bodySize(Kind type){
     case Kind::offer:return helloSize+proofSize;
     case Kind::confirm:return proofSize;
     case Kind::reject:return 4;
-    case Kind::input:return 12;
+    case Kind::driver:return 20;
+    case Kind::command:case Kind::input:return 16;
+    case Kind::settings:return 120;
+    case Kind::start:case Kind::startAck:return 12;
     case Kind::accepted:case Kind::heartbeat:case Kind::leave:return 0;
     }
     throw std::logic_error("Unknown local frame type");
 }
-enum class Reason : std::uint32_t {frame=1,version,ruleset,data,role,preset,grid,session,controls,simulation};
+enum class Reason : std::uint32_t {frame=1,version,ruleset,data,role,preset,grid,session,controls,simulation,
+                                   driver,command,settings,start};
 const char* message(Reason reason){
     switch(reason){
     case Reason::version:return "Incompatible LAN protocol";
@@ -43,6 +48,10 @@ const char* message(Reason reason){
     case Reason::simulation:return "Incompatible race simulation";
     case Reason::session:return "Invalid session ID";
     case Reason::controls:return "Invalid numbered input";
+    case Reason::driver:return "Invalid driver name or seed";
+    case Reason::command:return "Invalid or stale setup command";
+    case Reason::settings:return "Different race settings or starting grid";
+    case Reason::start:return "Unconfirmed race start";
     default:return "Invalid LAN frame";
     }
 }
@@ -85,7 +94,7 @@ Frame receive(LanSocket& peer,LanSocket::Deadline until,Kind expected,std::uint6
         throw std::runtime_error(std::string("Peer refused connection: ")+message(Reason(Reader{body}.u32())));
     }
     if(expected==Kind::offer ? session==0 : session!=id)throw Mismatch(Reason::session);
-    if(expected==Kind::heartbeat&&kind==Kind::leave&&!length)return {session,{},true};
+    if((expected==Kind::heartbeat||expected==Kind::command)&&kind==Kind::leave&&!length)return {session,{},true};
     if(kind!=expected||length!=bodySize(expected))throw Mismatch(Reason::frame);
     Frame frame{session,Bytes(length)};
     peer.read(frame.data.data(),length,until);
@@ -129,6 +138,12 @@ void verify(const Bytes& local,const Bytes& remote){
     const auto start=remote.end()-proofSize;
     const auto first=std::mismatch(local.begin(),local.end(),start).first;
     if(first!=local.end())throw Mismatch(first<local.end()-40?Reason::grid:Reason::simulation);
+}
+void refuse(LanSocket& peer,LanSocket::Deadline until,std::uint64_t id,Reason reason){
+    Writer rejection;
+    rejection.u32(unsigned(reason));
+    try{sendFrame(peer,until,Kind::reject,id,rejection.data);}catch(const std::runtime_error&){}
+    peer.finish(std::min(until,Clock::now()+250ms));
 }
 } // namespace
 
@@ -178,10 +193,7 @@ LanSession::LanSession(LanSocket::Ptr peer,unsigned seat,const NativeMemory& fre
             receive(*peer_,until,Kind::accepted,id_);
         }
     }catch(const Mismatch& error){
-        Writer rejection;
-        rejection.u32(unsigned(error.reason));
-        try{sendFrame(*peer_,until,Kind::reject,id_,rejection.data);}catch(const std::runtime_error&){}
-        peer_->finish(std::min(until,Clock::now()+250ms));
+        refuse(*peer_,until,id_,error.reason);
         throw;
     }
 }
@@ -200,17 +212,96 @@ void LanSession::leave(){
     sendFrame(*peer,Clock::now()+limit,Kind::leave,id_);
     peer->finish(Clock::now()+1s);
 }
+void LanSession::beginSetup(const NativeMemory& fresh,const std::string& name){
+    if(!peer_||setup_)throw std::logic_error("Expected a new LAN session");
+    if(!LanSetup::validName(name))throw std::invalid_argument("Invalid LAN driver name");
+    const auto until=Clock::now()+limit;
+    auto peer=std::move(peer_);
+    try{
+        LanSetup setup;
+        setup.menu_.beginLan(presets_);
+        setup.seed_=state::memory::readLong(fresh,0x636b8);
+        setup.names_[seat_]=name;
+        Writer w;
+        w.u32(seat_);w.u32(setup.seed_);
+        w.data.insert(w.data.end(),name.begin(),name.end());
+        w.data.resize(bodySize(Kind::driver),0);
+        sendFrame(*peer,until,Kind::driver,id_,w.data);
+        const auto frame=receive(*peer,until,Kind::driver,id_);
+        Reader r{frame.data};
+        if(r.u32()!=1-seat_||r.u32()!=setup.seed_)throw Mismatch(Reason::driver);
+        std::string other(frame.data.begin()+r.position,frame.data.end());
+        while(!other.empty()&&!other.back())other.pop_back();
+        if(!LanSetup::validName(other))throw Mismatch(Reason::driver);
+        setup.names_[1-seat_]=other;
+        const auto initial=setup.snapshot();
+        sendFrame(*peer,until,Kind::settings,id_,initial);
+        if(receive(*peer,until,Kind::settings,id_).data!=initial)throw Mismatch(Reason::settings);
+        setup_=std::move(setup);
+        peer_=std::move(peer);
+    }catch(const Mismatch& error){
+        refuse(*peer,until,id_,error.reason);
+        throw;
+    }
+}
+bool LanSession::stepSetup(const NativeMemory& fresh,LanCommand local){
+    if(!peer_||!setup_||setup_->started())throw std::logic_error("No active LAN setup");
+    if(!setup_->allows(seat_,local))throw std::invalid_argument("Invalid local setup command");
+    const auto until=Clock::now()+limit;
+    auto peer=std::move(peer_);
+    try{
+        auto next=*setup_;
+        Writer w;
+        w.u32(next.round_);w.u32(next.revision_);w.u32(seat_);w.u32(unsigned(local));
+        sendFrame(*peer,until,Kind::command,id_,w.data);
+        const auto frame=receive(*peer,until,Kind::command,id_);
+        if(frame.left)return false;
+        Reader r{frame.data};
+        if(r.u32()!=next.round_||r.u32()!=next.revision_||r.u32()!=1-seat_)throw Mismatch(Reason::command);
+        const auto remote=LanCommand(r.u32());
+        if(!next.allows(1-seat_,remote))throw Mismatch(Reason::command);
+        std::array<LanCommand,2> actions{};
+        actions[seat_]=local;
+        actions[1-seat_]=remote;
+        if(!next.apply(fresh,actions))return false;
+
+        // Compare locally reconstructed settings before publishing any change.
+        const auto settings=next.snapshot();
+        sendFrame(*peer,until,Kind::settings,id_,settings);
+        if(receive(*peer,until,Kind::settings,id_).data!=settings)throw Mismatch(Reason::settings);
+        if(next.ready(0)&&next.ready(1)){
+            Writer start;
+            start.u32(next.revision_);
+            start.u64(state::checkpoint::hash(settings.data(),settings.size()));
+            if(!seat_)sendFrame(*peer,until,Kind::start,id_,start.data);
+            if(receive(*peer,until,seat_?Kind::start:Kind::startAck,id_).data!=start.data)
+                throw Mismatch(Reason::start);
+            if(seat_)sendFrame(*peer,until,Kind::startAck,id_,start.data);
+            next.started_=true;
+        }
+        setup_=std::move(next);
+        peer_=std::move(peer);
+        return true;
+    }catch(const Mismatch& error){
+        refuse(*peer,until,id_,error.reason);
+        throw;
+    }
+}
+const LinkedFixture& LanSession::confirmedFixture()const{
+    if(!peer_||!setup_||!setup_->started())throw std::logic_error("LAN race has not been confirmed");
+    return setup_->menu().fixture();
+}
 unsigned LanSession::exchangeInput(std::uint32_t exchange,unsigned localMask){
-    if(!peer_)throw std::logic_error("No active session");
+    (void)confirmedFixture();
     if(exchange!=next_||localMask>31)throw std::invalid_argument("Invalid local input");
     Writer w;
-    w.u32(exchange);w.u32(seat_);w.u32(localMask);
+    w.u32(setup_->revision());w.u32(exchange);w.u32(seat_);w.u32(localMask);
     const auto until=Clock::now()+limit;
     auto peer=std::move(peer_);
     sendFrame(*peer,until,Kind::input,id_,w.data);
     const auto frame=receive(*peer,until,Kind::input,id_);
     Reader r{frame.data};
-    if(r.u32()!=exchange||r.u32()!=1-seat_)throw Mismatch(Reason::controls);
+    if(r.u32()!=setup_->revision()||r.u32()!=exchange||r.u32()!=1-seat_)throw Mismatch(Reason::controls);
     const unsigned mask=r.u32();
     if(mask>31)throw Mismatch(Reason::controls);
     peer_=std::move(peer);

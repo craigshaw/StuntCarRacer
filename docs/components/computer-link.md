@@ -2,10 +2,10 @@
 
 **Stages 1–3.5** cover the original protocol, the native two-driver simulation,
 [local split-screen](../playing.md#split-screen) and a common multiplayer
-entry point. **Stages 4.1–4.2** verify independent native race processes
-and implement [Host and Join by address](#try-host-and-join) in a development
-tool. The player's Computer Link row remains disabled pending setup,
-live play and network testing.
+entry point. **Stages 4.1–4.3** verify independent native races and implement
+[Host and Join by address](#try-host-and-join) and [shared race setup](#try-shared-setup)
+in a development tool. The player's Computer Link row remains disabled
+pending live play and network testing.
 
 Read the [race findings and original-code tests](../research/computer-link.md),
 [setup protocol](../research/computer-link-setup.md) and
@@ -178,7 +178,7 @@ and disconnection handling.
 
 1. **Complete.** Verify deterministic replay in two separate processes before adding sockets.
 2. **Complete.** Implement Host and Join by address, compatibility checks and session identity.
-3. Connect the common gameplay menu and confirm the same fixture on both PCs.
+3. **Complete.** Connect the common gameplay menu and confirm the same fixture on both peers.
 4. Run races with local presentation, shared results and a rematch handshake.
 5. Verify pause, loss, delay, disconnection and divergence. Add optional LAN
    discovery. Enable the LAN row only after the decision gate below passes.
@@ -266,9 +266,9 @@ Partial reads and writes share the operation's original deadline.
    A refusal carries a reason code. A disconnect or timeout ends the attempt.
    Each new pairing gets a new ID.
 
-Protocol 1 uses a 24-byte little-endian header with `SCRL`, protocol version,
+Protocol 2 uses a 24-byte little-endian header with `SCRL`, protocol version,
 message type, body length (four bytes each) and session ID (eight bytes).
-Each phase has an exact body size, at most 108 bytes. Bump the protocol
+Each phase has an exact body size, at most 120 bytes. Bump the protocol
 for incompatible framing or message order, and the rules revision for
 simulation or scoring changes. The ID identifies a session. There is no
 authentication or encryption. Use this prototype on a trusted LAN.
@@ -293,7 +293,8 @@ Check for the same session ID and ordered presets, with P1 and P2 on
 opposite machines. The lobby exchanges heartbeats until someone presses
 Enter. Append `--check` to both commands to verify one heartbeat and exit.
 Host port `0` asks Windows to choose a port. Join needs the printed number.
-This tool opens a lobby only and is excluded from the player installation.
+Add [shared setup](#try-shared-setup) to continue past the lobby.
+This tool is excluded from the player installation.
 
 ### Verify Stage 4.2
 
@@ -311,14 +312,82 @@ incompatible settings, data, simulation or framing. It also checks early
 disconnect and a stalled partial header.
 
 The three Stage 4.1 replays use direct TCP loopback with both input pipes
-closed. Each peer sends its own numbered five-bit mask and checks the
-remote session, seat, exchange and mask before stepping. The observer checks
+closed. The host selects each track through the shared setup menu. The guest
+learns the track over TCP. After confirmation each peer sends its own numbered
+five-bit mask and checks the remote session, fixture revision, seat, exchange
+and mask before stepping. The observer checks
 every state and result. The mixed-build run writes
 `build/windows/test-output/lan-sync/report.json`. Its `trace_sha256` values
 can be compared directly with the pipe run. These are accelerated scripted
-races with predetermined fixtures. They do not measure two-PC latency.
+races with scripted choices. They do not measure two-PC latency.
 
-### Stage 4.3 onwards — Shared setup and live play
+### Stage 4.3 — Shared setup and readiness
+
+The [setup controller](../../app/session/lan_setup.cpp) uses the same
+[MultiplayerMenu](../../app/menus/multiplayer_menu.cpp) as Split Screen.
+Both peers start on the gameplay screen. The host navigates Single Race
+and selects the circuit and league. Each seat controls only its own preset.
+Championship stays disabled. The [development window](../../tools/replay/lan_setup_window.cpp)
+draws the last agreed menu while a worker handles TCP. Only a fresh key press
+can confirm. A press queued against an older revision is discarded.
+
+1. Exchange seat, display name and the fresh saved seed at `0x636b8`. Keep
+   the original exhibition defaults, including ten damage positions per
+   driver. Names label the players in setup. No saves or device bindings
+   enter this session.
+2. Each round carries the session ID, round, revision, seat and a menu
+   command. Both peers validate authority, apply the same commands and
+   compare their complete menu state. Returning to edit or changing settings
+   clears both Ready votes, even when an edit and a vote arrive together.
+3. On review, each peer constructs its own selected `LinkedRace` before
+   placement. The 120-byte comparison includes page, cursor, review and
+   readiness flags, driver names, track, league, presets, damage, seeds and
+   all five starting checksums. A difference ends setup.
+4. With both votes on the same revision, the host sends Start with the
+   revision and a checksum of the agreed state. The guest validates it and
+   acknowledges the same values. Only then can the session expose
+   `confirmedFixture()` or accept numbered race inputs. Protocol 2 rejects
+   Stage 4.2 peers that lack this check.
+
+### Try shared setup
+
+After [building the tool](#try-host-and-join), run these commands in two
+terminals. For two PCs replace both loopback addresses with the host's LAN
+IPv4 address. Use a local pack and a driver name of 1–12 letters, digits,
+spaces or hyphens on each PC.
+
+```powershell
+.\build\windows\Release\native_lan.exe host 127.0.0.1 28600 analysis/assets/stunt-car-racer.scr-assets original --setup Alpha
+.\build\windows\Release\native_lan.exe join 127.0.0.1 28600 analysis/assets/stunt-car-racer.scr-assets modern --setup Bravo
+```
+
+| Key | Action |
+| --- | --- |
+| Host Enter | Choose Single Race, then open review. This leaves both players unready. |
+| Host arrows | Move between Track and League with up/down. Change the selection with left/right. |
+| C | Change your own controls on the setup or review screen. |
+| Enter on review | Mark yourself ready or withdraw your vote. |
+| Host Backspace | Return to editing or the previous page. |
+| Esc | Leave the connection. |
+
+Both windows stop at **Race confirmed**. Live driving follows in Stage 4.4.
+Append `--check` after both names for an unattended default fixture check.
+
+### Verify Stage 4.3
+
+```powershell
+cmake --build --preset windows-release --target native_lan native_lan_setup_tests native_linked_peer --parallel 1 -- /nr:false
+ctest --preset windows-release -R '^native_lan_(session|setup|sync)_tests$' --output-on-failure
+```
+
+The [setup test](../../tests/integration/native_lan_setup_tests.cpp) checks
+all circuits, league changes, both presets, readiness withdrawal, simultaneous
+edits, premature input and the handoff to the first race exchange. Its CTest
+output contains both players' menu images. The session test also changes
+individual fields in transit, including the grid and final Start message.
+The [mixed-build replay](#verify-stage-42) exercises setup before each race.
+
+### Stage 4.4 onwards — Live play
 
 Run the same two-seat simulation on both PCs. Exchange
 numbered inputs for the seats due to drive, with the host confirming their

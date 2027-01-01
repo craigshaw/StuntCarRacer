@@ -1,6 +1,5 @@
 #pragma once
-#include "assets/native_asset_initialization.h"
-#include "input/drive_input.h"
+#include "session/lan_setup.h"
 #include "platform/windows/lan_socket.h"
 
 namespace scr::runtime {
@@ -15,6 +14,10 @@ public:
     const std::array<DriveControlPreset,2>& presets()const noexcept{return presets_;}
     bool heartbeat(); // false on an orderly departure
     void leave();
+    void beginSetup(const NativeMemory& fresh,const std::string& name);
+    const LanSetup& setup()const{return setup_.value();}
+    bool stepSetup(const NativeMemory& fresh,LanCommand local);
+    const LinkedFixture& confirmedFixture()const;
     // Numbered drive masks for the two-process transport proof.
     unsigned exchangeInput(std::uint32_t exchange,unsigned localMask);
 private:
@@ -24,6 +27,7 @@ private:
     unsigned seat_;
     std::uint64_t id_{};
     std::array<DriveControlPreset,2> presets_{};
+    std::optional<LanSetup> setup_;
     std::uint32_t next_{};
 };
 

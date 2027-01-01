@@ -1,6 +1,7 @@
 // Standalone connection check. No player directories, saves or UI threads.
 #include "assets/native_startup.h"
 #include "session/lan_session.h"
+#include "lan_setup_window.h"
 #include <charconv>
 #include <conio.h>
 #include <iostream>
@@ -9,9 +10,22 @@
 namespace {
 using namespace scr::runtime;
 const char* name(DriveControlPreset p){return p==DriveControlPreset::Original?"original":"modern";}
-void lobby(LanSession session,bool check){
+void lobby(LanSession session,const NativeMemory& fresh,const std::string& driver,bool check){
     std::cout<<"connected "<<session.id()<<" P"<<session.seat()+1<<" "
              <<name(session.presets()[0])<<" "<<name(session.presets()[1])<<std::endl;
+    if(!driver.empty()){
+        session.beginSetup(fresh,driver);
+        if(!check){
+            runLanSetupWindow(session,fresh);
+            return;
+        }
+        // Unattended check of default Single Race selection and both ready votes.
+        for(unsigned step=0;step<3;++step){
+            const auto command=step==2?LanCommand::ready:session.seat()?LanCommand::idle:LanCommand::select;
+            if(!session.stepSetup(fresh,command))throw std::runtime_error("Setup cancelled");
+        }
+        reportLanSetup(session);
+    }
     if(check){
         if(!session.heartbeat())throw std::runtime_error("Peer left during connection check");
         session.leave();
@@ -33,8 +47,15 @@ void lobby(LanSession session,bool check){
 int wmain(int argc,wchar_t** argv)try{
     const bool check=argc>1&&std::wstring(argv[argc-1])==L"--check";
     if(check)--argc;
+    std::string driver;
+    if(argc>=7&&std::wstring(argv[argc-2])==L"--setup"){
+        const std::wstring value=argv[argc-1];
+        for(auto c:value)driver.push_back(c<128?char(c):'?');
+        if(!LanSetup::validName(driver))throw std::invalid_argument("Use 1-12 letters, digits, spaces or hyphens for the driver name");
+        argc-=2;
+    }
     if(argc<5||argc>6)throw std::invalid_argument(
-        "Usage: native_lan host|join IPv4 PORT ASSET_PACK [original|modern] [--check]");
+        "Usage: native_lan host|join IPv4 PORT ASSET_PACK [original|modern] [--setup NAME] [--check]");
     const std::wstring role=argv[1],preset=argc==6?argv[5]:L"original";
     if(role!=L"host"&&role!=L"join")throw std::invalid_argument("Expected host or join");
     if(preset!=L"original"&&preset!=L"modern")throw std::invalid_argument("Expected original or modern");
@@ -50,7 +71,7 @@ int wmain(int argc,wchar_t** argv)try{
     if(role==L"host"){
         LanHost host(address,port);
         std::cout<<"listening "<<address<<" "<<host.port()<<std::endl;
-        lobby(host.accept(*game.memory,local),check);
-    }else lobby(LanSession::join(address,port,*game.memory,local),check);
+        lobby(host.accept(*game.memory,local),*game.memory,driver,check);
+    }else lobby(LanSession::join(address,port,*game.memory,local),*game.memory,driver,check);
     return 0;
 }catch(const std::exception& error){std::cerr<<error.what()<<'\n';return 1;}

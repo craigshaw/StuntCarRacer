@@ -53,7 +53,8 @@ def peer(executable, pack, root, seat, track, rows, port):
     shutil.copyfile(pack, assets / "stunt-car-racer.scr-assets")
     (root / "controls.txt").write_text(
         "".join(f"{n} {row[seat]}\n" for n, row in enumerate(rows)), encoding="ascii")
-    command = [str(executable), str(seat), str(track)]
+    # LAN guests learn the circuit solely through the shared menu.
+    command = [str(executable), str(seat), str(0 if port is not None and seat else track)]
     if port is not None:
         command.append(str(port))
     with subprocess.Popen(command, cwd=root,

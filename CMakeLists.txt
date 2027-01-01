@@ -142,6 +142,7 @@ if(WIN32)
     app/race/linked_sync.cpp
     app/input/drive_input.cpp
     app/presentation/native_menu_render.cpp
+    app/menus/multiplayer_menu.cpp
     app/presentation/native_track_preview.cpp
     app/presentation/native_palette_fade.cpp
     app/presentation/native_competition_render.cpp
@@ -170,7 +171,8 @@ if(WIN32)
   target_link_libraries(scr_runtime PUBLIC scr_render scr_audio scr_state scr_records bcrypt)
   target_compile_features(scr_runtime PUBLIC cxx_std_17)
   include(cmake/AssetSources.cmake)
-  add_library(scr_lan STATIC EXCLUDE_FROM_ALL app/session/lan_session.cpp app/platform/windows/lan_socket.cpp)
+  add_library(scr_lan STATIC EXCLUDE_FROM_ALL app/session/lan_session.cpp app/session/lan_setup.cpp
+    app/platform/windows/lan_socket.cpp)
   target_link_libraries(scr_lan PUBLIC scr_runtime PRIVATE ws2_32 bcrypt)
   target_compile_features(scr_lan PUBLIC cxx_std_17)
   if(MSVC)
@@ -181,7 +183,6 @@ if(WIN32)
     app/session/native_hall_session.cpp
     app/session/native_enhanced_session.cpp
     app/menus/hall_browser.cpp
-    app/menus/multiplayer_menu.cpp
     app/presentation/hall_browser_render.cpp
     app/session/native_career_session.cpp
     app/session/native_multiplayer_checkpoint_session.cpp

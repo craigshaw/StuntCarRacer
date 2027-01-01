@@ -33,7 +33,19 @@ int main(int argc,char** argv)try{
             std::cout<<"listening "<<host.port()<<std::endl;
             lan.emplace(host.accept(*game.memory,preset));
         }
-        for(unsigned i=0;i<2;++i)fixture.drivers[i].preset=lan->presets()[i];
+        lan->beginSetup(*game.memory,local?"Guest":"Host");
+        while(!lan->setup().started()){
+            const auto& setup=lan->setup();
+            auto command=LanCommand::idle;
+            if(setup.reviewing())command=LanCommand::ready;
+            else if(!local){
+                const bool change=setup.menu().page()==MultiplayerMenu::Page::SingleRace&&
+                                  setup.menu().fixture().track!=track;
+                command=change?LanCommand::right:LanCommand::select;
+            }
+            if(!lan->stepSetup(*game.memory,command))throw std::runtime_error("Setup cancelled");
+        }
+        fixture=lan->confirmedFixture();
     }
     PresentedLinkedRace session(*game.memory,game.payload,fixture,local);
     const auto& race=session.race();

@@ -17,7 +17,10 @@ public:
     NativeMenuImage image(const NativeMemory&)const;
     Action update(NativeMenuInput pulse,DriveControlPreset preset);
     void returnFromRace()noexcept;
+    void beginLan(const std::array<DriveControlPreset,2>& presets);
+    void togglePreset(unsigned seat);
 private:
+    bool lan_{};
     Page page_{Page::Modes};
     unsigned choice_{};
     LinkedFixture fixture_;

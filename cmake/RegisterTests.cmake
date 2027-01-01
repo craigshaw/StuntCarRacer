@@ -72,6 +72,8 @@ if(WIN32)
   endif()
   scr_test(native_linked_race_tests "native;assets" "${SCR_TEST_ASSET_PACK}"
     "${SCR_TEST_ASSET_PACK}" "${linked_inputs}" ${linked_alternate})
+  scr_test(native_lan_setup_tests "native;assets;lan" "${SCR_TEST_ASSET_PACK}"
+    "${SCR_TEST_ASSET_PACK}" "${test_output}/native_lan_setup_tests" ${linked_alternate})
   scr_test(little_ramp_draft_tests "native;assets;timing" "${SCR_TEST_ASSET_PACK}"
     "${SCR_TEST_ASSET_PACK}" "${PROJECT_SOURCE_DIR}/tools/replay/tracks/little-ramp-raised.txt"
     "${PROJECT_SOURCE_DIR}/tests/replays/laps/little-ramp-raised.csv" "${test_output}/little_ramp_draft_tests")

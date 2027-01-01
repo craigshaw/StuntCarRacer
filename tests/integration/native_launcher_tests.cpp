@@ -176,7 +176,7 @@ void recording(const std::filesystem::path& pack,const std::filesystem::path& ro
     normal.resetLive();require(normal.liveRecording().empty()&&normal.liveTicks()==0,"Reset enabled recording");
 }
 WindowsLauncher* activeView{};NativeLauncher* activeModel{};bool drawingStatePreserved=true;
-HWND observedCombo{};
+HWND observedControl{};
 unsigned bufferedDraws{},directDraws{};
 // Final screenshots miss the native border shown between two paints. Watch
 // the actual child messages, including synchronous selection changes.
@@ -193,6 +193,7 @@ void checkIsolatedChange(HWND window,WindowsLauncher& view,NativeLauncher& model
     SetFocus(target);
     RedrawWindow(window,nullptr,nullptr,RDW_UPDATENOW|RDW_ALLCHILDREN);
     Repaints events;
+    observedControl=target;bufferedDraws=directDraws=0;
     for(auto id:unaffected){
         auto control=GetDlgItem(window,id);
         require(IsWindowVisible(control)&&SetWindowSubclass(control,watchControl,1,reinterpret_cast<DWORD_PTR>(&events)),
@@ -201,21 +202,53 @@ void checkIsolatedChange(HWND window,WindowsLauncher& view,NativeLauncher& model
     for(unsigned n=0;n<4;++n){
         if(setting==LauncherScaling){
             // Fit -> Integer -> Fit also replaces the adjacent control's choices.
-            view.navigate(0,model);view.navigate(n%2?8:4,model);view.navigate(0,model);
-        }else view.command(setting,model);
+            view.navigate(0,model);
+            require(view.navigate(n%2?8:4,model)==LauncherAction::RefreshDisplay,"New sizing did not request a display update");
+            require(view.navigate(0,model)==LauncherAction::None,"Navigation release requested a display update");
+        }else SendMessageW(target,BM_CLICK,0,0);
         // F10 refreshes the game behind the controls after handling input.
         InvalidateRect(window,nullptr,FALSE);
         RedrawWindow(window,nullptr,nullptr,RDW_UPDATENOW|RDW_ALLCHILDREN);
     }
     for(auto id:unaffected)RemoveWindowSubclass(GetDlgItem(window,id),watchControl,1);
+    observedControl=nullptr;
+    if(bufferedDraws!=4||directDraws)throw std::runtime_error("Expected one buffered paint per change to "+std::to_string(setting)+
+        ", observed "+std::to_string(bufferedDraws)+" buffered paints and "+std::to_string(directDraws)+" direct paints");
     if(events.selections||events.paints)throw std::runtime_error("Setting "+std::to_string(setting)+" caused "+std::to_string(events.selections)+
         " unrelated selection writes and "+std::to_string(events.paints)+" unrelated repaints");
     require(GetFocus()==target,"Changing a setting moved keyboard focus");
 }
+void checkBindingLights(HWND window,WindowsLauncher& view,NativeLauncher& model){
+    const auto flush=[&]{RedrawWindow(window,nullptr,nullptr,RDW_UPDATENOW|RDW_ALLCHILDREN);};
+    flush();
+    Repaints key,pad,unrelated;
+    for(unsigned id=BindingFirst;id<=BindingLast;++id){
+        auto& counts=id==BindingFirst?key:id==BindingFirst+18?pad:unrelated;
+        require(SetWindowSubclass(GetDlgItem(window,id),watchControl,1,reinterpret_cast<DWORD_PTR>(&counts)),
+            "Cannot observe input indicators");
+    }
+    // Win32 sets the previous-state bit for both auto-repeat and key-up.
+    view.key('W',true,false,model);flush();
+    view.key('W',true,true,model);flush();
+    view.key('W',false,true,model);flush();
+    DrivePad held{true};held.buttons=0x1000;
+    for(auto input:{DrivePad{},held,held,DrivePad{}}){
+        require(view.poll(input,model)==LauncherAction::None,"Input test requested a display update");
+        flush();
+    }
+    for(unsigned id=BindingFirst;id<=BindingLast;++id)RemoveWindowSubclass(GetDlgItem(window,id),watchControl,1);
+    require(key.paints==2&&pad.paints==2&&!unrelated.paints,"Input tests must redraw only the pressed and released bindings");
+}
 LRESULT CALLBACK procedure(HWND window,UINT kind,WPARAM key,LPARAM data){
+    if(kind==WM_COMMAND&&observedControl&&reinterpret_cast<HWND>(data)==observedControl&&HIWORD(key)==BN_CLICKED){
+        activeView->command(LOWORD(key),*activeModel);
+        return 0;
+    }
     if(kind==WM_DRAWITEM&&activeView){
         const auto& item=*reinterpret_cast<DRAWITEMSTRUCT*>(data);
-        if(observedCombo&&item.hwndItem==observedCombo){
+        // Owner-drawn buttons also receive ODA_SELECT and ODA_FOCUS hints.
+        // Only the final, complete face should be drawn.
+        if(observedControl&&item.hwndItem==observedControl&&(item.itemAction&ODA_DRAWENTIRE)){
             if(GetObjectType(item.hDC)==OBJ_MEMDC)++bufferedDraws;
             else ++directDraws;
         }
@@ -245,11 +278,6 @@ void snapshot(const std::filesystem::path& root,NativeLauncher& model,int width,
         SendMessageW(detail,CB_SETCURSEL,1,0);view.command(LauncherScaleDetail,model);require(model.preferences().filtering==NativeFiltering::Bilinear,"Launcher filter choice was not applied");
         model.change(1);model.change(1);view.sync(model);require(SendMessageW(detail,CB_GETCURSEL,0,0)==3,"Switching modes lost the chosen integer scale");
         const auto raceView=GetDlgItem(window,LauncherView);
-        observedCombo=raceView;bufferedDraws=directDraws=0;
-        RedrawWindow(raceView,nullptr,nullptr,RDW_INVALIDATE|RDW_ERASE|RDW_UPDATENOW);
-        observedCombo=nullptr;
-        if(!bufferedDraws||directDraws)throw std::runtime_error("Expected an offscreen dropdown paint, observed "+
-            std::to_string(bufferedDraws)+" buffered draws and "+std::to_string(directDraws)+" direct draws");
         require(SendMessageW(raceView,CB_GETCOUNT,0,0)==6,"Aspect menu does not offer all six views");
         wchar_t aspectLabel[64]{};SendMessageW(raceView,CB_GETLBTEXT,0,reinterpret_cast<LPARAM>(aspectLabel));
         require(std::wstring(aspectLabel)==L"4:3 (Original)","Original aspect label differs");
@@ -263,7 +291,18 @@ void snapshot(const std::filesystem::path& root,NativeLauncher& model,int width,
         require(model.preferences().view==NativeView::Widescreen,"Launcher did not select 16:9");
         SendMessageW(raceView,CB_GETLBTEXT,3,reinterpret_cast<LPARAM>(aspectLabel));
         require(std::wstring(aspectLabel)==L"21:9","21:9 aspect label differs");
-        SendMessageW(raceView,CB_SETCURSEL,3,0);view.command(LauncherView,model);
+        // A mouse selection can leave a native white inset with no pending
+        // paint. The selection handler must request the buffered frame itself.
+        SetFocus(raceView);
+        SendMessageW(raceView,CB_SETCURSEL,3,0);
+        ValidateRect(raceView,nullptr);
+        observedControl=raceView;bufferedDraws=directDraws=0;
+        view.command(LauncherView,model);
+        UpdateWindow(raceView);
+        observedControl=nullptr;
+        if(!bufferedDraws||directDraws)throw std::runtime_error("Expected a buffered redraw after selection, observed "+
+            std::to_string(bufferedDraws)+" buffered draws and "+std::to_string(directDraws)+" direct draws");
+        require(GetFocus()==raceView,"Selecting an aspect ratio lost the outer focus outline");
         require(model.preferences().view==NativeView::Cinema,"Launcher did not select 21:9");
         SendMessageW(raceView,CB_GETLBTEXT,4,reinterpret_cast<LPARAM>(aspectLabel));
         require(std::wstring(aspectLabel)==L"32:9","Ultrawide aspect label differs");
@@ -365,6 +404,7 @@ void snapshot(const std::filesystem::path& root,NativeLauncher& model,int width,
         require(model.activeBindings().keyboard[0]=='W'&&model.activeBindings().gamepad[0]==PadB,"Keyboard reset affected controller");
         view.command(ResetPad,model);
         view.command(TestInputs,model);
+        checkBindingLights(window,view,model);
         pad.buttons=0x2200;
         require(view.poll(pad,model)==LauncherAction::None&&view.capturing()&&IsWindowVisible(GetDlgItem(window,BindingFirst)),"Input test handled B or RB as navigation");
         press(VK_ESCAPE);view.poll({},model);

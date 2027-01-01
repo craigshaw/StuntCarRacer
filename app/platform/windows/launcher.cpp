@@ -26,7 +26,6 @@ void syncLabel(HWND control,const std::wstring& label){
     GetWindowTextW(control,current,128);
     if(label==current)return;
     SetWindowTextW(control,label.c_str());
-    InvalidateRect(control,nullptr,FALSE);
 }
 void comboFrame(HWND child,HDC dc,RECT rect){
     for(unsigned n=0;n<3;++n){
@@ -40,22 +39,35 @@ void comboFrame(HWND child,HDC dc,RECT rect){
     SelectObject(dc,old);DeleteObject(pen);
 }
 LRESULT CALLBACK controlProcedure(HWND child,UINT message,WPARAM key,LPARAM data,UINT_PTR,DWORD_PTR){
-    if(message==WM_SETFOCUS||message==WM_KILLFOCUS){
+    const auto id=GetDlgCtrlID(child);
+    const bool combo=isCombo(id);
+    if(!combo&&message==WM_SETTEXT){
+        // BUTTON clears and draws synchronously on a caption change. Store
+        // the accessible caption, then paint with the final button state.
+        const auto result=DefWindowProcW(child,message,key,data);
+        InvalidateRect(child,nullptr,FALSE);
+        return result;
+    }
+    if(message==WM_SETFOCUS||message==WM_KILLFOCUS||
+        (combo&&(message==CB_SETCURSEL||message==CB_RESETCONTENT||message==WM_COMMAND))){
+        // The combo writes a white inset straight to its window DC during
+        // selection changes, including notifications from its popup list.
+        const bool defer=combo&&IsWindowVisible(child);
+        if(defer)DefSubclassProc(child,WM_SETREDRAW,FALSE,0);
         const auto result=DefSubclassProc(child,message,key,data);
-        // Native focus changes can draw directly, outside WM_PAINT. Repaint
-        // the complete custom surface so the previous outline is cleared.
+        if(defer)DefSubclassProc(child,WM_SETREDRAW,TRUE,0);
         InvalidateRect(child,nullptr,FALSE);return result;
     }
     if(message==WM_ERASEBKGND)return 1; // Each owner-drawn face covers the client.
-    if((message==WM_PAINT||message==WM_PRINT||message==WM_PRINTCLIENT)&&isCombo(GetDlgCtrlID(child))){
+    if(message==WM_PAINT||message==WM_PRINT||message==WM_PRINTCLIENT){
         RECT rect{};GetClientRect(child,&rect);
         if(message!=WM_PAINT||key){
             const auto result=DefSubclassProc(child,message,key,data);
-            comboFrame(child,reinterpret_cast<HDC>(key),rect);
+            if(combo)comboFrame(child,reinterpret_cast<HDC>(key),rect);
             return result;
         }
-        // The native combo paints its own bright frame. Compose it and our
-        // dark frame together offscreen so only the finished control appears.
+        // Present the complete face (including text, switch and focus ring)
+        // in one blit, just like the background and preview.
         PAINTSTRUCT paint{};
         if(const auto target=BeginPaint(child,&paint)){
             if(!IsRectEmpty(&rect)){
@@ -72,8 +84,6 @@ LRESULT CALLBACK controlProcedure(HWND child,UINT message,WPARAM key,LPARAM data
         return 0;
     }
     if(message==WM_KEYDOWN||message==WM_KEYUP){
-        const auto id=GetDlgCtrlID(child);
-        const bool combo=isCombo(id);
         if(combo&&SendMessageW(child,CB_GETDROPPEDSTATE,0,0))return DefSubclassProc(child,message,key,data);
         unsigned nav=key==VK_UP?1:key==VK_DOWN?2:key==VK_LEFT?4:key==VK_RIGHT?8:(key==VK_RETURN||key==VK_SPACE)?16:key==VK_ESCAPE?32:0;
         if(nav){if(message==WM_KEYDOWN&&(data&0x40000000))return 0;if(message==WM_KEYUP)nav=0;SendMessageW(GetParent(child),WindowsLauncher::navigationMessage,nav,0);return 0;}
@@ -183,7 +193,6 @@ void WindowsLauncher::sync(const NativeLauncher& model){
             const auto selection=valueAt(value,preferenceRow(id));
             if(SendMessageW(child(id),CB_GETCURSEL,0,0)!=LRESULT(selection)){
                 SendMessageW(child(id),CB_SETCURSEL,selection,0);
-                InvalidateRect(child(id),nullptr,FALSE);
             }
         }
         if(toggle(id)){
@@ -206,9 +215,11 @@ void WindowsLauncher::change(NativeLauncher& model,unsigned id,int direction){
 }
 void WindowsLauncher::selectTab(unsigned id,const NativeLauncher& model){
     cancelCapture();
-    tab_=id;
-    layout(parent_);
-    sync(model);
+    if(tab_!=id){
+        tab_=id;
+        layout(parent_);
+        sync(model);
+    }
     SetFocus(child(id));
 }
 void WindowsLauncher::cancelCapture(){
@@ -216,13 +227,13 @@ void WindowsLauncher::cancelCapture(){
         testing_=false;
         waitPad_=true;
         SetWindowTextW(child(TestInputs),L"Test inputs");
-        refreshLights();
+        InvalidateRect(parent_,nullptr,FALSE);
     }
     if(!capture_)return;
     const auto target=capture_;
     capture_=conflict_=0;
     hint_.clear();
-    if(visible_){layout(parent_);SetFocus(child(target));refreshLights();}
+    if(visible_){layout(parent_);SetFocus(child(target));}
 }
 void WindowsLauncher::releaseNavigation(){
     previous_=~0u;
@@ -232,10 +243,17 @@ void WindowsLauncher::releaseNavigation(){
     cancelCapture();
     refreshLights();
 }
-void WindowsLauncher::refreshLights(){
+void WindowsLauncher::refreshLights(unsigned key,unsigned changedPad){
     if(!visible_||tab_!=ControlsTab)return;
-    InvalidateRect(parent_,nullptr,FALSE);
-    for(unsigned id=BindingFirst;id<=BindingLast;++id)InvalidateRect(child(id),nullptr,FALSE);
+    bool changed=false;
+    for(unsigned id=BindingFirst;id<=BindingLast;++id){
+        const auto code=codeAt(displayed_,id);
+        if(key&&(padSlot(id)||code!=key))continue;
+        if(changedPad&&(!padSlot(id)||!(changedPad&(1u<<code))))continue;
+        InvalidateRect(child(id),nullptr,FALSE);
+        changed=true;
+    }
+    if(changed)RedrawWindow(parent_,nullptr,nullptr,RDW_INVALIDATE|RDW_NOCHILDREN);
 }
 void WindowsLauncher::assign(unsigned code,NativeLauncher& model,bool confirmed){
     const bool pad=padSlot(capture_);
@@ -260,7 +278,7 @@ void WindowsLauncher::assign(unsigned code,NativeLauncher& model,bool confirmed)
         cancelCapture();
         sync(model);
     }
-    refreshLights();
+    InvalidateRect(parent_,nullptr,FALSE);
 }
 LauncherAction WindowsLauncher::command(unsigned id,NativeLauncher& model){
     if(testing_){
@@ -278,7 +296,7 @@ LauncherAction WindowsLauncher::command(unsigned id,NativeLauncher& model){
     if(id==TestInputs){
         testing_=true;
         SetWindowTextW(child(TestInputs),L"Done");
-        refreshLights();
+        InvalidateRect(parent_,nullptr,FALSE);
         return LauncherAction::None;
     }
     if(id==LauncherAdf&&!editing_)return LauncherAction::ChooseAdf;
@@ -288,8 +306,10 @@ LauncherAction WindowsLauncher::command(unsigned id,NativeLauncher& model){
         const auto info=L"Supported ADFs\n"+supportedAdfNames()+L"\n\nGame data\n"+model.paths().pack.wstring();
         MessageBoxW(parent_,info.c_str(),L"Game data details",MB_OK|MB_ICONINFORMATION);
         releaseNavigation();
-    }else if(id>=DisplayTab&&id<=GameplayTab)selectTab(id,model);
-    else if(id==LauncherReset){
+    }else if(id>=DisplayTab&&id<=GameplayTab){
+        selectTab(id,model);
+        return LauncherAction::None;
+    }else if(id==LauncherReset){
         if(editing_)editing_->draft()=originalPreferences();
         else model.resetPreferences();
     }else if(id==ResetKeys||id==ResetPad){
@@ -303,19 +323,24 @@ LauncherAction WindowsLauncher::command(unsigned id,NativeLauncher& model){
             L"Press a key for "+std::wstring(actions[slot(id)/2])+L". Esc cancels.";
         layout(parent_);
         SetFocus(child(padSlot(id)?PadFirst:id));
+        return LauncherAction::None;
     }else if(toggle(id))change(model,id);
     else if(isCombo(id)){
         const auto chosen=SendMessageW(child(id),CB_GETCURSEL,0,0);
         for(unsigned n=0;n<=maximumIntegerScale&&chosen>=0&&valueAt(prefs(model),preferenceRow(id))!=unsigned(chosen);++n)change(model,id);
+        // The selected index already matches, so sync skips this combo.
+        InvalidateRect(child(id),nullptr,FALSE);
     }
     sync(model);
-    return LauncherAction::None;
+    return id==LauncherReset||toggle(id)||isCombo(id)?LauncherAction::RefreshDisplay:LauncherAction::None;
 }
 
 bool WindowsLauncher::key(unsigned key,bool down,bool repeat,NativeLauncher& model){
     if(key>=keys_.size())return false;
-    keys_[key]=down;
-    if(tab_==ControlsTab&&!repeat)refreshLights();
+    if(keys_[key]!=down){
+        keys_[key]=down;
+        refreshLights(key);
+    }
     if(!down)return false;
     if(testing_){
         if(key==VK_ESCAPE)cancelCapture();
@@ -337,7 +362,7 @@ bool WindowsLauncher::key(unsigned key,bool down,bool repeat,NativeLauncher& mod
         if(key==VK_DELETE&&!conflict_){assign(0,model);return true;}
         if(!conflict_&&!padSlot(capture_)){
             if(bindableKey(key))assign(key,model);
-            else{hint_=L"That key is reserved. Try another key or press Esc.";refreshLights();}
+            else{hint_=L"That key is reserved. Try another key or press Esc.";InvalidateRect(parent_,nullptr,FALSE);}
             return true;
         }
         return key!=VK_RETURN&&key!=VK_SPACE&&(key<VK_LEFT||key>VK_DOWN);
@@ -394,13 +419,21 @@ LauncherAction WindowsLauncher::navigate(unsigned navigation,NativeLauncher& mod
         SetFocus(child(pressed&2?BindingFirst+(id==ResetPad?2:0):id==ResetPad?ResetKeys:ResetPad));
     }else if(pressed&1)selectFocus(-1);
     else if(pressed&2)selectFocus(1);
-    else if((isCombo(id)||toggle(id))&&(pressed&(4|8|16))){change(model,id,(pressed&4)?-1:1);sync(model);}
+    else if((isCombo(id)||toggle(id))&&(pressed&(4|8|16))){
+        change(model,id,(pressed&4)?-1:1);
+        sync(model);
+        return LauncherAction::RefreshDisplay;
+    }
     else if(pressed&16)return command(id,model);
     return LauncherAction::None;
 }
 LauncherAction WindowsLauncher::poll(const DrivePad& pad,NativeLauncher& model){
     const auto down=padInputs(pad),fresh=down&~padDown_;
-    if(down!=padDown_){padDown_=down;refreshLights();}
+    if(down!=padDown_){
+        const auto changed=down^padDown_;
+        padDown_=down;
+        refreshLights(0,changed);
+    }
     const auto nav=displayPadNavigation(pad)|((down&(1u<<PadLB))?64:0)|((down&(1u<<PadRB))?128:0);
     if(waitPad_){previous_=nav;if(!down)waitPad_=false;return LauncherAction::None;}
     if(capture_&&padSlot(capture_)&&!conflict_){

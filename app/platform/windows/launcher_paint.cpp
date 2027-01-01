@@ -349,6 +349,12 @@ void WindowsLauncher::paint(HDC dc,int width,int height,const NativeLauncher& mo
 }
 
 void WindowsLauncher::drawButton(const DRAWITEMSTRUCT& item){
+    // BUTTON sends synchronous press/release and focus draws before the
+    // click handler can update the value. Let WM_PAINT combine those changes.
+    if(item.CtlType==ODT_BUTTON&&!(item.itemAction&ODA_DRAWENTIRE)){
+        if(!toggle(item.CtlID))InvalidateRect(item.hwndItem,nullptr,FALSE);
+        return;
+    }
     auto dc=item.hDC;
     const auto saved=SaveDC(dc);
     const auto id=item.CtlID;

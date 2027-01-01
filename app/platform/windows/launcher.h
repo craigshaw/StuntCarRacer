@@ -12,7 +12,7 @@ enum LauncherControl : unsigned { LauncherAdf=1001,LauncherDetails,LauncherDispl
     ResetKeys,ResetPad,BindingFirst,BindingLast=BindingFirst+19,ConfirmBinding,CancelBinding,ClearBinding,
     PadFirst,PadLast=PadFirst+StickRight-1,TestInputs };
 constexpr unsigned launcherControlCount=TestInputs-LauncherAdf+1;
-enum class LauncherAction { None, ChooseAdf, Play, Quit, Apply, Cancel };
+enum class LauncherAction { None, ChooseAdf, Play, Quit, Apply, Cancel, RefreshDisplay };
 
 // The launcher and paused F10 editor use the same child windows. Their
 // transactions belong to NativeLauncher and NativeDisplaySettings respectively.
@@ -66,7 +66,7 @@ private:
     const NativeDisplayPreferences& prefs(const NativeLauncher& model)const{return editing_?editing_->preferences():model.preferences();}
     DriveBindings& bindings(NativeLauncher& model){return editing_?editing_->draft().activeBindings():model.activeBindings();}
     void assign(unsigned,NativeLauncher&,bool confirmed=false);
-    void refreshLights();
+    void refreshLights(unsigned key=0,unsigned changedPad=0);
     void drawPreview(HDC,RECT,const NativeLauncher&);
 };
 } // namespace scr::runtime

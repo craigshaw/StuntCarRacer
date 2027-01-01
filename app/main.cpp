@@ -152,6 +152,7 @@ private:
         display_.apply(window,settings_.preferences());SetFocus(window);clearGameInput();
     }
     void launcherAction(HWND window,LauncherAction action){
+        if(action==LauncherAction::None)return;
         if(game_){
             if(!displayEditing_)return;
             const bool applied=action==LauncherAction::Apply&&saveSettings();
@@ -306,10 +307,13 @@ private:
         if(suppressInput_&&std::none_of(blockedKeys_.begin(),blockedKeys_.end(),[](bool down){return down;})&&
             !padInputs(pad_.pad))suppressInput_=false;
         if(!wasBlocked)update(window,elapsed);
-        if(!IsIconic(window)){InvalidateRect(window,nullptr,FALSE);UpdateWindow(window);}
+        // Settings pause the game. The editor invalidates its own changes,
+        // so idle controller polls need no game render or preview redraw.
+        if(!displayEditing_&&!IsIconic(window)){InvalidateRect(window,nullptr,FALSE);UpdateWindow(window);}
         const auto now=std::chrono::steady_clock::now();const auto seconds=std::chrono::duration<double>(now-fpsStart_).count();
         if(seconds>=1){fps_=frames_/seconds;frames_=0;fpsStart_=now;
-            std::wostringstream title;title<<L"Stunt Car Racer  |  "<<std::fixed<<std::setprecision(1)<<fps_<<L" FPS";
+            std::wostringstream title;title<<L"Stunt Car Racer";
+            if(!displayEditing_)title<<L"  |  "<<std::fixed<<std::setprecision(1)<<fps_<<L" FPS";
             if(settings_.blocksGame())title<<L"  |  Paused";
             if(settings_.preferences().interpolate)title<<L"  |  Interpolation";
             const bool escapeMenu=game_->page()==NativeMenuPage::Race||(game_->openingActive()&&game_->openingPage()==NativeOpeningPage::Mode);

@@ -3,7 +3,7 @@
 A port of the original **Stunt Car Racer** for Windows. Bring your own Amiga
 disk image. No emulator required.
 
-**[Download v0.6.1 for Windows x64][download]** · [SHA-256][checksum] · [How to play](#play)
+**[Download v0.7.0 for Windows x64][download]** · [SHA-256][checksum] · [How to play](#play)
 
 [![Stunt Car Racer running in 16:9](docs/screenshots/hero.png)](docs/screenshots/hero.png)
 
@@ -24,6 +24,8 @@ disk image. No emulator required.
   Championship.
 - **Widescreen and ultrawide.** Original and Extended 4:3, 16:9, 21:9, 32:9
   and Auto (Native) views keep the original car artwork at the same scale.
+  The Display tab previews each aspect ratio and lets you switch between a
+  solid and translucent roll cage in widescreen.
 - **Display options.** Optional 60 FPS smoothing, fullscreen, integer scaling
   and nearest-neighbour or bilinear filtering.
 - **Keyboard and controller.** XInput support, Original and Modern driving
@@ -141,7 +143,7 @@ Setup, both launch methods use `recompdata/` in that installation. If both
 folders contain game files, a valid import in `recompdata/` takes priority.
 Your other saves stay in `data/`. The game never copies or merges them.
 
-To upgrade from v0.6.0, close the game, back up the folder and extract the new
+To upgrade from v0.6.x, close the game, back up the folder and extract the new
 ZIP over the old files. Keep both data folders if present. To move the game to
 another PC, copy the whole folder with the game closed.
 
@@ -185,5 +187,5 @@ Original contributions use the MIT License. The ZIP includes `LICENSE` and
 This is an unofficial project, unaffiliated with the original game's rights holders.
 Game artwork in the screenshots belongs to its respective rights holders.
 
-[download]: https://github.com/craigshaw/StuntCarRacer/releases/download/v0.6.1/StuntCarRacer-v0.6.1-windows-x64.zip
-[checksum]: https://github.com/craigshaw/StuntCarRacer/releases/download/v0.6.1/StuntCarRacer-v0.6.1-windows-x64.zip.sha256
+[download]: https://github.com/craigshaw/StuntCarRacer/releases/download/v0.7.0/StuntCarRacer-v0.7.0-windows-x64.zip
+[checksum]: https://github.com/craigshaw/StuntCarRacer/releases/download/v0.7.0/StuntCarRacer-v0.7.0-windows-x64.zip.sha256

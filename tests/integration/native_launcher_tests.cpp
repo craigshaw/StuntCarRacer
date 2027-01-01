@@ -1,6 +1,7 @@
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <commctrl.h>
 #include <objidl.h>
 #include <gdiplus.h>
 #include "launcher/native_launcher.h"
@@ -10,6 +11,7 @@
 #include "persistence/player_preferences.h"
 #include "race/race_scene.h"
 #include <fstream>
+#include <initializer_list>
 #include <iostream>
 #include <stdexcept>
 
@@ -174,9 +176,49 @@ void recording(const std::filesystem::path& pack,const std::filesystem::path& ro
     normal.resetLive();require(normal.liveRecording().empty()&&normal.liveTicks()==0,"Reset enabled recording");
 }
 WindowsLauncher* activeView{};NativeLauncher* activeModel{};bool drawingStatePreserved=true;
+HWND observedCombo{};
+unsigned bufferedDraws{},directDraws{};
+// Final screenshots miss the native border shown between two paints. Watch
+// the actual child messages, including synchronous selection changes.
+struct Repaints {unsigned selections{},paints{};};
+LRESULT CALLBACK watchControl(HWND window,UINT message,WPARAM key,LPARAM data,UINT_PTR,DWORD_PTR ref){
+    auto& events=*reinterpret_cast<Repaints*>(ref);
+    if(message==CB_SETCURSEL)++events.selections;
+    if(message==WM_PAINT)++events.paints;
+    return DefSubclassProc(window,message,key,data);
+}
+void checkIsolatedChange(HWND window,WindowsLauncher& view,NativeLauncher& model,LauncherControl setting,
+    std::initializer_list<unsigned> unaffected){
+    const auto target=GetDlgItem(window,setting);
+    SetFocus(target);
+    RedrawWindow(window,nullptr,nullptr,RDW_UPDATENOW|RDW_ALLCHILDREN);
+    Repaints events;
+    for(auto id:unaffected){
+        auto control=GetDlgItem(window,id);
+        require(IsWindowVisible(control)&&SetWindowSubclass(control,watchControl,1,reinterpret_cast<DWORD_PTR>(&events)),
+            "Cannot observe the visible settings controls");
+    }
+    for(unsigned n=0;n<4;++n){
+        if(setting==LauncherScaling){
+            // Fit -> Integer -> Fit also replaces the adjacent control's choices.
+            view.navigate(0,model);view.navigate(n%2?8:4,model);view.navigate(0,model);
+        }else view.command(setting,model);
+        // F10 refreshes the game behind the controls after handling input.
+        InvalidateRect(window,nullptr,FALSE);
+        RedrawWindow(window,nullptr,nullptr,RDW_UPDATENOW|RDW_ALLCHILDREN);
+    }
+    for(auto id:unaffected)RemoveWindowSubclass(GetDlgItem(window,id),watchControl,1);
+    if(events.selections||events.paints)throw std::runtime_error("Setting "+std::to_string(setting)+" caused "+std::to_string(events.selections)+
+        " unrelated selection writes and "+std::to_string(events.paints)+" unrelated repaints");
+    require(GetFocus()==target,"Changing a setting moved keyboard focus");
+}
 LRESULT CALLBACK procedure(HWND window,UINT kind,WPARAM key,LPARAM data){
     if(kind==WM_DRAWITEM&&activeView){
         const auto& item=*reinterpret_cast<DRAWITEMSTRUCT*>(data);
+        if(observedCombo&&item.hwndItem==observedCombo){
+            if(GetObjectType(item.hDC)==OBJ_MEMDC)++bufferedDraws;
+            else ++directDraws;
+        }
         const auto mode=GetBkMode(item.hDC);const auto colour=GetTextColor(item.hDC);const auto background=GetBkColor(item.hDC);
         activeView->drawButton(item);
         drawingStatePreserved&=GetBkMode(item.hDC)==mode&&GetTextColor(item.hDC)==colour&&GetBkColor(item.hDC)==background;
@@ -186,7 +228,7 @@ LRESULT CALLBACK procedure(HWND window,UINT kind,WPARAM key,LPARAM data){
 }
 void snapshot(const std::filesystem::path& root,NativeLauncher& model,int width,int height,const wchar_t* name){
     WNDCLASSW type{};type.lpfnWndProc=procedure;type.hInstance=GetModuleHandleW(nullptr);type.lpszClassName=L"SCRLauncherTest";RegisterClassW(&type);
-    const auto window=CreateWindowExW(WS_EX_TOOLWINDOW,type.lpszClassName,L"Launcher test",WS_POPUP,-30000,-30000,width,height,nullptr,nullptr,type.hInstance,nullptr);
+    const auto window=CreateWindowExW(WS_EX_TOOLWINDOW,type.lpszClassName,L"Launcher test",WS_POPUP|WS_CLIPCHILDREN,-30000,-30000,width,height,nullptr,nullptr,type.hInstance,nullptr);
     require(window!=nullptr,"Cannot create launcher test window");
     WindowsLauncher view;activeView=&view;activeModel=&model;view.create(window);view.sync(model);ShowWindow(window,SW_SHOWNOACTIVATE);view.focusInitial(model);
     require(GetFocus()==GetDlgItem(window,model.ready()?LauncherPlay:LauncherAdf),"Initial launcher focus differs");
@@ -203,6 +245,11 @@ void snapshot(const std::filesystem::path& root,NativeLauncher& model,int width,
         SendMessageW(detail,CB_SETCURSEL,1,0);view.command(LauncherScaleDetail,model);require(model.preferences().filtering==NativeFiltering::Bilinear,"Launcher filter choice was not applied");
         model.change(1);model.change(1);view.sync(model);require(SendMessageW(detail,CB_GETCURSEL,0,0)==3,"Switching modes lost the chosen integer scale");
         const auto raceView=GetDlgItem(window,LauncherView);
+        observedCombo=raceView;bufferedDraws=directDraws=0;
+        RedrawWindow(raceView,nullptr,nullptr,RDW_INVALIDATE|RDW_ERASE|RDW_UPDATENOW);
+        observedCombo=nullptr;
+        if(!bufferedDraws||directDraws)throw std::runtime_error("Expected an offscreen dropdown paint, observed "+
+            std::to_string(bufferedDraws)+" buffered draws and "+std::to_string(directDraws)+" direct draws");
         require(SendMessageW(raceView,CB_GETCOUNT,0,0)==6,"Aspect menu does not offer all six views");
         wchar_t aspectLabel[64]{};SendMessageW(raceView,CB_GETLBTEXT,0,reinterpret_cast<LPARAM>(aspectLabel));
         require(std::wstring(aspectLabel)==L"4:3 (Original)","Original aspect label differs");
@@ -245,6 +292,8 @@ void snapshot(const std::filesystem::path& root,NativeLauncher& model,int width,
     const auto dc=CreateCompatibleDC(nullptr);BITMAPINFO info{};info.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);info.bmiHeader.biWidth=width;info.bmiHeader.biHeight=-height;info.bmiHeader.biPlanes=1;info.bmiHeader.biBitCount=32;
     void* pixels{};const auto bitmap=CreateDIBSection(dc,&info,DIB_RGB_COLORS,&pixels,nullptr,0);const auto previous=SelectObject(dc,bitmap);
     NativeDisplaySettings settings(model.preferences());
+    const std::initializer_list<unsigned> displayNeighbours{LauncherDisplay,LauncherView,LauncherScaling,LauncherScaleDetail,GameplayTab};
+    const std::initializer_list<unsigned> gameplayNeighbours{LauncherTiming,LauncherNavigation,DisplayTab,ControlsTab};
     const auto shot=[&](const std::filesystem::path& path){
     if(settings.blocksGame()){
         WindowsGameDisplay display;
@@ -269,6 +318,10 @@ void snapshot(const std::filesystem::path& root,NativeLauncher& model,int width,
             return result;
         };
         const auto translucent=preview();
+        checkIsolatedChange(window,view,model,LauncherRollCage,displayNeighbours);
+        checkIsolatedChange(window,view,model,LauncherMotion,displayNeighbours);
+        checkIsolatedChange(window,view,model,LauncherScaling,{LauncherDisplay,LauncherView,GameplayTab});
+        view.focusInitial(model);
         view.command(LauncherRollCage,model);capture(L"solid");
         require(preview()!=translucent,"Race preview did not update the cage");
         view.command(LauncherRollCage,model);
@@ -317,6 +370,8 @@ void snapshot(const std::filesystem::path& root,NativeLauncher& model,int width,
         press(VK_ESCAPE);view.poll({},model);
         require(!view.capturing(),"Input test did not release navigation");
         view.command(GameplayTab,model);capture(L"gameplay");
+        checkIsolatedChange(window,view,model,LauncherGhost,gameplayNeighbours);
+        SetFocus(GetDlgItem(window,GameplayTab));
         const auto ghost=preview();
         view.command(LauncherGhost,model);capture(L"solo");
         require(ghost!=preview(),"Practice preview did not render the ghost");
@@ -324,12 +379,15 @@ void snapshot(const std::filesystem::path& root,NativeLauncher& model,int width,
         view.command(LauncherGhost,model);
         settings.openSettings();view.openSettings(settings,model);
         capture(L"f10-display");
+        checkIsolatedChange(window,view,model,LauncherRollCage,displayNeighbours);
+        checkIsolatedChange(window,view,model,LauncherScaling,{LauncherDisplay,LauncherView,GameplayTab});
         view.poll({},model);pad.buttons=0x0200;view.poll(pad,model);view.poll(pad,model);
         require(IsWindowVisible(GetDlgItem(window,BindingFirst))&&!IsWindowVisible(GetDlgItem(window,LauncherAdf)),"Shoulder button failed to select Controls");
         capture(L"f10-controls");
         view.command(BindingFirst,model);press('Z');
         require(settings.preferences().activeBindings().keyboard[0]=='Z'&&model.activeBindings().keyboard[0]=='W',"In-game edit leaked into launcher");
         view.command(GameplayTab,model);capture(L"f10-gameplay");
+        checkIsolatedChange(window,view,model,LauncherGhost,gameplayNeighbours);
         view.command(LauncherGhost,model);
         require(view.command(LauncherQuit,model)==LauncherAction::Cancel,"F10 Cancel requested exit");
         settings.back();require(settings.preferences()==model.preferences(),"Cancel lost original bindings");

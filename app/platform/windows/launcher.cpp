@@ -1,6 +1,7 @@
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
 #include "platform/windows/launcher_controls.h"
+#include "platform/windows/game_display.h"
 #include "assets/local_asset_pack.h"
 #include <commctrl.h>
 #include <algorithm>
@@ -20,6 +21,24 @@ unsigned preferenceRow(unsigned id){
     }
 }
 void fill(HDC dc,RECT rect,COLORREF colour){const auto brush=CreateSolidBrush(colour);FillRect(dc,&rect,brush);DeleteObject(brush);}
+void syncLabel(HWND control,const std::wstring& label){
+    wchar_t current[128]{};
+    GetWindowTextW(control,current,128);
+    if(label==current)return;
+    SetWindowTextW(control,label.c_str());
+    InvalidateRect(control,nullptr,FALSE);
+}
+void comboFrame(HWND child,HDC dc,RECT rect){
+    for(unsigned n=0;n<3;++n){
+        const auto brush=CreateSolidBrush(n?panel:GetFocus()==child?amber:line);
+        FrameRect(dc,&rect,brush);DeleteObject(brush);InflateRect(&rect,-1,-1);
+    }
+    RECT arrow=rect;arrow.left=arrow.right-24;fill(dc,arrow,panel);
+    const auto pen=CreatePen(PS_SOLID,1,muted);const auto old=SelectObject(dc,pen);
+    const int x=(arrow.left+arrow.right)/2,y=(arrow.top+arrow.bottom)/2;
+    MoveToEx(dc,x-4,y-2,nullptr);LineTo(dc,x,y+2);LineTo(dc,x+4,y-2);
+    SelectObject(dc,old);DeleteObject(pen);
+}
 LRESULT CALLBACK controlProcedure(HWND child,UINT message,WPARAM key,LPARAM data,UINT_PTR,DWORD_PTR){
     if(message==WM_SETFOCUS||message==WM_KILLFOCUS){
         const auto result=DefSubclassProc(child,message,key,data);
@@ -27,14 +46,30 @@ LRESULT CALLBACK controlProcedure(HWND child,UINT message,WPARAM key,LPARAM data
         // the complete custom surface so the previous outline is cleared.
         InvalidateRect(child,nullptr,FALSE);return result;
     }
+    if(message==WM_ERASEBKGND)return 1; // Each owner-drawn face covers the client.
     if((message==WM_PAINT||message==WM_PRINT||message==WM_PRINTCLIENT)&&isCombo(GetDlgCtrlID(child))){
-        const auto result=DefSubclassProc(child,message,key,data);const auto dc=message==WM_PAINT?GetDC(child):reinterpret_cast<HDC>(key);RECT rect{};GetClientRect(child,&rect);
-        // Keep the native combobox's accessibility and popup, while matching
-        // its closed border and arrow to the launcher surface.
-        for(unsigned n=0;n<3;++n){const auto brush=CreateSolidBrush(n?panel:GetFocus()==child?amber:line);FrameRect(dc,&rect,brush);DeleteObject(brush);InflateRect(&rect,-1,-1);}
-        RECT arrow=rect;arrow.left=arrow.right-24;fill(dc,arrow,panel);
-        const auto pen=CreatePen(PS_SOLID,1,muted);const auto old=SelectObject(dc,pen);const int x=(arrow.left+arrow.right)/2,y=(arrow.top+arrow.bottom)/2;
-        MoveToEx(dc,x-4,y-2,nullptr);LineTo(dc,x,y+2);LineTo(dc,x+4,y-2);SelectObject(dc,old);DeleteObject(pen);if(message==WM_PAINT)ReleaseDC(child,dc);return result;
+        RECT rect{};GetClientRect(child,&rect);
+        if(message!=WM_PAINT||key){
+            const auto result=DefSubclassProc(child,message,key,data);
+            comboFrame(child,reinterpret_cast<HDC>(key),rect);
+            return result;
+        }
+        // The native combo paints its own bright frame. Compose it and our
+        // dark frame together offscreen so only the finished control appears.
+        PAINTSTRUCT paint{};
+        if(const auto target=BeginPaint(child,&paint)){
+            if(!IsRectEmpty(&rect)){
+                const auto draw=[&](HDC dc){SendMessageW(child,WM_PRINT,reinterpret_cast<WPARAM>(dc),PRF_CLIENT);};
+                WindowsBackBuffer buffer;
+                try{
+                    buffer.paint(target,rect.right,rect.bottom,draw);
+                }catch(const std::runtime_error&){
+                    draw(target);
+                }
+            }
+            EndPaint(child,&paint);
+        }
+        return 0;
     }
     if(message==WM_KEYDOWN||message==WM_KEYUP){
         const auto id=GetDlgCtrlID(child);
@@ -128,10 +163,11 @@ void WindowsLauncher::sync(const NativeLauncher& model){
     if(!parent_)return;
     const auto& value=prefs(model);
     displayed_=value.activeBindings();
-    SetWindowTextW(child(LauncherAdf),model.ready()?L"Change ADF…":L"Choose ADF…");
-    SetWindowTextW(child(LauncherQuit),editing_?L"Cancel":L"Quit");
-    SetWindowTextW(child(LauncherPlay),editing_?L"Apply":L"Play");
-    EnableWindow(child(LauncherPlay),editing_||model.ready());
+    syncLabel(child(LauncherAdf),model.ready()?L"Change ADF…":L"Choose ADF…");
+    syncLabel(child(LauncherQuit),editing_?L"Cancel":L"Quit");
+    syncLabel(child(LauncherPlay),editing_?L"Apply":L"Play");
+    const bool canPlay=editing_||model.ready();
+    if(bool(IsWindowEnabled(child(LauncherPlay)))!=canPlay)EnableWindow(child(LauncherPlay),canPlay);
     const auto detail=child(LauncherScaleDetail);
     const bool integer=value.scaling==NativeScaling::Integer;
     const int count=integer?int(maximumIntegerScale+1):2;
@@ -143,19 +179,25 @@ void WindowsLauncher::sync(const NativeLauncher& model){
         }
     }
     for(unsigned id=LauncherAdf;id<=LauncherGhost;++id){
-        if(isCombo(id))SendMessageW(child(id),CB_SETCURSEL,valueAt(value,preferenceRow(id)),0);
+        if(isCombo(id)){
+            const auto selection=valueAt(value,preferenceRow(id));
+            if(SendMessageW(child(id),CB_GETCURSEL,0,0)!=LRESULT(selection)){
+                SendMessageW(child(id),CB_SETCURSEL,selection,0);
+                InvalidateRect(child(id),nullptr,FALSE);
+            }
+        }
         if(toggle(id)){
             const auto label=id==LauncherMotion?L"60 FPS smoothing":id==LauncherGhost?L"Practice ghost":L"Translucent roll cage";
-            SetWindowTextW(child(id),(std::wstring(label)+(valueAt(value,preferenceRow(id))?L" On":L" Off")).c_str());
+            syncLabel(child(id),std::wstring(label)+(valueAt(value,preferenceRow(id))?L" On":L" Off"));
         }
     }
     for(unsigned id=BindingFirst;id<=BindingLast;++id){
         auto name=std::wstring(actions[(id-BindingFirst)/4])+(padSlot(id)?L" gamepad":L" keyboard")+
             ((id-BindingFirst)%2?L" alternate":L" primary")+L" · "+inputName(codeAt(value.activeBindings(),id),padSlot(id));
-        SetWindowTextW(child(id),name.c_str());
+        syncLabel(child(id),name);
     }
-    InvalidateRect(parent_,nullptr,FALSE);
-    for(auto control:controls_)InvalidateRect(control,nullptr,FALSE);
+    // Refresh descriptions and previews without disturbing unrelated children.
+    RedrawWindow(parent_,nullptr,nullptr,RDW_INVALIDATE|RDW_NOCHILDREN);
 }
 void WindowsLauncher::focusInitial(const NativeLauncher& model){SetFocus(child(model.ready()?LauncherPlay:LauncherAdf));previous_=~0u;}
 void WindowsLauncher::change(NativeLauncher& model,unsigned id,int direction){

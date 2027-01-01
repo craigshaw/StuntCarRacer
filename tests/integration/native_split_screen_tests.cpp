@@ -307,13 +307,17 @@ void session(const fs::path& pack,const fs::path& out,const NativeStartupData& f
     check(game->openingActive()&&game->openingPage()==NativeOpeningPage::Mode,"Back did not return to player selection");
 }
 void wideOpponent(const NativeStartupData& data,const fs::path& out){
-    for(unsigned track:{0u,6u}){
-        const LinkedFixture fixture{track};
+    // Track, first P2 braking step, final step, beyond the disk cutoff, visible pixels.
+    struct Sample {unsigned track,brake,last;bool distant;unsigned pixels;};
+    const Sample samples[]={{0,2,213,false,1},{0,2,225,false,0},{0,140,256,true,1},{6,2,227,true,0}};
+    for(const auto& sample:samples){
+        const LinkedFixture fixture{sample.track};
         auto split=std::make_unique<SplitScreenRace>(*data.memory,data.payload,fixture);
         auto peer=std::make_unique<PresentedLinkedRace>(*data.memory,data.payload,fixture,1);
         peer->step({});peer->step({});
-        const std::array<LinkedInput,2> input{{{1},{2}}};
-        for(unsigned n=2;n<=(track?227u:225u);++n){
+        std::array<LinkedInput,2> input{{{1},{1}}};
+        for(unsigned n=2;n<=sample.last;++n){
+            if(n==sample.brake)input[1].mask=2;
             split->advance(gameplayTickSeconds,input);
             peer->step(input);
         }
@@ -322,19 +326,16 @@ void wideOpponent(const NativeStartupData& data,const fs::path& out){
         check(!view.statistics().opponentPixels,"Expected a car outside the narrow view");
         const auto& screen=split->render(1,false,NativeView::Ultrawide,true);
         check(screen==peer->render(1,1,false,NativeView::Ultrawide,true),"LAN and split 32:9 views differ");
-        if(track==0){
-            // The right-hand distant car projects to a 1x1 axle. Its polygons
-            // used to occupy zero pixels even with an unobstructed road.
-            check(view.statistics().opponentPixels>=6,"Outer 32:9 opponent vanished");
-            view.saveBitmap(out/"distant-right.bmp");
+        // A nearer wall can cover the car's only pixel. The renderer must
+        // still submit the original geometry, even past the distance cutoff.
+        check((view.frames().back().opponent.distance>=0xc80)==sample.distant&&view.statistics().opponentPolygons,
+              "Unexpected distance or early opponent cull");
+        check(view.statistics().opponentPixels==sample.pixels,"Wrong 32:9 car size or wall occlusion");
+        if(sample.pixels){
+            view.saveBitmap(out/(sample.distant?"beyond-cutoff.bmp":"distant-right.bmp"));
             split->advance(gameplayTickSeconds*.5,input);
             split->render(1,true,NativeView::Ultrawide,true);
             check(view.statistics().opponentPixels>0,"Smoothing lost the outer opponent");
-        }else{
-            // This turn puts the opponent beyond the original distance cut
-            // and behind a nearer wall. Keep the original road painter order.
-            check(view.frames().back().opponent.distance>=0xc80&&view.statistics().opponentPolygons&&
-                  !view.statistics().opponentPixels,"Distant car culled early or visible through wall");
         }
         identical(peer->race(),split->race());
     }

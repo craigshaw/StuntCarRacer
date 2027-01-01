@@ -1,7 +1,6 @@
 #include "render/opponent_car.h"
 #include "physics/motion_transforms.h"
 #include <algorithm>
-#include <cmath>
 #include <stdexcept>
 
 namespace scr {
@@ -48,19 +47,6 @@ Steps steps(NearTrackPoint a,NearTrackPoint b){
     s.wx=halfMagnitude(s.sx,1);s.hy=halfMagnitude(s.oy,1);s.qy=halfMagnitude(s.oy,2);s.ey=halfMagnitude(s.oy,3);
     s.wy=halfMagnitude(s.sy,1);s.tx=add(a.x,dx);s.ty=add(a.y,dy);return s;
 }
-Steps axle(const OpponentCarInputs& in,NearTrackPoint a,NearTrackPoint b){
-    // A distant or side-on axle can quantise to a single pixel. The original
-    // model derives its height from that axle, so the whole car can vanish.
-    // Preserve the projected centre and use the camera roll to keep the
-    // small silhouette upright. The road still occludes it in painter order.
-    if(in.wideLinkedView&&std::abs(b.x-a.x)<6&&std::abs(b.y-a.y)<6){
-        const int x=(a.x+b.x)/2,y=(a.y+b.y)/2;
-        const int dx=int(std::lround(3.0*sw(in.camera.cosRoll)/32768));
-        const int dy=int(std::lround(-3.0*sw(in.camera.sinRoll)/32768));
-        return steps({x-dx,y-dy},{x+dx,y+dy});
-    }
-    return steps(a,b);
-}
 NearTrackPoint translated(const Steps& s,int x,int y,unsigned bias){return {add(add(x,s.tx),bias&1?1:0),add(add(y,s.ty),bias&2?1:0)};}
 NearTrackEdge allocateEdge(OpponentCarFrame& f,NearTrackPoint a,NearTrackPoint b){
     if(f.lineBytes>=trackPresentationLineLimit(f.horizontalPadding,f.topPadding,f.bottomPadding)){NearTrackEdge e{};e.clipFlags=0x80;return e;}
@@ -94,7 +80,7 @@ OpponentCarFrame buildOpponentCarFrame(const OpponentCarInputs& in,const RenderP
     clamp(0,in.bounds[0]);clamp(2,in.bounds[1]);const int slope=asr(add(in.bounds[1],-int(in.bounds[0])),1);
     clamp(1,add(in.bounds[2],-slope));clamp(3,add(in.bounds[2],slope));
     for(unsigned n=0;n<4;++n){f.footprintPoints[n]=project(in,tables,n,in.footprint[n]);f.clampedPoints[n]=project(in,tables,n,f.clampedHeights[n]);f.vertices[12+n]=f.clampedPoints[n];}
-    auto s=axle(in,f.footprintPoints[0],f.footprintPoints[2]);
+    auto s=steps(f.footprintPoints[0],f.footprintPoints[2]);
     quad(f,s,-s.ox,-s.oy,0x40);quad(f,s,add(s.ox,-s.hx),add(s.oy,-s.hy),0x50);
     f.vertices[4]=translated(s,add(-s.hx,-s.wx),add(-s.hy,-s.wy),2);
     f.vertices[5]=translated(s,add(add(s.sx,-s.qx),-s.ex),add(add(s.sy,-s.qy),-s.ey),0);
@@ -102,7 +88,7 @@ OpponentCarFrame buildOpponentCarFrame(const OpponentCarInputs& in,const RenderP
     f.vertices[7]=translated(s,add(s.hx,-s.wx),add(s.hy,-s.wy),3);
     for(unsigned n=0;n<4;++n)edge(f,0x10+n*4,4+n,4+(n+1)%4);
     for(unsigned n:{12u,14u}){f.vertices[n].x=add(f.vertices[n].x,-s.sx);f.vertices[n].y=add(f.vertices[n].y,-add(s.sy,-1));}
-    s=axle(in,f.footprintPoints[1],f.footprintPoints[3]);
+    s=steps(f.footprintPoints[1],f.footprintPoints[3]);
     f.vertices[8]=translated(s,add(-s.hx,-s.wx),add(-s.hy,-s.wy),2);
     f.vertices[9]=translated(s,-s.hx,-s.hy,0);f.vertices[10]=translated(s,s.hx,s.hy,1);
     f.vertices[11]=translated(s,add(s.hx,-s.wx),add(s.hy,-s.wy),3);

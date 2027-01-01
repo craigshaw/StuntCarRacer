@@ -1,0 +1,68 @@
+// One native game process. Only this driver's script and the local asset
+// import exist in its working directory. The test relays the other input.
+#include "assets/native_startup.h"
+#include "persistence/player_data_layout.h"
+#include "platform/windows/player_data_ownership.h"
+#include "race/presented_linked_race.h"
+#include <fstream>
+#include <iostream>
+#include <process.h>
+
+int main(int argc,char** argv)try{
+    using namespace scr::runtime;
+    if(argc!=3)throw std::invalid_argument("Expected local seat and track");
+    const unsigned local=std::stoul(argv[1]),track=std::stoul(argv[2]);
+    if(local>1||track>=8)throw std::invalid_argument("Invalid seat or track");
+    const auto data=playerDataLayout(std::filesystem::current_path());
+    PlayerDataOwnership lock(data.root);
+    if(!lock.acquired())throw std::runtime_error("Peer data root already in use");
+    const auto game=startNativeGame(data.pack);
+    std::ifstream script(data.root/"controls.txt");
+    if(!script)throw std::runtime_error("Missing local driver inputs");
+    PresentedLinkedRace session(*game.memory,game.payload,LinkedFixture{track},local);
+    const auto& race=session.race();
+#ifdef _DEBUG
+    constexpr auto build="Debug";
+#else
+    constexpr auto build="Release";
+#endif
+    std::cout<<"ready "<<_getpid()<<' '<<local<<' '<<build<<std::endl;
+    unsigned contacts=0,draws=0;
+    for(;;){
+        const auto n=race.exchanges();
+        unsigned index=0,mask=0;
+        if(!race.result()&&(!(script>>index>>mask)||index!=n||mask>31))
+            throw std::runtime_error("Missing or invalid local input at "+std::to_string(n));
+        const auto digest=race.digest(*game.memory);
+        std::cout<<n<<' '<<(race.result()?-1:int(mask))<<' '<<digest.match;
+        for(unsigned i=0;i<2;++i)std::cout<<' '<<digest.memory[i]<<' '<<digest.driver[i];
+        std::cout<<std::endl;
+        if(race.result())break;
+        // The next exchange is blocked until both processes report the same
+        // prior state. No other car state, time or display data comes back.
+        unsigned remote=0;
+        if(!(std::cin>>index>>remote)||index!=n||remote>31)
+            throw std::runtime_error("Missing or invalid remote input at "+std::to_string(n));
+        std::array<LinkedInput,2> pair{};
+        pair[local].mask=mask;
+        pair[1-local].mask=remote;
+        if(!session.step(pair)||race.exchanges()!=n+1)throw std::runtime_error("Unexpected exchange schedule");
+        contacts+=race.seat(0).state.ram[0x1bb46]||race.seat(1).state.ram[0x1bb46];
+        // Deliberately different local views, interpolation, and draw counts.
+        // Rendering happens before computing the next shared digest.
+        if(!local||n%3){
+            const auto view=!local?NativeView::Original:(n/80%2?NativeView::Ultrawide:NativeView::Widescreen);
+            const auto& frame=session.render(local,local?0.375:1.,local!=0,view,local!=0);
+            if(frame.size()!=viewWidth(view)*200)throw std::runtime_error("Invalid local race frame");
+            ++draws;
+        }
+    }
+    unsigned extra=0;
+    if(script>>extra)throw std::runtime_error("Race ended before the local script");
+    const auto& r=*race.result();
+    std::cout<<"result "<<unsigned(r.exit)<<' '<<unsigned(r.outcome)<<' '<<unsigned(r.winnerId)<<' '
+             <<unsigned(r.fastestId)<<' '<<r.points[0]<<' '<<r.points[1]<<' '<<contacts;
+    for(unsigned i=0;i<2;++i)std::cout<<' '<<race.seat(i).state.restarts<<' '<<race.seat(i).updates;
+    std::cout<<' '<<draws<<std::endl;
+    return 0;
+}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}

@@ -48,6 +48,8 @@ public:
         const auto result=resolveDriveControls(held_|pending);pending_=0;return result;
     }
     void clear() noexcept {held_=pending_=0;}
+    unsigned held()const noexcept{return held_;}
+    unsigned pending()const noexcept{return pending_;}
 private:unsigned held_{},pending_{};
 };
 class FixedDriveClock {

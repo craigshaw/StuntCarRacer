@@ -50,6 +50,11 @@ private:
 // Observers are synchronous and read-only. The scene boundary precedes
 // effects and bridge animation, exactly where a viewport needs to capture.
 using LinkedObserver=std::function<void(unsigned,LinkedBoundary,const LinkedSeat&)>;
+// Stable diagnostics in role order, independent of the local camera.
+struct LinkedDigest {
+    std::uint64_t match{};
+    std::array<std::uint64_t,2> memory{},driver{};
+};
 class LinkedRace {
 public:
     LinkedRace(const NativeMemory& fresh,const LinkedFixture&,SeatOrder=SeatOrder::firstThenSecond);
@@ -63,6 +68,8 @@ public:
     unsigned exchanges() const {return exchanges_;}
     bool paused() const;
     const std::optional<LinkedResult>& result() const {return result_;}
+    // Pass the same pristine startup image used to construct this race.
+    LinkedDigest digest(const NativeMemory& fresh)const;
     // One rendezvous, including placement. Each driving pass has the same
     // fixed 120 ms step as RaceScene. A stopped race consumes no inputs.
     bool step(const std::array<LinkedInput,2>&,const LinkedObserver& observer={});

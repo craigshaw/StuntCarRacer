@@ -139,6 +139,7 @@ if(WIN32)
     app/assets/native_asset_initialization.cpp
     app/race/native_race_initialization.cpp
     app/race/linked_race.cpp
+    app/race/linked_sync.cpp
     app/input/drive_input.cpp
     app/presentation/native_menu_render.cpp
     app/presentation/native_track_preview.cpp
@@ -189,6 +190,7 @@ if(WIN32)
     app/persistence/native_save_store.cpp
     app/race/race_scene.cpp
     app/race/split_screen_race.cpp
+    app/race/presented_linked_race.cpp
     app/race/lap_timing.cpp
     app/race/hall_race_recording.cpp
     app/race/lap_recording.cpp

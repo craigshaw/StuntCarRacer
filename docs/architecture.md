@@ -113,6 +113,9 @@ a copy of the shared linked fixture to the session for seat assignment.
 Split Screen runs two local seats on one fixed clock. Each camera uses
 its own completed frames, cockpit and drawing buffers. The host mixes two
 audio streams and draws one shared pause overlay. The exhibition is separate
-from the turn-based championship. LAN remains planned.
+from the turn-based championship. [PresentedLinkedRace](../app/race/presented_linked_race.h)
+also supports a single local cockpit while both seats advance. The
+[two-process replay](components/computer-link.md#reproduce-stage-41) checks
+both seats after every exchange over test pipes. LAN remains planned.
 Use [verification by change](development.md#choose-verification-by-change) before
 altering either boundary.

@@ -51,6 +51,24 @@ void race(const NativeMemory& fresh,const std::vector<scr::test::LinkedInputs>& 
         check(s.placementWaits==6&&s.fadeWaits==6,"Initial placement and fade waits");
     }
 }
+void diagnostics(const NativeMemory& fresh) {
+    LinkedRace race(fresh,{});
+    const auto start=race.digest(fresh);
+    LinkedFixture modern{};
+    modern.drivers[1].preset=DriveControlPreset::Modern;
+    check(start.match!=LinkedRace(fresh,modern).digest(fresh).match,"Fixture omitted from digest");
+    // Both held masks are now zero, but the first driver has an unconsumed tap.
+    race.sample(0,4);race.sample(0,0);
+    const auto pending=race.digest(fresh);
+    check(start.memory==pending.memory&&start.match==pending.match&&start.driver[0]!=pending.driver[0]&&
+          start.driver[1]==pending.driver[1],"Missing or misattributed pending input");
+    race.clearInputs();
+    check(start.driver==race.digest(fresh).driver,"Clearing input changed the starting state");
+    auto changed=std::make_unique<NativeMemory>(fresh);
+    (*changed)[0xe716]^=1;
+    try {race.digest(*changed);}catch(const std::logic_error&){return;}
+    throw std::runtime_error("Unexpected change in import-specific memory ignored");
+}
 void controls(const NativeMemory& fresh) {
     LinkedFixture fixture{};
     fixture.drivers[1].preset=DriveControlPreset::Modern;
@@ -100,6 +118,7 @@ int main(int argc,char** argv)try {
     for(int i=1;i<argc;++i)if(i!=2) {
         const auto game=startNativeGame(argv[i]);
         const auto initial=std::make_unique<NativeMemory>(*game.memory);
+        diagnostics(*game.memory);
         race(*game.memory,rows);
         controls(*game.memory);
         bridge(*game.memory);

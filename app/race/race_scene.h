@@ -27,7 +27,7 @@
 namespace scr::runtime {
 struct LinkedSeat;
 struct LinkedFrame;
-class SplitScreenRace;
+class PresentedLinkedRace;
 struct TrackPresentationSnapshot {
     TrackProgressData progress;
     TrackMesh mesh;
@@ -140,7 +140,7 @@ public:
     const RenderStatistics& statistics() const noexcept {return statistics_;}
     std::size_t backgroundCompressedBytes() const noexcept {return assets_.backgroundCompressedBytes;}
 private:
-    friend class SplitScreenRace;
+    friend class PresentedLinkedRace;
     struct History;
     std::unique_ptr<History> linked_;
     void initialiseAssets(const NativeMemory&,const std::vector<std::uint8_t>&);

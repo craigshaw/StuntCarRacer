@@ -2,8 +2,9 @@
 
 **Stages 1–3.5** cover the original protocol, the native two-driver simulation,
 [local split-screen](../playing.md#split-screen) and a common multiplayer
-entry point. Stages 4–6 are planned. The player reserves Computer Link for
-LAN under Multiplayer.
+entry point. **Stage 4.1** verifies two independent native race processes
+on one PC. The player reserves Computer Link for LAN under Multiplayer.
+Host and Join, championships and further modes remain planned.
 
 Read the [race findings and original-code tests](../research/computer-link.md),
 [setup protocol](../research/computer-link-setup.md) and
@@ -174,14 +175,75 @@ Each PC uses its own verified assets, cockpit and audio. Treat the original seri
 reference. A native connection has explicit versions, length limits, deadlines
 and disconnection handling.
 
-1. Verify deterministic replay in two separate processes before adding sockets.
+1. **Complete.** Verify deterministic replay in two separate processes before adding sockets.
 2. Implement Host and Join by address, compatibility checks and session identity.
 3. Connect the common gameplay menu and confirm the same fixture on both PCs.
 4. Run races with local presentation, shared results and a rematch handshake.
 5. Verify pause, loss, delay, disconnection and divergence. Add optional LAN
    discovery. Enable the LAN row only after the decision gate below passes.
 
-**First prototype.** Run the same two-seat simulation on both PCs. Exchange
+### Stage 4.1 — Two-process replay
+
+The [test controller](../../scripts/check_linked_sync.py) launches two
+[native processes](../../tests/integration/native_linked_peer.cpp) with
+separate locked data folders. Each starts the game from a verified local
+import and reads only its own numbered controls. Both run `LinkedRace` for
+both seats. [PresentedLinkedRace](../../app/race/presented_linked_race.cpp)
+captures both cockpits in Split Screen and only the local one here. P1 draws
+every exchange in 4:3 with no smoothing. P2 skips one draw in three and
+alternates smoothed 16:9 and 32:9 views with a translucent roll cage.
+
+At startup and after every exchange, compare the [five checksums](../../app/race/linked_sync.cpp)
+in fixed seat order. The first covers the fixture, exchange count and complete
+result. Each seat contributes its gameplay memory and a separate checksum
+of the driver state, including input latches, placement, exported car, wheel
+and engine state and pending effects. Fields outside RAM use explicit
+little-endian encoding. Device clocks and camera buffers stay local.
+Only after agreement does the controller relay the other driver's numbered
+mask over a pipe. There is no transfer of race state or correction on drift.
+
+The Quartex and Woodpecker payloads differ in 49 bytes. Ten at `0x1c09d`
+are reset at startup and compared normally. In the checksum copy only,
+zero the remaining 39 bytes of loader and preview data at `0xe716` (2),
+`0xe71b` (1), `0x5c966` (8), `0x5ce94` (5) and `0x64383` (23).
+Fail if any differ from that process's fresh startup image. The original
+memory stays untouched. Both RNGs and the two mutable roads remain covered.
+
+| Fixture | Exchanges | Required outcome |
+| --- | ---: | --- |
+| Little Ramp | 1,614 | Three laps, 1,612 driving updates each. P1 wins, P2 takes fastest lap, points 2–1. |
+| Contact and wreck | 788 | 38 exchanges with contact, 786 driving updates each. |
+| Draw Bridge | 444 | P1 needs another placement while P2 drives. Updates 440 and 442, then a wreck. |
+
+The test also flips one forwarded accelerator bit in two separate runs.
+It must detect P2's latched input after the first placement and P1's memory
+after exchange 166. An unexpected exit or a later mismatch fails the test.
+
+### Reproduce Stage 4.1
+
+Run from the repository root with the local packs used by the
+[native tests](../development.md#choose-verification-by-change).
+CTest uses the selected build for both peers and reuses the primary pack
+if the alternate is missing. The final command requires both imports and
+different build configurations.
+
+```powershell
+. .\scripts\env.ps1
+cmake --build --preset windows-release --target native_linked_peer --parallel 1 -- /nr:false
+ctest --preset windows-release -R '^native_linked_sync_tests$' --output-on-failure
+cmake --build --preset windows-debug --target native_linked_peer --parallel 1 -- /nr:false
+& $AmigaPython scripts/check_linked_sync.py --guest build/windows/Debug/native_linked_peer.exe --require-cross
+```
+
+The last command writes `build/windows/test-output/linked-sync/report.json`
+with executable, pack, script and input hashes, process IDs, checkpoint
+trace hashes, results and fault detections. The temporary data roots are
+discarded. This accelerated offscreen replay checks agreement on one PC.
+It does not measure input latency, real-time scheduling or network behavior.
+
+### Stage 4.2 onwards — Network play
+
+Run the same two-seat simulation on both PCs. Exchange
 numbered inputs for the seats due to drive, with the host confirming their
 order, shared commands and final result. The two peers must agree on the same
 ordered pair of states. The two seats within one peer can legitimately differ.
@@ -196,9 +258,7 @@ render and audio paths.
 | Waiting | Continue presenting the last complete state while waiting for required input. Never guess a finish or substitute AI. Pause both on a sustained stall, focus loss or device loss. Offer resume by agreement or abandon without a scored result after connection loss. |
 | Finish | Confirm the host result and fixture identity once. Treat deliberate retirement separately from transport loss. Rematches start a fresh fixture and discard old input. |
 
-**Decision gate.** First replay identical paired inputs in two separate processes
-using isolated data roots. Compare every exchange across Release and Debug,
-both supported imports and different presentation settings. Measure input to
+**Decision gate.** Keep the Stage 4.1 checks passing. Measure input to
 display delay, missed steps and stalls on loopback and two real PCs. Smoothing
 already adds a gameplay tick. Try same-step input deadlines before introducing
 a fixed extra tick. Test delayed traffic, loss, disconnect, mismatched versions,

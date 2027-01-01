@@ -8,7 +8,7 @@ set(SCR_TEST_PAYLOAD "${PROJECT_SOURCE_DIR}/analysis/reference/vesuri/offline-ex
 set(SCR_TEST_CAPTURE "${PROJECT_SOURCE_DIR}/analysis/captures/race/chip-000000.bin"
   CACHE FILEPATH "Local captured sample state for audio integration tests")
 set(SCR_TEST_ALTERNATE_ASSET_PACK "${PROJECT_SOURCE_DIR}/analysis/assets/stunt-car-racer-woodpecker.scr-assets"
-  CACHE FILEPATH "Optional second verified ADF pack for cross-disk career tests")
+  CACHE FILEPATH "Optional second verified ADF pack for cross-disk tests")
 set(SCR_TEST_GHOST_REFERENCE "${PROJECT_SOURCE_DIR}/analysis/native-cockpit/captured-three-lap-race/original.csv"
   CACHE FILEPATH "Optional retained original trace for the static ghost proof")
 set(test_output "${PROJECT_BINARY_DIR}/test-output/$<CONFIG>")
@@ -177,6 +177,13 @@ endif()
 # Python is a verification tool, never a dependency of the player executable.
 find_package(Python3 COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
+  if(TARGET native_linked_peer)
+    add_test(NAME native_linked_sync_tests COMMAND "${Python3_EXECUTABLE}"
+      "${PROJECT_SOURCE_DIR}/scripts/check_linked_sync.py"
+      --peer "$<TARGET_FILE:native_linked_peer>" --pack "${SCR_TEST_ASSET_PACK}"
+      --alternate "${SCR_TEST_ALTERNATE_ASSET_PACK}" --output "${test_output}/native_linked_sync_tests")
+    set_tests_properties(native_linked_sync_tests PROPERTIES LABELS "native;assets" SKIP_RETURN_CODE 77 TIMEOUT 600)
+  endif()
   if(WIN32)
     add_test(NAME recomplauncher_setup_tests COMMAND "${Python3_EXECUTABLE}"
       "${PROJECT_SOURCE_DIR}/tests/integration/recomplauncher_setup.py" "$<TARGET_FILE:native_game>" "${SCR_TEST_ADF}")

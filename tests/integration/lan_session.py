@@ -52,7 +52,9 @@ def outcome(child, error=None, setup=False):
         return
     if setup:
         check("confirmed 3 0 0 Alpha / Bravo" in output, f"Unexpected fixture: {output}")
-        output = output.replace("confirmed 3 0 0 Alpha / Bravo", "")
+        expected = "confirmed 3 0 0 Alpha / Bravo\nscored 3 11\nscored 4 10"
+        check(expected in output, f"Unexpected result or rematch: {output}")
+        output = output.replace(expected, "")
     fields = output.split()
     check(status == 0 and len(fields) == 6 and fields[0] == "connected"
           and fields[3:] == ["original", "modern", "verified"], f"Failed to pair: {output}")
@@ -81,7 +83,7 @@ def read_exact(stream, size):
 def frame(stream, expected):
     header = read_exact(stream, HEADER.size)
     magic, version, kind, length, session = HEADER.unpack(header)
-    check((magic, version, kind) == (b"SCRL", 2, expected) and length <= 120, f"Bad frame {kind}")
+    check((magic, version, kind) == (b"SCRL", 3, expected) and length <= 120, f"Bad frame {kind}")
     return header + read_exact(stream, length)
 
 
@@ -139,6 +141,84 @@ def setup_mismatch(args, phase, offset, change, error):
         outcome(second, error, setup=True)
 
 
+def race_mismatch(args, fault, error):
+    """Relay a quick retirement, stopping at the first expected refusal."""
+    with relay(args, setup=True) as (first, second, server, guest):
+        def both(kind):
+            host_packet, guest_packet = frame(server, kind), frame(guest, kind)
+            guest.sendall(host_packet)
+            server.sendall(guest_packet)
+
+        def refuse(target, packet, scores):
+            source = guest if target is server else server
+            target.sendall(packet)
+            source.sendall(frame(target, 5))
+            for child in first, second:
+                output = child.stdout.read()
+                check(child.wait(timeout=10) == 1 and error in output and output.count("scored ") == scores
+                      and "verified" not in output, f"Unexpected outcome for {fault}: {output}")
+
+        for kind in range(1, 5):
+            source, target = (guest, server) if kind % 2 else (server, guest)
+            target.sendall(frame(source, kind))
+        for kind in (9, 11, 10, 11, 10, 11, 10, 11):
+            both(kind)
+        guest.sendall(frame(server, 12))
+        server.sendall(frame(guest, 13))
+
+        first_input = None
+        while True:
+            command = frame(guest, 8)
+            if first_input is None:
+                first_input = command
+            elif fault == "duplicate input":
+                return refuse(server, first_input, 0)
+            if fault == "wrong seat":
+                command[HEADER.size + 12] ^= 1
+                return refuse(server, command, 0)
+            server.sendall(command)
+            ordered = frame(server, 14)
+            if fault == "altered echo":
+                ordered[HEADER.size + 16] ^= 1
+                return refuse(guest, ordered, 0)
+            guest.sendall(ordered)
+            local, remote = frame(server, 15), frame(guest, 15)
+            server.sendall(remote)
+            if fault == "checkpoint":
+                local[HEADER.size + 16] ^= 1
+                return refuse(guest, local, 0)
+            guest.sendall(local)
+            if struct.unpack_from("<I", local, HEADER.size + 48)[0]:
+                break
+        result = frame(server, 16)
+        if fault == "score":
+            result[HEADER.size + 32] ^= 1
+            return refuse(guest, result, 0)
+        guest.sendall(result)
+        ack = frame(guest, 17)
+        if fault == "acknowledgement":
+            ack[HEADER.size + 8] ^= 1
+            return refuse(server, ack, 0)
+        server.sendall(ack)
+        commit = frame(server, 18)
+        guest.sendall(commit)
+        guest.sendall(frame(server, 19))
+        vote = frame(guest, 19)
+        if fault == "duplicate result":
+            return refuse(server, commit, 1)
+        if fault == "stale vote":
+            vote[HEADER.size] ^= 1
+            return refuse(server, vote, 1)
+        server.sendall(vote)
+        both(20)
+        both(11)
+        guest.sendall(frame(server, 12))
+        server.sendall(frame(guest, 13))
+        frame(guest, 8)
+        check(fault == "previous race", "Unknown fault")
+        refuse(server, first_input, 1)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", required=True, type=Path)
@@ -194,6 +274,15 @@ def main():
         except Exception as exc:
             raise RuntimeError(f"Setup phase {phase}, offset {offset}, expected {error}") from exc
 
+    for fault, error in [
+        ("duplicate input", "Invalid numbered input"), ("wrong seat", "Invalid numbered input"),
+        ("altered echo", "Invalid numbered input"), ("checkpoint", "Race state differs"),
+        ("score", "Race result differs"), ("acknowledgement", "Race result differs"),
+        ("duplicate result", "Invalid LAN frame"), ("stale vote", "Invalid or stale rematch vote"),
+        ("previous race", "Invalid numbered input"),
+    ]:
+        race_mismatch(args, fault, error)
+
     with host(args) as (first, port), socket.create_connection((ADDRESS, port), timeout=10) as client:
         client.sendall(b"SCRL")
         client.shutdown(socket.SHUT_WR)
@@ -201,7 +290,7 @@ def main():
     with host(args) as (first, port), socket.create_connection((ADDRESS, port), timeout=10) as client:
         client.sendall(b"SCRL")
         outcome(first, "LAN deadline expired")
-    print("Host, Join, setup agreement, readiness, refusals, disconnect and deadline passed")
+    print("Host, Join, setup, race checks, results, rematch, refusals, disconnect and deadline passed")
     return 0
 
 

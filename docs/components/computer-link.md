@@ -2,10 +2,10 @@
 
 **Stages 1–3.5** cover the original protocol, the native two-driver simulation,
 [local split-screen](../playing.md#split-screen) and a common multiplayer
-entry point. **Stages 4.1–4.3** verify independent native races and implement
-[Host and Join by address](#try-host-and-join) and [shared race setup](#try-shared-setup)
-in a development tool. The player's Computer Link row remains disabled
-pending live play and network testing.
+entry point. **Stages 4.1–4.4** add two-process verification and playable
+[LAN Single Race](#try-shared-setup) with shared results and rematches in
+the development tool. The player's Computer Link row remains disabled
+pending [two-PC network testing](#stage-45--network-playability).
 
 Read the [race findings and original-code tests](../research/computer-link.md),
 [setup protocol](../research/computer-link-setup.md) and
@@ -179,7 +179,7 @@ and disconnection handling.
 1. **Complete.** Verify deterministic replay in two separate processes before adding sockets.
 2. **Complete.** Implement Host and Join by address, compatibility checks and session identity.
 3. **Complete.** Connect the common gameplay menu and confirm the same fixture on both peers.
-4. Run races with local presentation, shared results and a rematch handshake.
+4. **Complete.** Run races with local presentation, shared results and a rematch handshake.
 5. Verify pause, loss, delay, disconnection and divergence. Add optional LAN
    discovery. Enable the LAN row only after the decision gate below passes.
 
@@ -266,7 +266,7 @@ Partial reads and writes share the operation's original deadline.
    A refusal carries a reason code. A disconnect or timeout ends the attempt.
    Each new pairing gets a new ID.
 
-Protocol 2 uses a 24-byte little-endian header with `SCRL`, protocol version,
+Protocol 3 uses a 24-byte little-endian header with `SCRL`, protocol version,
 message type, body length (four bytes each) and session ID (eight bytes).
 Each phase has an exact body size, at most 120 bytes. Bump the protocol
 for incompatible framing or message order, and the rules revision for
@@ -313,10 +313,9 @@ disconnect and a stalled partial header.
 
 The three Stage 4.1 replays use direct TCP loopback with both input pipes
 closed. The host selects each track through the shared setup menu. The guest
-learns the track over TCP. After confirmation each peer sends its own numbered
-five-bit mask and checks the remote session, fixture revision, seat, exchange
-and mask before stepping. The observer checks
-every state and result. The mixed-build run writes
+learns the track over TCP. Both processes drive the confirmed race and
+a full rematch on the same connection. The observer checks every state
+and result against the other process and the first race. The mixed-build run writes
 `build/windows/test-output/lan-sync/report.json`. Its `trace_sha256` values
 can be compared directly with the pipe run. These are accelerated scripted
 races with scripted choices. They do not measure two-PC latency.
@@ -346,8 +345,8 @@ can confirm. A press queued against an older revision is discarded.
 4. With both votes on the same revision, the host sends Start with the
    revision and a checksum of the agreed state. The guest validates it and
    acknowledges the same values. Only then can the session expose
-   `confirmedFixture()` or accept numbered race inputs. Protocol 2 rejects
-   Stage 4.2 peers that lack this check.
+   `confirmedFixture()` or accept numbered race inputs. Both peers must
+   support protocol 3, including ordered controls and result confirmation.
 
 ### Try shared setup
 
@@ -370,8 +369,9 @@ spaces or hyphens on each PC.
 | Host Backspace | Return to editing or the previous page. |
 | Esc | Leave the connection. |
 
-Both windows stop at **Race confirmed**. Live driving follows in Stage 4.4.
-Append `--check` after both names for an unattended default fixture check.
+Both windows go straight into the [race](#play-a-lan-race) when both
+players are ready. For an unattended check, append `--check` after both
+names. Each driver retires in turn across a race and rematch.
 
 ### Verify Stage 4.3
 
@@ -387,14 +387,64 @@ output contains both players' menu images. The session test also changes
 individual fields in transit, including the grid and final Start message.
 The [mixed-build replay](#verify-stage-42) exercises setup before each race.
 
-### Stage 4.4 onwards — Live play
+### Stage 4.4 — Live LAN races
 
-Run the same two-seat simulation on both PCs. Exchange
-numbered inputs for the seats due to drive, with the host confirming their
-order, shared commands and final result. The two peers must agree on the same
-ordered pair of states. The two seats within one peer can legitimately differ.
-Start with a reliable ordered connection on LAN. Keep socket work off the
-render and audio paths.
+Each [race controller](../../app/session/lan_race.cpp) runs both cars from
+the agreed fixture. Only the local cockpit and audio are presented. A worker
+runs two placement exchanges and then one exchange every 120 ms. Socket
+waits leave the last confirmed image on screen. A late step resets the
+deadline to avoid a burst of catch-up physics.
+
+1. The guest submits its five-bit mask, retirement and pause flags. The
+   host returns both seats in order. The guest checks its own echoed input.
+   The [session](../../app/session/lan_session.cpp) checks the session ID,
+   fixture revision, exchange and poll number. A pause freezes both cars
+   but still advances the poll number so old packets cannot resume play.
+2. Both peers apply the ordered inputs and compare all five Stage 4.1
+   checksums and the finish flag after **every exchange**. The next input
+   and the new cockpit frame wait for agreement. A mismatch ends the session.
+3. The host sends a 48-byte result with revision, exchange count, match
+   checksum, exit, outcome, winner, fastest driver, points and damage.
+   The guest checks it against its own result and echoes it. The host
+   confirms once. A dropped connection never counts as a retirement.
+4. Both peers compare numbered votes. Two votes repeat the start handshake
+   on a new revision using the same settings and starting grid. Both rebuild
+   the cars and clear old input, results and counters. Returning to setup
+   takes priority over a vote and clears both Ready flags.
+
+### Play a LAN race
+
+Use [Host and Join with `--setup`](#try-shared-setup) on two PCs for
+independent controls. Loopback works for testing, but switching windows
+during a race pauses the one losing focus.
+
+| Control | Action |
+| --- | --- |
+| W/S and A/D or arrows, Space | Accelerate/brake, steer and boost. |
+| XInput | Steer with the left stick or D-pad. Use up/down for Original or RT/LT for Modern. Boost with A or RB. |
+| P or Start | Toggle your pause. Both cars wait until both players release their pauses. Focus or controller loss sets your pause. |
+| R or controller Back | Request retirement under the normal race rules. |
+| F or M | Toggle local smoothing or mute local audio. |
+| Enter on results | Vote for a rematch or withdraw your vote. |
+| Host Backspace on results | Return both players to track and league selection. |
+| Esc | Leave the session. An unfinished race gets no score. |
+
+### Verify Stage 4.4
+
+Run the [LAN tests](#verify-stage-43) and [mixed-build replay](#verify-stage-42).
+The same controller runs the interactive and scripted races. The TCP report
+records both revisions and `rematch_verified` for each fixture. Compare its
+traces with the [pipe baseline](#reproduce-stage-41). The three-lap Little
+Ramp race and rematch must each agree at all 1,615 checkpoints including
+the grid and finish. Contact and Draw Bridge exercise wrecks and unequal
+placement schedules. The setup test also covers shared pauses, deliberately
+divergent car state, retirement and both results images. The session test
+alters controls, checkpoints, scores and votes in transit and replays old
+input across a rematch.
+
+### Stage 4.5 — Network playability
+
+Use the following contracts for the two-PC trials.
 
 | Phase | Contract |
 | --- | --- |

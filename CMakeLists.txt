@@ -171,9 +171,9 @@ if(WIN32)
   target_link_libraries(scr_runtime PUBLIC scr_render scr_audio scr_state scr_records bcrypt)
   target_compile_features(scr_runtime PUBLIC cxx_std_17)
   include(cmake/AssetSources.cmake)
-  add_library(scr_lan STATIC EXCLUDE_FROM_ALL app/session/lan_session.cpp app/session/lan_setup.cpp
+  add_library(scr_lan STATIC EXCLUDE_FROM_ALL app/session/lan_session.cpp app/session/lan_setup.cpp app/session/lan_race.cpp
     app/platform/windows/lan_socket.cpp)
-  target_link_libraries(scr_lan PUBLIC scr_runtime PRIVATE ws2_32 bcrypt)
+  target_link_libraries(scr_lan PUBLIC scr_game PRIVATE ws2_32 bcrypt)
   target_compile_features(scr_lan PUBLIC cxx_std_17)
   if(MSVC)
     target_compile_options(scr_lan PRIVATE /W4 /WX /utf-8 /permissive-)

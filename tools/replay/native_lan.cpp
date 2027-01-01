@@ -1,6 +1,6 @@
-// Standalone connection check. No player directories, saves or UI threads.
+// Standalone LAN development host. No player directories or saves.
 #include "assets/native_startup.h"
-#include "session/lan_session.h"
+#include "session/lan_race.h"
 #include "lan_setup_window.h"
 #include <charconv>
 #include <conio.h>
@@ -10,13 +10,14 @@
 namespace {
 using namespace scr::runtime;
 const char* name(DriveControlPreset p){return p==DriveControlPreset::Original?"original":"modern";}
-void lobby(LanSession session,const NativeMemory& fresh,const std::string& driver,bool check){
+void lobby(LanSession session,const NativeStartupData& game,const std::string& driver,bool check){
+    const auto& fresh=*game.memory;
     std::cout<<"connected "<<session.id()<<" P"<<session.seat()+1<<" "
              <<name(session.presets()[0])<<" "<<name(session.presets()[1])<<std::endl;
     if(!driver.empty()){
         session.beginSetup(fresh,driver);
         if(!check){
-            runLanSetupWindow(session,fresh);
+            runLanSetupWindow(session,game);
             return;
         }
         // Unattended check of default Single Race selection and both ready votes.
@@ -25,6 +26,17 @@ void lobby(LanSession session,const NativeMemory& fresh,const std::string& drive
             if(!session.stepSetup(fresh,command))throw std::runtime_error("Setup cancelled");
         }
         reportLanSetup(session);
+        // A quick end-to-end check without a window, audio device or replay.
+        // Alternate the retiring driver to catch reuse of the previous result.
+        for(unsigned round=0;round<2;++round){
+            LanRace race(game,session);
+            for(unsigned n=0;n<180&&!session.results();++n)
+                race.advance(session,{1,n>=3&&session.seat()!=round});
+            if(!session.results()||session.results()->score.exit!=scr::RaceTransitionAction::quit||
+               session.results()->score.winnerId!=11-round)throw std::runtime_error("Unexpected retirement result");
+            std::cout<<"scored "<<session.setup().revision()<<" "<<unsigned(session.results()->score.winnerId)<<std::endl;
+            if(!round)session.stepResults(LanVote::rematch);
+        }
     }
     if(check){
         if(!session.heartbeat())throw std::runtime_error("Peer left during connection check");
@@ -71,7 +83,7 @@ int wmain(int argc,wchar_t** argv)try{
     if(role==L"host"){
         LanHost host(address,port);
         std::cout<<"listening "<<address<<" "<<host.port()<<std::endl;
-        lobby(host.accept(*game.memory,local),*game.memory,driver,check);
-    }else lobby(LanSession::join(address,port,*game.memory,local),*game.memory,driver,check);
+        lobby(host.accept(*game.memory,local),game,driver,check);
+    }else lobby(LanSession::join(address,port,*game.memory,local),game,driver,check);
     return 0;
 }catch(const std::exception& error){std::cerr<<error.what()<<'\n';return 1;}

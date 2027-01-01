@@ -2,7 +2,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include "assets/native_startup.h"
-#include "session/lan_session.h"
+#include "session/lan_race.h"
 #include <fstream>
 #include <future>
 #include <iostream>
@@ -31,14 +31,15 @@ void capture(const fs::path& path,const NativeMenuImage& image){
     stream.write(reinterpret_cast<const char*>(pixels.data()),pixels.size()*4);
     check(bool(stream),"Could not write LAN menu image");
 }
-void exercise(LanSession session,const NativeMemory& fresh,const fs::path& output){
+void exercise(LanSession session,const NativeStartupData& game,const fs::path& output){
+    const auto& fresh=*game.memory;
     const auto seat=session.seat();
     const auto snap=[&](std::string label){
         capture(output/(label+(seat?"-guest.bmp":"-host.bmp")),session.setup().image(fresh,seat));
     };
     const auto gated=[&]{
         blocked([&]{session.confirmedFixture();});
-        blocked([&]{session.exchangeInput(0,1);});
+        blocked([&]{session.exchangeInput(0,{1});});
     };
     gated();
     blocked([&]{session.beginSetup(fresh,"INVALID\n");});
@@ -99,9 +100,38 @@ void exercise(LanSession session,const NativeMemory& fresh,const fs::path& outpu
           fixture.drivers[1].preset==Preset::Modern,"Incorrect confirmed fixture");
     snap("confirmed");
     blocked([&]{session.stepSetup(fresh,Cmd::back);});
-    blocked([&]{session.exchangeInput(1,1);});
-    check(session.exchangeInput(0,seat?2:1)==(seat?1:2),"Input after confirmation");
-    session.leave();
+    blocked([&]{session.exchangeInput(1,{1});});
+    LanRace race(game,session);
+    blocked([&]{session.stepResults(LanVote::rematch);});
+    check(!race.advance(session,{1,false,!seat})&&!race.race().exchanges(),"Peer pause advanced the grid");
+    check(race.advance(session,{seat?2u:1u})&&race.advance(session,{}),"Placement");
+    GameAudio audio(race.audioSeed());
+    check(!race.advance(session,{0,false,seat!=0})&&race.race().exchanges()==2,"Guest pause advanced the grid");
+    for(unsigned n=0;!session.results()&&n<180;++n){
+        check(race.advance(session,{1,seat!=0}),"Unexpected wait");
+        audio.submit(race.audioFrame());
+        check(!audio.renderFrames(5760).empty(),"Missing cockpit audio");
+    }
+    check(session.results()&&session.results()->score.exit==scr::RaceTransitionAction::quit&&
+          session.results()->score.winnerId==11,"Guest retirement did not award P1");
+    capture(output/(seat?"result-guest.bmp":"result-host.bmp"),session.results()->image(fresh,setup,seat));
+    blocked([&]{race.advance(session,{});});
+    blocked([&]{session.confirmExchange(race.race(),fresh);});
+    if(seat)blocked([&]{session.stepResults(LanVote::edit);});
+    session.stepResults(LanVote::rematch);
+    check(!session.results()&&setup.started(),"Two votes did not restart");
+    blocked([&]{race.advance(session,{});});
+    // Corrupt one peer's first placement input after host ordering. Both
+    // must reject the live state before another input or a result can pass.
+    LinkedRace divergent(fresh,session.confirmedFixture());
+    const auto pair=session.exchangeInput(0,{seat?2u:1u});
+    check(pair[0].mask==1&&pair[1].mask==2,"Input after confirmation");
+    blocked([&]{session.exchangeInput(0,{1});});
+    divergent.step({{{seat?0u:1u},{2}}});
+    bool refused=false;
+    try{session.confirmExchange(divergent,fresh);}
+    catch(const std::runtime_error& error){refused=std::string(error.what())=="Race state differs";}
+    check(refused&&!session.results(),"Divergence did not stop both peers");
     gated();
 }
 }
@@ -112,12 +142,12 @@ int main(int argc,char** argv)try{
     LanHost host("127.0.0.1",0);
     const auto port=host.port();
     auto guest=std::async(std::launch::async,[&]{
-        exercise(LanSession::join("127.0.0.1",port,*second.memory,Preset::Modern),*second.memory,argv[2]);
+        exercise(LanSession::join("127.0.0.1",port,*second.memory,Preset::Modern),second,argv[2]);
     });
-    exercise(host.accept(*first.memory,Preset::Original),*first.memory,argv[2]);
+    exercise(host.accept(*first.memory,Preset::Original),first,argv[2]);
     guest.get();
     check(firstId==linkedStartupIdentity(*first.memory)&&secondId==linkedStartupIdentity(*second.memory),
           "Setup mutated the fresh games");
-    std::cout<<"Shared navigation, eight tracks, Super League, both presets, withdrawals and start gate passed\n";
+    std::cout<<"Shared setup, pause, cockpit audio, retirement, rematch and divergence detection passed\n";
     return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}

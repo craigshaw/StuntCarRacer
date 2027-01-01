@@ -16,10 +16,11 @@ using state::checkpoint::Reader;
 using state::checkpoint::Writer;
 constexpr auto limit=5s;
 constexpr std::uint32_t magic=0x4c524353; // SCRL in little-endian byte order
-constexpr std::uint32_t protocol=2; // Wire format and message order.
+constexpr std::uint32_t protocol=3; // Wire format and message order.
 constexpr std::uint32_t rules=1;    // Simulation or scoring changes.
 enum class Kind : std::uint32_t {hello=1,offer,confirm,accepted,reject,heartbeat,leave,input,
-                                 driver,command,settings,start,startAck};
+                                 driver,command,settings,start,startAck,ordered,stateCheck,
+                                 result,resultAck,resultCommit,vote,votes};
 constexpr unsigned helloSize=20,proofSize=8+2*40; // Two presets and two five-part digests.
 unsigned bodySize(Kind type){
     switch(type){
@@ -28,7 +29,10 @@ unsigned bodySize(Kind type){
     case Kind::confirm:return proofSize;
     case Kind::reject:return 4;
     case Kind::driver:return 20;
-    case Kind::command:case Kind::input:return 16;
+    case Kind::input:case Kind::ordered:return 20;
+    case Kind::command:case Kind::vote:case Kind::votes:return 16;
+    case Kind::stateCheck:return 52;
+    case Kind::result:case Kind::resultAck:case Kind::resultCommit:return 48;
     case Kind::settings:return 120;
     case Kind::start:case Kind::startAck:return 12;
     case Kind::accepted:case Kind::heartbeat:case Kind::leave:return 0;
@@ -36,7 +40,7 @@ unsigned bodySize(Kind type){
     throw std::logic_error("Unknown local frame type");
 }
 enum class Reason : std::uint32_t {frame=1,version,ruleset,data,role,preset,grid,session,controls,simulation,
-                                   driver,command,settings,start};
+                                   driver,command,settings,start,drift,score,vote};
 const char* message(Reason reason){
     switch(reason){
     case Reason::version:return "Incompatible LAN protocol";
@@ -52,6 +56,9 @@ const char* message(Reason reason){
     case Reason::command:return "Invalid or stale setup command";
     case Reason::settings:return "Different race settings or starting grid";
     case Reason::start:return "Unconfirmed race start";
+    case Reason::drift:return "Race state differs";
+    case Reason::score:return "Race result differs";
+    case Reason::vote:return "Invalid or stale rematch vote";
     default:return "Invalid LAN frame";
     }
 }
@@ -95,6 +102,7 @@ Frame receive(LanSocket& peer,LanSocket::Deadline until,Kind expected,std::uint6
     }
     if(expected==Kind::offer ? session==0 : session!=id)throw Mismatch(Reason::session);
     if((expected==Kind::heartbeat||expected==Kind::command)&&kind==Kind::leave&&!length)return {session,{},true};
+    if(kind==Kind::leave&&!length)throw LanDeparture();
     if(kind!=expected||length!=bodySize(expected))throw Mismatch(Reason::frame);
     Frame frame{session,Bytes(length)};
     peer.read(frame.data.data(),length,until);
@@ -138,6 +146,16 @@ void verify(const Bytes& local,const Bytes& remote){
     const auto start=remote.end()-proofSize;
     const auto first=std::mismatch(local.begin(),local.end(),start).first;
     if(first!=local.end())throw Mismatch(first<local.end()-40?Reason::grid:Reason::simulation);
+}
+void confirmStart(LanSocket& peer,LanSocket::Deadline until,std::uint64_t id,unsigned seat,
+                  unsigned revision,const Bytes& settings){
+    Writer start;
+    start.u32(revision);
+    start.u64(state::checkpoint::hash(settings.data(),settings.size()));
+    if(!seat)sendFrame(peer,until,Kind::start,id,start.data);
+    if(receive(peer,until,seat?Kind::start:Kind::startAck,id).data!=start.data)
+        throw Mismatch(Reason::start);
+    if(seat)sendFrame(peer,until,Kind::startAck,id,start.data);
 }
 void refuse(LanSocket& peer,LanSocket::Deadline until,std::uint64_t id,Reason reason){
     Writer rejection;
@@ -270,13 +288,7 @@ bool LanSession::stepSetup(const NativeMemory& fresh,LanCommand local){
         sendFrame(*peer,until,Kind::settings,id_,settings);
         if(receive(*peer,until,Kind::settings,id_).data!=settings)throw Mismatch(Reason::settings);
         if(next.ready(0)&&next.ready(1)){
-            Writer start;
-            start.u32(next.revision_);
-            start.u64(state::checkpoint::hash(settings.data(),settings.size()));
-            if(!seat_)sendFrame(*peer,until,Kind::start,id_,start.data);
-            if(receive(*peer,until,seat_?Kind::start:Kind::startAck,id_).data!=start.data)
-                throw Mismatch(Reason::start);
-            if(seat_)sendFrame(*peer,until,Kind::startAck,id_,start.data);
+            confirmStart(*peer,until,id_,seat_,next.revision_,settings);
             next.started_=true;
         }
         setup_=std::move(next);
@@ -291,21 +303,144 @@ const LinkedFixture& LanSession::confirmedFixture()const{
     if(!peer_||!setup_||!setup_->started())throw std::logic_error("LAN race has not been confirmed");
     return setup_->menu().fixture();
 }
-unsigned LanSession::exchangeInput(std::uint32_t exchange,unsigned localMask){
-    (void)confirmedFixture();
-    if(exchange!=next_||localMask>31)throw std::invalid_argument("Invalid local input");
+namespace {
+unsigned bits(LanDrive drive){
+    return drive.mask|(drive.retire?32u:0u)|(drive.hold?64u:0u);
+}
+LanDrive unpack(unsigned value){
+    if(value>127)throw Mismatch(Reason::controls);
+    return {value&31u,bool(value&32),bool(value&64)};
+}
+Bytes resultReceipt(unsigned revision,unsigned exchanges,const LinkedResult& r,std::uint64_t match){
+    // The match checksum includes all clocks, record names and display flags.
     Writer w;
-    w.u32(setup_->revision());w.u32(exchange);w.u32(seat_);w.u32(localMask);
+    w.u32(revision);w.u32(exchanges);w.u64(match);
+    w.u32(unsigned(r.exit));w.u32(r.outcome);w.u32(r.winnerId);w.u32(r.fastestId);
+    for(auto points:r.points)w.u32(points);
+    for(auto damage:r.damageRemaining)w.u32(damage);
+    return std::move(w.data);
+}
+} // namespace
+
+std::array<LanDrive,2> LanSession::exchangeInput(std::uint32_t exchange,LanDrive local){
+    (void)confirmedFixture();
+    if(awaitingState_||results_)throw std::logic_error("Unexpected LAN race input");
+    if(exchange!=next_||local.mask>31)throw std::invalid_argument("Invalid local input");
     const auto until=Clock::now()+limit;
     auto peer=std::move(peer_);
-    sendFrame(*peer,until,Kind::input,id_,w.data);
-    const auto frame=receive(*peer,until,Kind::input,id_);
-    Reader r{frame.data};
-    if(r.u32()!=setup_->revision()||r.u32()!=exchange||r.u32()!=1-seat_)throw Mismatch(Reason::controls);
-    const unsigned mask=r.u32();
-    if(mask>31)throw Mismatch(Reason::controls);
-    peer_=std::move(peer);
-    ++next_;
-    return mask;
+    try{
+        const auto rev=setup_->revision();
+        Writer w;
+        // Polls continue while paused. An old drive packet for a frozen
+        // exchange must not resume the race or replay a retirement request.
+        w.u32(rev);w.u32(exchange);w.u32(poll_);
+        if(seat_){
+            w.u32(seat_);w.u32(bits(local));
+            sendFrame(*peer,until,Kind::input,id_,w.data);
+        }
+        const auto frame=receive(*peer,until,seat_?Kind::ordered:Kind::input,id_);
+        Reader r{frame.data};
+        if(r.u32()!=rev||r.u32()!=exchange||r.u32()!=poll_)throw Mismatch(Reason::controls);
+        std::array<LanDrive,2> pair{};
+        pair[seat_]=local;
+        if(!seat_){
+            if(r.u32()!=1)throw Mismatch(Reason::controls);
+            pair[1]=unpack(r.u32());
+            w.u32(bits(pair[0]));w.u32(bits(pair[1]));
+            sendFrame(*peer,until,Kind::ordered,id_,w.data);
+        }else{
+            pair[0]=unpack(r.u32());
+            if(r.u32()!=bits(local))throw Mismatch(Reason::controls);
+        }
+        ++poll_;
+        awaitingState_=!pair[0].hold&&!pair[1].hold;
+        peer_=std::move(peer);
+        return pair;
+    }catch(const Mismatch& error){
+        refuse(*peer,until,id_,error.reason);
+        throw;
+    }
+}
+void LanSession::confirmExchange(const LinkedRace& race,const NativeMemory& fresh){
+    if(!peer_||!awaitingState_||race.exchanges()!=next_+1)throw std::logic_error("Unexpected LAN checkpoint");
+    const auto until=Clock::now()+limit;
+    auto peer=std::move(peer_);
+    try{
+        const auto digest=race.digest(fresh);
+        Writer state;
+        state.u32(setup_->revision());state.u32(race.exchanges());
+        appendDigest(state,digest);
+        state.u32(bool(race.result()));
+        sendFrame(*peer,until,Kind::stateCheck,id_,state.data);
+        if(receive(*peer,until,Kind::stateCheck,id_).data!=state.data)throw Mismatch(Reason::drift);
+        if(race.result()){
+            const auto receipt=resultReceipt(setup_->revision(),race.exchanges(),*race.result(),digest.match);
+            if(!seat_)sendFrame(*peer,until,Kind::result,id_,receipt);
+            if(receive(*peer,until,seat_?Kind::result:Kind::resultAck,id_).data!=receipt)
+                throw Mismatch(Reason::score);
+            if(seat_){
+                sendFrame(*peer,until,Kind::resultAck,id_,receipt);
+                if(receive(*peer,until,Kind::resultCommit,id_).data!=receipt)throw Mismatch(Reason::score);
+            }else sendFrame(*peer,until,Kind::resultCommit,id_,receipt);
+            results_.emplace().score=*race.result();
+        }
+        ++next_;
+        awaitingState_=false;
+        peer_=std::move(peer);
+    }catch(const Mismatch& error){
+        refuse(*peer,until,id_,error.reason);
+        throw;
+    }
+}
+
+void LanSession::stepResults(LanVote local){
+    if(!peer_||!results_)throw std::logic_error("No confirmed result");
+    if(local>LanVote::edit||(seat_&&local==LanVote::edit))throw std::invalid_argument("Invalid local vote");
+    const auto until=Clock::now()+limit;
+    auto peer=std::move(peer_);
+    try{
+        const auto rev=setup_->revision();
+        auto next=*results_;
+        Writer w;
+        w.u32(rev);w.u32(next.round);w.u32(seat_);w.u32(unsigned(local));
+        sendFrame(*peer,until,Kind::vote,id_,w.data);
+        const auto frame=receive(*peer,until,Kind::vote,id_);
+        Reader r{frame.data};
+        if(r.u32()!=rev||r.u32()!=next.round||r.u32()!=1-seat_)throw Mismatch(Reason::vote);
+        std::array<LanVote,2> actions{};
+        actions[seat_]=local;actions[1-seat_]=LanVote(r.u32());
+        if(actions[0]>LanVote::edit||actions[1]>LanVote::withdraw)throw Mismatch(Reason::vote);
+        for(unsigned i=0;i<2;++i){
+            if(actions[i]==LanVote::rematch)next.votes[i]=true;
+            if(actions[i]==LanVote::withdraw)next.votes[i]=false;
+        }
+        const bool edit=actions[0]==LanVote::edit;
+        Writer decision;
+        decision.u32(rev);decision.u32(next.round++);
+        decision.u32(unsigned(next.votes[0])|(unsigned(next.votes[1])<<1));decision.u32(edit);
+        sendFrame(*peer,until,Kind::votes,id_,decision.data);
+        if(receive(*peer,until,Kind::votes,id_).data!=decision.data)throw Mismatch(Reason::vote);
+        if(edit||(next.votes[0]&&next.votes[1])){
+            auto setup=*setup_;
+            ++setup.revision_;
+            setup.round_=0;
+            if(edit){
+                setup.started_=false;
+                setup.ready_.fill(false);
+                setup.grid_.reset();
+            }
+            const auto snapshot=setup.snapshot();
+            sendFrame(*peer,until,Kind::settings,id_,snapshot);
+            if(receive(*peer,until,Kind::settings,id_).data!=snapshot)throw Mismatch(Reason::settings);
+            if(!edit)confirmStart(*peer,until,id_,seat_,setup.revision_,snapshot);
+            setup_=std::move(setup);
+            results_.reset();
+            next_=poll_=0;
+        }else results_=next;
+        peer_=std::move(peer);
+    }catch(const Mismatch& error){
+        refuse(*peer,until,id_,error.reason);
+        throw;
+    }
 }
 } // namespace scr::runtime

@@ -3,8 +3,22 @@
 #include "platform/windows/lan_socket.h"
 
 namespace scr::runtime {
+struct LanDeparture : std::runtime_error {
+    LanDeparture():std::runtime_error("Peer left the session"){}
+};
+struct LanDrive {
+    unsigned mask{};
+    bool retire{},hold{};
+};
+enum class LanVote : std::uint32_t {idle,rematch,withdraw,edit};
+struct LanResults {
+    LinkedResult score;
+    std::array<bool,2> votes{};
+    std::uint32_t round{};
+    NativeMenuImage image(const NativeMemory&,const LanSetup&,unsigned local)const;
+};
 // One worker owns the connection. These calls wait for the other peer and
-// must stay off the window, audio and simulation threads.
+// must stay off the window and audio threads.
 class LanSession {
 public:
     static LanSession join(const std::string& address,std::uint16_t port,const NativeMemory& fresh,
@@ -18,8 +32,10 @@ public:
     const LanSetup& setup()const{return setup_.value();}
     bool stepSetup(const NativeMemory& fresh,LanCommand local);
     const LinkedFixture& confirmedFixture()const;
-    // Numbered drive masks for the two-process transport proof.
-    unsigned exchangeInput(std::uint32_t exchange,unsigned localMask);
+    std::array<LanDrive,2> exchangeInput(std::uint32_t exchange,LanDrive local);
+    void confirmExchange(const LinkedRace&,const NativeMemory& fresh);
+    const std::optional<LanResults>& results()const noexcept{return results_;}
+    void stepResults(LanVote);
 private:
     friend class LanHost;
     LanSession(LanSocket::Ptr,unsigned seat,const NativeMemory&,DriveControlPreset);
@@ -28,7 +44,9 @@ private:
     std::uint64_t id_{};
     std::array<DriveControlPreset,2> presets_{};
     std::optional<LanSetup> setup_;
-    std::uint32_t next_{};
+    std::optional<LanResults> results_;
+    bool awaitingState_{};
+    std::uint32_t next_{},poll_{};
 };
 
 class LanHost {

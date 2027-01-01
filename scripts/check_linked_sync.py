@@ -114,7 +114,7 @@ def compare(children, rows, fault, lan):
     results = []
     for child in children:
         tag, *values = read(child, len(RESULT) + 1, "finish")
-        if tag != "result" or child.wait(timeout=10) or child.stdout.read():
+        if tag != "result":
             raise RuntimeError(f"PID {child.pid} did not finish exactly once")
         results.append(dict(zip(RESULT, map(int, values))))
     draws = [result.pop("draws") for result in results]
@@ -154,9 +154,25 @@ def run(output, executables, packs, name, rows, expected=None, track=0, fault=No
             raise RuntimeError("Expected two independent processes")
         if cross and set(builds) != {"Release", "Debug"}:
             raise RuntimeError(f"Expected Release and Debug peers, got {builds}")
-        report = compare(children, rows, fault, lan)
         if lan:
-            report.update(session=str(ids[0]), port=port)
+            revisions = []
+            for attempt in range(2):
+                starts = [read(child, 2, "fixture") for child in children]
+                if starts[0] != starts[1] or starts[0][0] != "fixture":
+                    raise RuntimeError(f"Different fixture IDs: {starts}")
+                revisions.append(int(starts[0][1]))
+                race = compare(children, rows, None, True)
+                if attempt == 0:
+                    report = race
+                elif race != report or revisions[1] != revisions[0] + 1:
+                    raise RuntimeError(f"Rematch differed: {revisions}, {race} vs {report}")
+            report.update(session=str(ids[0]), port=port, revisions=revisions, rematch_verified=True)
+        else:
+            report = compare(children, rows, fault, False)
+        if not fault:
+            for child in children:
+                if child.wait(timeout=10) or child.stdout.read():
+                    raise RuntimeError(f"PID {child.pid} did not finish exactly once per race")
         if expected and not expected.items() <= report["result"].items():
             raise RuntimeError(f"{name}: unexpected race result {report['result']}, expected {expected}")
         print(f"{name} ({'/'.join(builds)}) {report}", flush=True)

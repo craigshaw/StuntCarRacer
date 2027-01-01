@@ -1,7 +1,8 @@
 # Optional development entry points reuse the player's production libraries.
 if(WIN32)
-  add_executable(native_lan tools/replay/native_lan.cpp tools/replay/lan_setup_window.cpp)
-  target_link_libraries(native_lan PRIVATE scr_lan user32 gdi32)
+  add_executable(native_lan tools/replay/native_lan.cpp tools/replay/lan_setup_window.cpp
+    app/platform/windows/audio_output.cpp app/platform/windows/drive_input.cpp)
+  target_link_libraries(native_lan PRIVATE scr_lan user32 gdi32 winmm xinput9_1_0)
   target_compile_definitions(native_lan PRIVATE UNICODE _UNICODE)
   if(MSVC)
     target_compile_options(native_lan PRIVATE /W4 /WX /utf-8 /permissive-)

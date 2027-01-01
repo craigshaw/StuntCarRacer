@@ -93,6 +93,31 @@ void drive(NativeGameSession& game,const std::filesystem::path& folder,bool comp
     std::filesystem::copy_file(trace,folder/"native.csv",std::filesystem::copy_options::overwrite_existing);
     ++routes;
 }
+void choiceSpacing(const NativeMemory& memory){
+    const auto originalTop=memory[0x64af4]*8u-9;
+    const auto check=[&](unsigned count,const char* help,const char* status=""){
+        const std::vector<std::string> options(count,"Choice");
+        const auto reference=makeNativeChoiceImage(memory,"Menu",options,1);
+        const auto menu=makeNativeChoiceImage(memory,"Menu",options,1,help,status);
+        // Column 34 crosses the strips but is left of the title and labels.
+        unsigned top=67;
+        while(top<192&&menu.indices[top*320+34]==3)++top;
+        require(top<=originalTop,"Missing menu strips");
+        for(unsigned i=0;i<count;++i){
+            const auto offset=(memory[0x64af4+i]-memory[0x64af4])*8u;
+            require(offset==24*i,"Unexpected original menu spacing");
+            for(unsigned y=0;y<17;++y)for(unsigned x=32;x<256;++x)
+                require(menu.indices[(top+offset+y)*320+x]==reference.indices[(originalTop+offset+y)*320+x],
+                        "Help text moved a label or overwrote a menu strip");
+            if(i)for(unsigned y=top+offset-7;y<top+offset;++y)for(unsigned x=32;x<256;++x)
+                require(menu.indices[y*320+x]==3,"Menu lost the original seven-pixel gap");
+        }
+    };
+    check(2,"Join\nKeyboard\nPlayer 1\nPlayer 2","Back");
+    check(3,"Result\nVotes\nRematch\nEdit");
+    check(4,"Multiplayer");
+    check(4,"Ready\nControls\nLeave");
+}
 void disabledComputerLink(const std::filesystem::path& pack,const std::filesystem::path& root){
     for(auto navigation:{NativeMenuNavigation::Original,NativeMenuNavigation::Responsive}){
         NativeGameSession game(pack,{});game.setNavigation(navigation);ready(game);
@@ -127,6 +152,7 @@ int main(int argc,char** argv)try{
     const std::filesystem::path root=argv[2];std::filesystem::create_directories(root);
     {
         NativeGameSession game(argv[1],root/"single-recordings");settle(game);image(game,root/"mode.bmp");
+        choiceSpacing(game.memory());
         openName(game,0);image(game,root/"name-empty.bmp");tap(game,0x0d);
         require(game.enteringName(),"Blank name bypassed original retry");game.update(0,{});
         tap(game,0x20);text(game,"Craix");tap(game,0x08);text(game,"g");

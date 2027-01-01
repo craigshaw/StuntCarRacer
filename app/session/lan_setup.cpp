@@ -95,7 +95,7 @@ NativeMenuImage LanSetup::image(const NativeMemory& m,unsigned local)const{
     const auto detail=status(0)+"    "+status(1)+"\n"+(local?"P2  ":"P1  ")+help;
     return makeNativeChoiceImage(m,started_?"Race confirmed":"Review single race",
         {"Track   "+std::string(track,track+15),fixture.superLeague?"League  Super":"League  Normal",
-         driver(0),driver(1)},2+local,started_?detail:detail+"\nC changes your controls\n"+
-         (local?"Esc to leave":"Backspace edit   Esc leave"),"",ready_[local]);
+         driver(0),driver(1)},2+local,started_?detail:detail+"\n"+
+         (local?"C controls   Esc leave":"C controls  Bksp edit  Esc exit"),"",ready_[local]);
 }
 } // namespace scr::runtime

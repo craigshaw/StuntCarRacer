@@ -49,7 +49,7 @@ NativeMenuImage MultiplayerMenu::image(const NativeMemory& m)const{
         fixture_.superLeague?"League  Super":"League  Normal",
         "P1 controls   "+presetName(fixture_.drivers[0].preset),
         "P2 controls   "+presetName(fixture_.drivers[1].preset)},
-        choice_,lan_?"Host arrows change settings\nC changes your controls\nHost Enter to review\nBackspace back   Esc leave":
+        choice_,lan_?"Host uses arrows to edit\nEnter to review   C controls\nBackspace back   Esc leave":
         "Left / Right to change\nEnter or A to choose seats\nEsc or B to go back","",false,state().disabledRows);
 }
 void MultiplayerMenu::returnFromRace()noexcept{

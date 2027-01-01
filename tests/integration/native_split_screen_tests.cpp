@@ -134,6 +134,7 @@ void session(const fs::path& pack,const fs::path& out,const NativeStartupData& f
     for(unsigned i=0;i<120&&!on(Page::Modes);++i)tick(1./60);
     input.menu={};tick();
     check(on(Page::Modes)&&!game->menuState().disabledRows,"Missing mode selection");
+    image("multiplayer.bmp");
     press(0,4);check(game->menuState().selected==2,"LAN missed number 3");
     press(16);check(game->lanPlayer()&&!game->splitScreenMode(),"LAN entered Split Screen");
     back();check(on(Page::Modes)&&game->menuState().selected==2,"Back forgot Computer Link");

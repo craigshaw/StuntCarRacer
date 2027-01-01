@@ -1,5 +1,6 @@
 #include "presentation/native_menu_render.h"
 #include "render/planar_image.h"
+#include <algorithm>
 #include <stdexcept>
 #include <string_view>
 
@@ -31,11 +32,11 @@ void character(const NativeMemory& m,NativeMenuImage& image,NativeMenuTextCursor
     }
     cursor.column=(cursor.column+1)%45;
 }
-void strip(const NativeMemory& m,NativeMenuImage& image,unsigned row,unsigned type) {
+void strip(const NativeMemory& m,NativeMenuImage& image,unsigned row,unsigned type,int lift=0) {
     // Original 0x64b4a..0x64bf6 copies fourteen interleaved words per plane,
     // with a forty-eight-byte source gap and twelve-byte destination gap.
     const unsigned source=menuImage-0x500+longword(m,0x64c1a+type*4);
-    const int top=int(row*8)-9;
+    const int top=int(row*8)-9-lift;
     const unsigned height=type==3?25:17;
     for(unsigned y=0;y<height;++y)for(unsigned x=0;x<224;++x) {
         const unsigned a=source+y*160+(x/16)*8;
@@ -120,26 +121,37 @@ NativeMenuImage makeNativeChoiceImage(const NativeMemory& m,const std::string& h
         const std::vector<std::string>& options,unsigned selected,const std::string& detail,const std::string& status,bool confirmed,unsigned disabledRows){
     if(options.empty()||options.size()>4||selected>=options.size())throw std::invalid_argument("Invalid career menu options");
     auto image=makeNativeMenuFrame(m,m[0x1c9ce],false);
-    const auto text=[&](const std::string& value,unsigned column,unsigned row,unsigned colour){
-        NativeMenuTextCursor cursor;cursor.column=column;cursor.row=row;cursor.colour=colour;cursor.yOffset=4;
+    const auto text=[&](const std::string& value,unsigned y,unsigned colour){
+        NativeMenuTextCursor cursor{5,1,y,0,colour};
         for(unsigned char c:value.substr(0,31))character(m,image,cursor,c>=32&&c<127?c:'?');
     };
-    std::vector<std::string> lines;std::size_t first=0;
-    if(!detail.empty())do{const auto end=detail.find('\n',first);lines.push_back(detail.substr(first,end==std::string::npos?end:end-first));if(end==std::string::npos)break;first=end+1;}while(lines.size()<(options.size()==4?4u:5u));
-    // Host-authored copy summaries need room below the choices. Existing short
-    // menus retain their original rows; no recovered menu state is changed.
-    const bool compact=lines.size()>2||(options.size()==4&&!lines.empty());
-    text(heading,5,compact?9:11,15);
+    std::vector<std::string> lines;
+    const unsigned limit=options.size()==4?(status.empty()?3u:2u):5u;
+    for(std::size_t first=0;first<detail.size()&&lines.size()<limit;){
+        const auto end=detail.find('\n',first);
+        lines.push_back(detail.substr(first,end-first));
+        if(end==std::string::npos)break;
+        first=end+1;
+    }
+    // Keep the disk's 24-pixel pitch and seven clear pixels between strips.
+    // Move the entire list up for help text, keeping the heading below the
+    // logo and the last line inside the grey panel (y=67..191).
+    const int bottom=m[0x64af4+options.size()-1]*8+8; // exclusive
+    const int footerHeight=8*int(lines.size())+(status.empty()?0:8);
+    // Prefer four pixels on either side of the footer. On the busiest
+    // screens the first strip can start at y=77, just below the heading.
+    constexpr int maxLift=95-77;
+    const int lift=std::clamp(bottom+4+footerHeight-188,0,maxLift);
+    int footer=std::max(188-footerHeight,bottom-lift+2);
+    text(heading,std::max(68,84-lift),15);
     for(unsigned n=0;n<options.size();++n){
-        const unsigned row=compact?11+2*n:m[0x64af4+n];
+        const unsigned row=m[0x64af4+n];
         const bool disabled=disabledRows&(1u<<n);
-        strip(m,image,row,!disabled&&n==selected?(confirmed?0:1):2);
-        text(std::to_string(n+1)+". "+options[n],5,row,disabled?3:0);
+        strip(m,image,row,!disabled&&n==selected?(confirmed?0:1):2,lift);
+        text(std::to_string(n+1)+". "+options[n],row*8-4-lift,disabled?3:0);
     }
-    if(!lines.empty()){
-        const auto start=23-unsigned(lines.size());for(unsigned n=0;n<lines.size();++n)text(lines[n],5,start+n,1);
-    }
-    if(!status.empty())text(status,5,24,15);
+    for(const auto& line:lines){text(line,footer,1);footer+=8;}
+    if(!status.empty())text(status,footer,15);
     return image;
 }
 void drawNativeGameMessage(const NativeMemory& m,std::vector<std::uint32_t>& pixels,

@@ -56,7 +56,7 @@ target_compile_features(frame_timing_tests PRIVATE cxx_std_17)
 
 if(WIN32)
   scr_add_test_executable(native_linked_peer tests/integration/native_linked_peer.cpp)
-  target_link_libraries(native_linked_peer PRIVATE scr_game)
+  target_link_libraries(native_linked_peer PRIVATE scr_game scr_lan)
   target_compile_features(native_linked_peer PRIVATE cxx_std_17)
   scr_add_test_executable(native_split_screen_tests tests/integration/native_split_screen_tests.cpp)
   target_link_libraries(native_split_screen_tests PRIVATE scr_game scr_host_ui)

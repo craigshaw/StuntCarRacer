@@ -1,4 +1,4 @@
-"""Run two isolated native races in lockstep over test-only pipes."""
+"""Compare two isolated native races with a pipe relay or direct LAN inputs."""
 import argparse
 import csv
 import hashlib
@@ -47,14 +47,18 @@ def replay(name, count):
 
 
 @contextmanager
-def peer(executable, pack, root, seat, track, rows):
+def peer(executable, pack, root, seat, track, rows, port):
     assets = root / "assets"
     assets.mkdir(parents=True)
     shutil.copyfile(pack, assets / "stunt-car-racer.scr-assets")
     (root / "controls.txt").write_text(
         "".join(f"{n} {row[seat]}\n" for n, row in enumerate(rows)), encoding="ascii")
-    with subprocess.Popen([str(executable), str(seat), str(track)], cwd=root,
-                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+    command = [str(executable), str(seat), str(track)]
+    if port is not None:
+        command.append(str(port))
+    with subprocess.Popen(command, cwd=root,
+                          stdin=subprocess.DEVNULL if port is not None else subprocess.PIPE,
+                          stdout=subprocess.PIPE, text=True,
                           encoding="ascii", creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)) as child:
         timeout = threading.Timer(240, child.kill)
         timeout.start()
@@ -73,7 +77,7 @@ def read(child, count, stage):
     return parts
 
 
-def compare(children, rows, fault):
+def compare(children, rows, fault, lan):
     transcript = hashlib.sha256()
     for n in range(len(rows) + 1):
         checkpoints = []
@@ -92,6 +96,8 @@ def compare(children, rows, fault):
         transcript.update((" ".join(map(str, [n, *left])) + "\n").encode("ascii"))
         if n == len(rows):
             break
+        if lan:
+            continue  # The controller observes only. Both input pipes are closed.
 
         # Forward only the remote driver's numbered input. Neither process
         # receives any state from the other to correct or conceal a mismatch.
@@ -120,21 +126,36 @@ def compare(children, rows, fault):
             "draws": draws, "result": results[0]}
 
 
-def run(output, executables, packs, name, rows, expected=None, track=0, fault=None, cross=False):
+def run(output, executables, packs, name, rows, expected=None, track=0, fault=None, cross=False, lan=False):
     with tempfile.TemporaryDirectory(dir=output) as tmp, ExitStack() as stack:
-        children = [stack.enter_context(peer(exe, pack, Path(tmp) / str(i), i, track, rows))
-                    for i, (exe, pack) in enumerate(zip(executables, packs))]
+        children = []
+        port = 0 if lan else None
+        for i, (exe, pack) in enumerate(zip(executables, packs)):
+            child = stack.enter_context(peer(exe, pack, Path(tmp) / str(i), i, track, rows, port))
+            children.append(child)
+            if lan and i == 0:
+                tag, number = read(child, 2, "listen")
+                if tag != "listening" or not 0 < int(number) <= 65535:
+                    raise RuntimeError("Invalid LAN listener")
+                port = int(number)
         builds = []
+        ids = []
         for seat, child in enumerate(children):
-            tag, pid, role, build = read(child, 4, "startup")
+            tag, pid, role, build, *session = read(child, 5 if lan else 4, "startup")
             if (tag, int(pid), int(role)) != ("ready", child.pid, seat):
                 raise RuntimeError(f"Invalid peer handshake for seat {seat}")
             builds.append(build)
+            if lan:
+                ids.append(int(session[0]))
+        if lan and (not ids[0] or ids[0] != ids[1]):
+            raise RuntimeError(f"LAN session IDs differ: {ids}")
         if children[0].pid == children[1].pid:
             raise RuntimeError("Expected two independent processes")
         if cross and set(builds) != {"Release", "Debug"}:
             raise RuntimeError(f"Expected Release and Debug peers, got {builds}")
-        report = compare(children, rows, fault)
+        report = compare(children, rows, fault, lan)
+        if lan:
+            report.update(session=str(ids[0]), port=port)
         if expected and not expected.items() <= report["result"].items():
             raise RuntimeError(f"{name}: unexpected race result {report['result']}, expected {expected}")
         print(f"{name} ({'/'.join(builds)}) {report}", flush=True)
@@ -146,13 +167,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--peer", type=Path, default=BUILD / "Release/native_linked_peer.exe")
     parser.add_argument("--guest", type=Path, help="second executable, defaults to --peer")
+    parser.add_argument("--lan", action="store_true", help="exchange controls directly over TCP loopback")
     parser.add_argument("--pack", type=Path, default=ASSETS / "stunt-car-racer.scr-assets")
     parser.add_argument("--alternate", type=Path, default=ASSETS / "stunt-car-racer-woodpecker.scr-assets")
     parser.add_argument("--require-cross", action="store_true",
                         help="require both imports and a Release/Debug pair")
-    parser.add_argument("--output", type=Path, default=BUILD / "test-output/linked-sync")
+    parser.add_argument("--output", type=Path)
     args = parser.parse_args()
-    output = args.output.resolve()
+    output = (args.output or BUILD / "test-output" / ("lan-sync" if args.lan else "linked-sync")).resolve()
     output.mkdir(parents=True, exist_ok=True)
     receipt = output / "report.json"
     receipt.write_text('{"status":"incomplete"}\n', encoding="ascii")
@@ -179,12 +201,17 @@ def main():
          dict(outcome=0, restarts1=2, restarts2=1, updates1=440, updates2=442)),
     ]:
         races[name] = run(output, executables, packs, name, rows, dict(expected, exit=2), track,
-                          cross=args.require_cross)
-    for fault in (Fault(0, 1, "P2 driver"), Fault(165, 0, "P1 memory")):
-        name = f"alter-input-{fault.exchange}"
-        races[name] = run(output, executables, packs, name, finish, fault=fault,
-                          cross=args.require_cross)
-    report = dict(status="passed", peers=peers, script_sha256=sha256(Path(__file__)), races=races)
+                          cross=args.require_cross, lan=args.lan)
+    if args.lan:
+        if len({race["session"] for race in races.values()}) != len(races):
+            raise RuntimeError("Reused LAN session ID")
+    else:
+        for fault in (Fault(0, 1, "P2 driver"), Fault(165, 0, "P1 memory")):
+            name = f"alter-input-{fault.exchange}"
+            races[name] = run(output, executables, packs, name, finish, fault=fault,
+                              cross=args.require_cross)
+    report = dict(status="passed", transport="tcp" if args.lan else "pipes", peers=peers,
+                  script_sha256=sha256(Path(__file__)), races=races)
     receipt.write_text(json.dumps(report, indent=2) + "\n", encoding="ascii")
     return 0
 

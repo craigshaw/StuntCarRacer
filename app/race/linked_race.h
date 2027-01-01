@@ -50,6 +50,8 @@ private:
 // Observers are synchronous and read-only. The scene boundary precedes
 // effects and bridge animation, exactly where a viewport needs to capture.
 using LinkedObserver=std::function<void(unsigned,LinkedBoundary,const LinkedSeat&)>;
+// Compatibility of verified fresh imports, before track selection.
+std::uint64_t linkedStartupIdentity(const NativeMemory& fresh);
 // Stable diagnostics in role order, independent of the local camera.
 struct LinkedDigest {
     std::uint64_t match{};

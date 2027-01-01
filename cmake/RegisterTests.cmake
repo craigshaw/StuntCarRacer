@@ -177,12 +177,23 @@ endif()
 # Python is a verification tool, never a dependency of the player executable.
 find_package(Python3 COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
+  if(TARGET native_lan)
+    add_test(NAME native_lan_session_tests COMMAND "${Python3_EXECUTABLE}"
+      "${PROJECT_SOURCE_DIR}/tests/integration/lan_session.py" --host "$<TARGET_FILE:native_lan>"
+      --pack "${SCR_TEST_ASSET_PACK}" --alternate "${SCR_TEST_ALTERNATE_ASSET_PACK}")
+    set_tests_properties(native_lan_session_tests PROPERTIES LABELS "native;assets;lan" SKIP_RETURN_CODE 77 TIMEOUT 120)
+  endif()
   if(TARGET native_linked_peer)
     add_test(NAME native_linked_sync_tests COMMAND "${Python3_EXECUTABLE}"
       "${PROJECT_SOURCE_DIR}/scripts/check_linked_sync.py"
       --peer "$<TARGET_FILE:native_linked_peer>" --pack "${SCR_TEST_ASSET_PACK}"
       --alternate "${SCR_TEST_ALTERNATE_ASSET_PACK}" --output "${test_output}/native_linked_sync_tests")
     set_tests_properties(native_linked_sync_tests PROPERTIES LABELS "native;assets" SKIP_RETURN_CODE 77 TIMEOUT 600)
+    add_test(NAME native_lan_sync_tests COMMAND "${Python3_EXECUTABLE}"
+      "${PROJECT_SOURCE_DIR}/scripts/check_linked_sync.py" --lan
+      --peer "$<TARGET_FILE:native_linked_peer>" --pack "${SCR_TEST_ASSET_PACK}"
+      --alternate "${SCR_TEST_ALTERNATE_ASSET_PACK}" --output "${test_output}/native_lan_sync_tests")
+    set_tests_properties(native_lan_sync_tests PROPERTIES LABELS "native;assets;lan" SKIP_RETURN_CODE 77 TIMEOUT 600)
   endif()
   if(WIN32)
     add_test(NAME recomplauncher_setup_tests COMMAND "${Python3_EXECUTABLE}"

@@ -1,5 +1,10 @@
 # Optional development entry points reuse the player's production libraries.
 if(WIN32)
+  add_executable(native_lan tools/replay/native_lan.cpp)
+  target_link_libraries(native_lan PRIVATE scr_lan)
+  if(MSVC)
+    target_compile_options(native_lan PRIVATE /W4 /WX /utf-8 /permissive-)
+  endif()
   add_executable(native_enhanced_store_proof tools/replay/native_enhanced_store_proof.cpp)
   target_link_libraries(native_enhanced_store_proof PRIVATE scr_hall_storage)
   target_compile_features(native_enhanced_store_proof PRIVATE cxx_std_17)

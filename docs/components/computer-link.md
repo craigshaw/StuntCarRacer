@@ -2,9 +2,10 @@
 
 **Stages 1–3.5** cover the original protocol, the native two-driver simulation,
 [local split-screen](../playing.md#split-screen) and a common multiplayer
-entry point. **Stage 4.1** verifies two independent native race processes
-on one PC. The player reserves Computer Link for LAN under Multiplayer.
-Host and Join, championships and further modes remain planned.
+entry point. **Stages 4.1–4.2** verify independent native race processes
+and implement [Host and Join by address](#try-host-and-join) in a development
+tool. The player's Computer Link row remains disabled pending setup,
+live play and network testing.
 
 Read the [race findings and original-code tests](../research/computer-link.md),
 [setup protocol](../research/computer-link-setup.md) and
@@ -168,7 +169,7 @@ untouched. See [development checks](../development.md#choose-verification-by-cha
 
 ## Stage 4 — LAN through Computer Link
 
-Use **Multiplayer → Computer Link - LAN → Host or Join**. After pairing,
+The planned player route is **Multiplayer → Computer Link - LAN → Host or Join**. After pairing,
 the host controls the shared gameplay menu and Single Race setup. The guest
 sees the same selections. Both players confirm their own controls and readiness.
 Each PC uses its own verified assets, cockpit and audio. Treat the original serial routines as the rules
@@ -176,7 +177,7 @@ reference. A native connection has explicit versions, length limits, deadlines
 and disconnection handling.
 
 1. **Complete.** Verify deterministic replay in two separate processes before adding sockets.
-2. Implement Host and Join by address, compatibility checks and session identity.
+2. **Complete.** Implement Host and Join by address, compatibility checks and session identity.
 3. Connect the common gameplay menu and confirm the same fixture on both PCs.
 4. Run races with local presentation, shared results and a rematch handshake.
 5. Verify pause, loss, delay, disconnection and divergence. Add optional LAN
@@ -241,7 +242,83 @@ trace hashes, results and fault detections. The temporary data roots are
 discarded. This accelerated offscreen replay checks agreement on one PC.
 It does not measure input latency, real-time scheduling or network behavior.
 
-### Stage 4.2 onwards — Network play
+### Stage 4.2 — Host and Join by address
+
+[LanHost and LanSession](../../app/session/lan_session.cpp) connect exactly
+two peers using [Windows TCP sockets](../../app/platform/windows/lan_socket.cpp).
+Host binds one explicit IPv4 address and closes the listener after pairing.
+Join uses the host's address and port. Run the blocking session operations on
+a worker. The host waits up to 120 seconds for a guest. Connect, the entire
+handshake and each subsequent exchange each have a five-second deadline.
+Partial reads and writes share the operation's original deadline.
+
+1. The guest (P2) sends Hello with session zero. Both introductions specify
+   the seat, rules revision, normalized fresh game checksum and local preset.
+   Each process loads its own verified pack. Quartex and Woodpecker use the
+   same normalization as Stage 4.1. No files, RAM or bindings cross the link.
+2. The host (P1) checks the guest, generates a nonzero 64-bit session ID and
+   sends an Offer with its own introduction and a compatibility check.
+   Both peers build a temporary Little Ramp grid with the two chosen presets.
+   They compare all five checksums before placement and after the 155
+   forward/reverse exchanges used in the [original grid test](../../tests/oracle/computer_link_oracle.cpp).
+3. The guest verifies the Offer and returns its own check in Confirm. The
+   host compares the response and sends Accepted. Discard both test grids.
+   A refusal carries a reason code. A disconnect or timeout ends the attempt.
+   Each new pairing gets a new ID.
+
+Protocol 1 uses a 24-byte little-endian header with `SCRL`, protocol version,
+message type, body length (four bytes each) and session ID (eight bytes).
+Each phase has an exact body size, at most 108 bytes. Bump the protocol
+for incompatible framing or message order, and the rules revision for
+simulation or scoring changes. The ID identifies a session. There is no
+authentication or encryption. Use this prototype on a trusted LAN.
+
+### Try Host and Join
+
+Build `native_lan` on each development PC. Each command reads that PC's
+own asset pack. Replace the sample address in both commands with the host's
+IPv4 address, or use `127.0.0.1` in two terminals on one PC.
+
+```powershell
+cmake --build --preset windows-release --target native_lan --parallel 1 -- /nr:false
+
+# On the host
+.\build\windows\Release\native_lan.exe host 192.168.1.20 28600 analysis/assets/stunt-car-racer.scr-assets original
+
+# On the guest, after the host reports listening
+.\build\windows\Release\native_lan.exe join 192.168.1.20 28600 analysis/assets/stunt-car-racer.scr-assets modern
+```
+
+Check for the same session ID and ordered presets, with P1 and P2 on
+opposite machines. The lobby exchanges heartbeats until someone presses
+Enter. Append `--check` to both commands to verify one heartbeat and exit.
+Host port `0` asks Windows to choose a port. Join needs the printed number.
+This tool opens a lobby only and is excluded from the player installation.
+
+### Verify Stage 4.2
+
+```powershell
+. .\scripts\env.ps1
+cmake --build --preset windows-release --target native_lan native_linked_peer --parallel 1 -- /nr:false
+ctest --preset windows-release -R '^native_lan_(session|sync)_tests$' --output-on-failure
+cmake --build --preset windows-debug --target native_linked_peer --parallel 1 -- /nr:false
+& $AmigaPython scripts/check_linked_sync.py --lan --guest build/windows/Debug/native_linked_peer.exe --require-cross
+```
+
+The [session test](../../tests/integration/lan_session.py) pairs native tools,
+then changes individual fields during the handshake. Both peers must refuse
+incompatible settings, data, simulation or framing. It also checks early
+disconnect and a stalled partial header.
+
+The three Stage 4.1 replays use direct TCP loopback with both input pipes
+closed. Each peer sends its own numbered five-bit mask and checks the
+remote session, seat, exchange and mask before stepping. The observer checks
+every state and result. The mixed-build run writes
+`build/windows/test-output/lan-sync/report.json`. Its `trace_sha256` values
+can be compared directly with the pipe run. These are accelerated scripted
+races with predetermined fixtures. They do not measure two-PC latency.
+
+### Stage 4.3 onwards — Shared setup and live play
 
 Run the same two-seat simulation on both PCs. Exchange
 numbered inputs for the seats due to drive, with the host confirming their

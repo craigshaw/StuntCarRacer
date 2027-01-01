@@ -46,6 +46,11 @@ std::uint64_t memoryDigest(const NativeMemory& ram,const NativeMemory& fresh,Nat
 }
 } // namespace
 
+std::uint64_t linkedStartupIdentity(const NativeMemory& fresh){
+    auto scratch=std::make_unique<NativeMemory>();
+    return memoryDigest(fresh,fresh,*scratch);
+}
+
 LinkedDigest LinkedRace::digest(const NativeMemory& fresh)const{
     // Diagnostics only. No C++ object representation, addresses, timers
     // from the host, local devices or renderer caches enter the comparison.

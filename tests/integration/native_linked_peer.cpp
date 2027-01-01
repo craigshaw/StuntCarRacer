@@ -1,16 +1,18 @@
 // One native game process. Only this driver's script and the local asset
-// import exist in its working directory. The test relays the other input.
+// import exist in its working directory. Get the other input either from
+// the reference pipe relay or directly over a paired LAN session.
 #include "assets/native_startup.h"
 #include "persistence/player_data_layout.h"
 #include "platform/windows/player_data_ownership.h"
 #include "race/presented_linked_race.h"
+#include "session/lan_session.h"
 #include <fstream>
 #include <iostream>
 #include <process.h>
 
 int main(int argc,char** argv)try{
     using namespace scr::runtime;
-    if(argc!=3)throw std::invalid_argument("Expected local seat and track");
+    if(argc!=3&&argc!=4)throw std::invalid_argument("Expected local seat, track and optional TCP port");
     const unsigned local=std::stoul(argv[1]),track=std::stoul(argv[2]);
     if(local>1||track>=8)throw std::invalid_argument("Invalid seat or track");
     const auto data=playerDataLayout(std::filesystem::current_path());
@@ -19,14 +21,30 @@ int main(int argc,char** argv)try{
     const auto game=startNativeGame(data.pack);
     std::ifstream script(data.root/"controls.txt");
     if(!script)throw std::runtime_error("Missing local driver inputs");
-    PresentedLinkedRace session(*game.memory,game.payload,LinkedFixture{track},local);
+    std::optional<LanSession> lan;
+    LinkedFixture fixture{track};
+    if(argc==4){
+        constexpr auto preset=DriveControlPreset::Original;
+        const auto port=std::stoul(argv[3]);
+        if(port>65535||(!port&&local))throw std::invalid_argument("Invalid test port");
+        if(local)lan.emplace(LanSession::join("127.0.0.1",std::uint16_t(port),*game.memory,preset));
+        else{
+            LanHost host("127.0.0.1",std::uint16_t(port));
+            std::cout<<"listening "<<host.port()<<std::endl;
+            lan.emplace(host.accept(*game.memory,preset));
+        }
+        for(unsigned i=0;i<2;++i)fixture.drivers[i].preset=lan->presets()[i];
+    }
+    PresentedLinkedRace session(*game.memory,game.payload,fixture,local);
     const auto& race=session.race();
 #ifdef _DEBUG
     constexpr auto build="Debug";
 #else
     constexpr auto build="Release";
 #endif
-    std::cout<<"ready "<<_getpid()<<' '<<local<<' '<<build<<std::endl;
+    std::cout<<"ready "<<_getpid()<<' '<<local<<' '<<build;
+    if(lan)std::cout<<' '<<lan->id();
+    std::cout<<std::endl;
     unsigned contacts=0,draws=0;
     for(;;){
         const auto n=race.exchanges();
@@ -38,10 +56,9 @@ int main(int argc,char** argv)try{
         for(unsigned i=0;i<2;++i)std::cout<<' '<<digest.memory[i]<<' '<<digest.driver[i];
         std::cout<<std::endl;
         if(race.result())break;
-        // The next exchange is blocked until both processes report the same
-        // prior state. No other car state, time or display data comes back.
         unsigned remote=0;
-        if(!(std::cin>>index>>remote)||index!=n||remote>31)
+        if(lan)remote=lan->exchangeInput(n,mask);
+        else if(!(std::cin>>index>>remote)||index!=n||remote>31)
             throw std::runtime_error("Missing or invalid remote input at "+std::to_string(n));
         std::array<LinkedInput,2> pair{};
         pair[local].mask=mask;

@@ -178,6 +178,7 @@ if(WIN32)
     app/session/native_career_session.cpp
     app/session/native_multiplayer_checkpoint_session.cpp
     app/session/native_multiplayer_session.cpp
+    app/session/split_screen_session.cpp
     app/persistence/native_career_store.cpp
     app/persistence/saved_game_folders.cpp
     app/persistence/native_multiplayer_store.cpp
@@ -186,6 +187,7 @@ if(WIN32)
     app/persistence/native_multiplayer_checkpoint.cpp
     app/persistence/native_save_store.cpp
     app/race/race_scene.cpp
+    app/race/split_screen_race.cpp
     app/race/lap_timing.cpp
     app/race/hall_race_recording.cpp
     app/race/lap_recording.cpp

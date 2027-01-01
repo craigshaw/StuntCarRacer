@@ -37,7 +37,7 @@ void selectMode(NativeGameSession& game){
 }
 void image(NativeGameSession&,const fs::path&);
 void create(NativeGameSession& game,unsigned count,unsigned division,unsigned league,bool confirmRoster=true,bool existing=false,const fs::path& snapshots={}){
-    selectMode(game);check(game.menuState().count==(existing?2u:0u),"Multiplayer selection exposed the wrong saved-game actions");if(existing)choose(game,1);press(game);check(game.usingTextInput()&&!game.enteringName(),"New game did not request its independent title");
+    selectMode(game);check(game.menuState().count==(existing?3u:1u),"Multiplayer selection exposed the wrong saved-game actions");if(existing)choose(game,1);press(game);check(game.usingTextInput()&&!game.enteringName(),"New game did not request its independent title");
     if(!snapshots.empty())image(game,snapshots/L"title.ppm");
     check(!gameMenuShortcut('P',game.editingName(),false,false),"Game menu intercepted P during title entry");
     text(game,"GRAND PRIX");press(game);check(game.menuState().count==3,"New game omitted configuration");
@@ -51,7 +51,7 @@ void create(NativeGameSession& game,unsigned count,unsigned division,unsigned le
     check(game.activeMultiplayer()->name=="grand prix","Typed title lost a character");
     check(game.activeMultiplayer()->players==count&&game.memory()[0x1c9ce]==division&&game.memory()[0x1c9d0]==league,"Saved-game setup lost unrestricted division/league/roster");++setups;
 }
-void continueLast(NativeGameSession& game){selectMode(game);check(game.menuState().count==2,"Saved game did not expose Continue/New/Browse");press(game);check(game.multiplayerHome(),"Continue bypassed the saved-game home");}
+void continueLast(NativeGameSession& game){selectMode(game);check(game.menuState().count==3,"Saved game did not expose Continue/New/Browse");press(game);check(game.multiplayerHome(),"Continue bypassed the saved-game home");}
 MultiplayerBytes fileBytes(const fs::path& file){std::ifstream input(file,std::ios::binary);return {std::istreambuf_iterator<char>(input),{}};}
 std::map<fs::path,MultiplayerBytes> files(const fs::path& root){std::map<fs::path,MultiplayerBytes> result;if(fs::exists(root))for(const auto& entry:fs::recursive_directory_iterator(root))if(entry.is_regular_file())result[entry.path().lexically_relative(root)]=fileBytes(entry.path());return result;}
 void image(NativeGameSession& game,const fs::path& path){fs::create_directories(path.parent_path());std::ofstream file(path,std::ios::binary);file<<"P6\n320 200\n255\n";for(auto colour:game.render())for(unsigned shift:{16u,8u,0u})file.put(char(colour>>shift));check(bool(file),"Cannot capture saved-game menu");}
@@ -134,7 +134,7 @@ void failures(const fs::path& pack,const fs::path& root,NativeMenuNavigation nav
         check(game->multiplayerSelection()&&!game->activeMultiplayer()&&fileBytes(head)==good,"Leave unsaved retained discarded RAM or changed the disk checkpoint");fs::remove(head.wstring()+L".tmp");press(*game);check(game->multiplayerHome()&&progression(game->memory())==state,"Continue after Leave unsaved restored discarded progress");check(game->requestClose(),"Discard fixture did not close");++failureCases;}
 }
 void browse(NativeGameSession& game,unsigned row){
-    if(game.multiplayerHome()){choose(game,2);press(game);}check(game.multiplayerSelection(),"Browse helper requires saved-game selection");choose(game,game.menuState().count);press(game);
+    if(game.multiplayerHome()){choose(game,2);press(game);}check(game.multiplayerSelection(),"Browse helper requires saved-game selection");choose(game,game.menuState().count-1);press(game);
     for(unsigned n=0;n<8;++n){game.update(0,input(1));game.update(0,{});}
     for(unsigned n=0;n<row;++n){game.update(0,input(2));game.update(0,{});}
 }
@@ -142,7 +142,7 @@ void copiedFolders(const fs::path& pack,const fs::path& root,NativeMenuNavigatio
     auto game=open(pack,root,navigation);create(*game,2,1,11);press(*game);const auto id=game->activeMultiplayer()->id;back(*game);check(game->requestClose(),"Copy fixture did not close");game.reset();
     const auto original=entries(pack,root).front();const auto originalFiles=files(original.folder);const auto incoming=root/L"multiplayer/incoming";fs::copy(original.folder,incoming,fs::copy_options::recursive);
     auto save=decodeNativeMultiplayerSave(*baseline(pack),fileBytes(incoming/L"game.scr-multiplayer"));auto c=decodeNativeMultiplayerCheckpoint(*baseline(pack),save.checkpoint);(*c.memory)[0x1ca36+11]=3;save.info.lastPlayed=0;save.checkpoint=encodeNativeMultiplayerCheckpoint(*baseline(pack),c);std::string error;check(career_files::atomicWrite(incoming/L"game.scr-multiplayer",encodeNativeMultiplayerSave(*baseline(pack),save),error),"Cannot seed divergent copy");
-    const auto before=files(root/L"multiplayer");game=open(pack,root,navigation);selectMode(*game);check(game->menuState().count==2,"Copied folder hid Continue");browse(*game,1);image(*game,root/L"copied-folders.ppm");check(before==files(root/L"multiplayer"),"Discovery rewrote copied games");press(*game);
+    const auto before=files(root/L"multiplayer");game=open(pack,root,navigation);selectMode(*game);check(game->menuState().count==3,"Copied folder hid Continue");browse(*game,1);image(*game,root/L"copied-folders.ppm");check(before==files(root/L"multiplayer"),"Discovery rewrote copied games");press(*game);
     check(game->multiplayerHome()&&game->activeMultiplayer()->id==id&&game->activeMultiplayer()->folder==incoming&&game->memory()[0x1ca36+11]==3,"Chooser did not directly open the selected copy");image(*game,root/L"copied-game-home.ppm");press(*game);check(game->page()==NativeMenuPage::Matchup,"Copied game lost Resume");check(game->requestClose()&&files(original.folder)==originalFiles,"Saving a copy changed its sibling");game.reset();
     game=open(pack,root,navigation);continueLast(*game);check(game->activeMultiplayer()->folder==incoming,"Continue selected the wrong matching internal ID");check(game->requestClose(),"Copied game did not close");++copyCases;
 }

@@ -10,6 +10,7 @@ struct NativeStartupData {
     std::vector<std::uint8_t> payload;
 };
 // Asset and game-data initialization shared by the native menus and direct race.
+[[nodiscard]] std::unique_ptr<NativeMemory> freshGameMemory(const std::vector<std::uint8_t>& payload);
 [[nodiscard]] NativeStartupData startNativeGame(const std::filesystem::path& pack);
 // Build the direct Practice fixture on an initialized, privately owned world.
 void initializeNativePractice(NativeMemory&,unsigned trackId);

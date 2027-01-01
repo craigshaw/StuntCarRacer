@@ -5,6 +5,25 @@
 #include "platform/windows/drive_input.h"
 
 namespace scr::runtime {
+SplitPads WindowsDriveInput::pollSplit(){
+    SplitPads result;
+    const auto now=std::chrono::steady_clock::now();
+    for(unsigned i=0;i<4;++i){
+        if(now<retry_[i])continue;
+        XINPUT_STATE state{};
+        if(XInputGetState(i,&state)!=ERROR_SUCCESS){
+            retry_[i]=now+std::chrono::milliseconds(500);
+            previous_[i]={};
+            continue;
+        }
+        const auto& p=state.Gamepad;
+        const auto& last=previous_[i];
+        if(last.connected&&(p.wButtons&~last.buttons&XINPUT_GAMEPAD_START))result.pausePressed=true;
+        result.pads[i]={true,p.sThumbLX,p.sThumbLY,p.bLeftTrigger,p.bRightTrigger,p.wButtons};
+        previous_[i]=result.pads[i];
+    }
+    return result;
+}
 PolledDrivePad WindowsDriveInput::poll(){
     PolledDrivePad result;XINPUT_STATE state{};const auto now=std::chrono::steady_clock::now();
     if(slot_<4&&XInputGetState(slot_,&state)!=ERROR_SUCCESS){

@@ -60,4 +60,23 @@ std::vector<std::int16_t> GameAudio::renderFrames(std::size_t count){
     for(auto& sample:result)sample=std::int16_t(sample/2);
     return result;
 }
+GameAudioMix::GameAudioMix(const GameAudioSeed& first,const GameAudioSeed* second):first_(first){
+    if(second)second_=std::make_unique<GameAudio>(*second);
+}
+void GameAudioMix::submit(const GameAudioFrame& frame,unsigned seat){
+    if(!seat)first_.submit(frame);
+    else if(seat==1&&second_)second_->submit(frame);
+    else throw std::invalid_argument("Missing cockpit audio");
+}
+std::vector<std::int16_t> GameAudioMix::renderFrames(std::size_t count,bool muted){
+    auto pcm=first_.renderFrames(count);
+    if(second_){
+        const auto other=second_->renderFrames(count);
+        // Retain the stereo balance within each cockpit and leave headroom
+        // when the same engine sample peaks on both sides of the grid.
+        for(std::size_t n=0;n<pcm.size();++n)pcm[n]=std::int16_t((int(pcm[n])+other[n])*3/8);
+    }
+    if(muted)std::fill(pcm.begin(),pcm.end(),0);
+    return pcm;
+}
 } // namespace scr::runtime

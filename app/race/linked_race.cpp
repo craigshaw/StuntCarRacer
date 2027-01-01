@@ -117,6 +117,7 @@ void LinkedRace::receive(unsigned i,const LinkedObserver& observe) {
     sim.timingStage();
     if(observe)observe(i,LinkedBoundary::timed,seat);
     if(!driving) {
+        frame.wheels.fill(seat.wheels);
         const bool second=seat.phase==LinkedPhase::secondPlacement;
         --r[0x1bbac];
         if(second)sim.speedometerStage();

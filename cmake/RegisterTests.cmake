@@ -63,6 +63,9 @@ scr_test(software_renderer_tests "native;assets" "${SCR_TEST_PAYLOAD}" "${SCR_TE
 
 if(WIN32)
   set(linked_inputs "${PROJECT_SOURCE_DIR}/tests/replays/link/little-ramp.csv")
+  scr_test(native_split_screen_tests "native;assets" "${SCR_TEST_ASSET_PACK}"
+    "${SCR_TEST_ASSET_PACK}" "${test_output}/native_split_screen_tests" "${linked_inputs}"
+    "${PROJECT_SOURCE_DIR}/tests/replays/link/wreck.csv")
   set(linked_alternate "")
   if(EXISTS "${SCR_TEST_ALTERNATE_ASSET_PACK}")
     set(linked_alternate "${SCR_TEST_ALTERNATE_ASSET_PACK}")

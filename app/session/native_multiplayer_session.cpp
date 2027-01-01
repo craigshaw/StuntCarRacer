@@ -36,7 +36,8 @@ void NativeGameSession::showMultiplayerPanel(MultiplayerPanel panel){
 NativeMenuRenderState NativeGameSession::multiplayerMenuState()const{
     NativeMenuRenderState state;state.selected=multiplayerPanel_==MultiplayerPanel::List?multiplayerListChoice_%3:multiplayerChoice_;state.division=(*data_.memory)[0x1c9ce];
     switch(multiplayerPanel_){
-    case MultiplayerPanel::Select:state.count=unsigned(multiplayerActions_.size()-1);break;
+    case MultiplayerPanel::Select:state.count=unsigned(multiplayerActions_.size());break;
+    case MultiplayerPanel::Split:return split_->menuState();
     case MultiplayerPanel::Configuration:state.count=3;break;
     case MultiplayerPanel::Title:case MultiplayerPanel::CreateError:state.count=1;break;
     case MultiplayerPanel::Notice:state.count=0;break;
@@ -47,9 +48,13 @@ NativeMenuRenderState NativeGameSession::multiplayerMenuState()const{
 NativeMenuImage NativeGameSession::multiplayerImage()const{
     std::string heading="Multiplayer",detail;std::vector<std::string> rows;unsigned selected=multiplayerChoice_;
     switch(multiplayerPanel_){
+    case MultiplayerPanel::Split:return split_->image(*data_.memory);
     case MultiplayerPanel::Select:
         for(auto action:multiplayerActions_)rows.push_back(action==HomeAction::Continue?"Continue":action==HomeAction::NewCareer?"New Game":"Browse Saved Games");
-        for(const auto& entry:multiplayerList_)if(entry.key()==lastMultiplayer_)detail=entry.name;break;
+        rows.push_back("Split Screen");
+        if(selected==rows.size()-1)detail="2 players on this PC";
+        else for(const auto& entry:multiplayerList_)if(entry.key()==lastMultiplayer_)detail=entry.name;
+        break;
     case MultiplayerPanel::Home:heading=activeMultiplayer_->name;rows={multiplayerSuspended_?"Resume Championship":"Start Championship","Practise","Saved Games"};detail=summary(*activeMultiplayer_);break;
     case MultiplayerPanel::Title:heading="Game name";rows={"Continue","Cancel"};detail=(multiplayerTitle_.size()>29?multiplayerTitle_.substr(multiplayerTitle_.size()-29):multiplayerTitle_)+"_\nType a name, then confirm";break;
     case MultiplayerPanel::Configuration:heading="Championship setup";rows={"Division: "+std::to_string(4-multiplayerDivision_),std::string("League: ")+(multiplayerLeague_?"Super":"Normal"),"Continue","Cancel"};break;
@@ -131,6 +136,16 @@ void NativeGameSession::observeMultiplayerState(NativeMenuPage previous){
 bool NativeGameSession::updateMultiplayer(double elapsed,const NativeGameInput& held,NativeGameUpdate& result){
     if(!multiplayerStore_||careerPanel_!=CareerPanel::None)return false;
     const auto pulse=multiplayerClock_.sample(held.menu,elapsed);
+    if(multiplayerPanel_==MultiplayerPanel::Split){
+        const auto previous=split_->phase();
+        if(split_->update(elapsed,held,pulse,data_.payload,result)){
+            split_.reset();
+            showMultiplayerPanel(MultiplayerPanel::Select);
+            multiplayerChoice_=unsigned(multiplayerActions_.size());
+            releaseInput(held.menu);
+        }else if(previous!=split_->phase())multiplayerClock_.enterScreen(held.menu);
+        return true;
+    }
     if(multiplayerPanel_!=MultiplayerPanel::None){
         if(storesFailed()&&!errorAcknowledged_&&!multiplayerDraft_&&multiplayerPanel_!=MultiplayerPanel::Notice){returnPanel_=CareerPanel::None;showCareerPanel(CareerPanel::SaveError);return false;}
         auto selection=pulse;bool textConfirm=false;
@@ -162,7 +177,16 @@ bool NativeGameSession::updateMultiplayer(double elapsed,const NativeGameInput& 
         if(multiplayerPanel_==MultiplayerPanel::Configuration&&(selection.controls&12)&&multiplayerChoice_<2){if(multiplayerChoice_==0)multiplayerDivision_=(multiplayerDivision_+((selection.controls&4)?3:1))%4;else multiplayerLeague_=multiplayerLeague_?0:11;return true;}
         if(!(selection.controls&16)&&!textConfirm)return true;const auto choice=multiplayerChoice_;
         switch(multiplayerPanel_){
-        case MultiplayerPanel::Select:switch(multiplayerActions_.at(choice)){case HomeAction::Continue:(void)depart(Departure::LoadMultiplayer,lastMultiplayer_);break;case HomeAction::NewCareer:(void)depart(Departure::NewMultiplayer);break;case HomeAction::Browse:showMultiplayerPanel(MultiplayerPanel::List);break;}break;
+        case MultiplayerPanel::Select:
+            if(choice==multiplayerActions_.size()){
+                split_=std::make_unique<SplitScreenSession>(held.drivePreset);
+                showMultiplayerPanel(MultiplayerPanel::Split);
+            }else switch(multiplayerActions_.at(choice)){
+                case HomeAction::Continue:(void)depart(Departure::LoadMultiplayer,lastMultiplayer_);break;
+                case HomeAction::NewCareer:(void)depart(Departure::NewMultiplayer);break;
+                case HomeAction::Browse:showMultiplayerPanel(MultiplayerPanel::List);break;
+            }
+            break;
         case MultiplayerPanel::Home:if(choice<2)resumeMultiplayer(choice==1);else (void)depart(Departure::MultiplayerSelect);break;
         case MultiplayerPanel::Title:
             if(choice==1)cancelMultiplayerDraft();else{while(!multiplayerTitle_.empty()&&multiplayerTitle_.back()==' ')multiplayerTitle_.pop_back();while(!multiplayerTitle_.empty()&&multiplayerTitle_.front()==' ')multiplayerTitle_.erase(0,1);if(!multiplayerTitle_.empty())showMultiplayerPanel(MultiplayerPanel::Configuration);}break;

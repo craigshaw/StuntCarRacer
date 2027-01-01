@@ -128,6 +128,7 @@ private:
     std::unique_ptr<NativeGameSession> game_;
     WindowsDriveInput controller_;
     PolledDrivePad pad_;
+    SplitDevices splitDevices_;
     std::unique_ptr<WindowsAudioOutput> audio_;
     std::array<bool,256> keys_{};
     std::array<bool,256> blockedKeys_{};
@@ -201,6 +202,7 @@ private:
         return canLeaveRace()?NativeRaceMenu::Competitive:NativeRaceMenu::None;
     }
     NativeQuitContext quitContext()const{
+        if(game_->splitScreen())return NativeQuitContext::General;
         if(game_->singleRace())return NativeQuitContext::Career;
         if(game_->multiplayer())return NativeQuitContext::Multiplayer;
         if(game_->activeCareer())return canLeaveRace()&&game_->competitive()?NativeQuitContext::CareerRace:NativeQuitContext::Career;
@@ -225,6 +227,19 @@ private:
         value.leaveRace=pendingRaceAction_==NativeDisplayAction::LeaveRace;
         value.restartPractice=pendingRaceAction_==NativeDisplayAction::RestartPractice;
         value.drivePreset=settings_.preferences().controls;
+        if(game_->splitScreen()){
+            value.split=splitDevices_;
+            value.split.keys=keys_;
+            value.split.bindings=settings_.preferences().bindings;
+            value.split.blocked=suppressInput_;
+            if(!suppressInput_){
+                const auto actions=navigation();
+                value.menu.controls=std::uint8_t(actions&31);
+                value.menu.back=(actions&32)!=0;
+                for(unsigned n=0;n<4;++n)if(keys_['1'+n]||keys_[VK_NUMPAD1+n])value.menu.numberedKeys|=std::uint8_t(1u<<n);
+            }
+            return value;
+        }
         if(suppressInput_)return value;
         value.rawKeys=rawKeys_;
         const auto& p=pad_.pad;
@@ -257,17 +272,22 @@ private:
         game_->setNavigation(settings_.preferences().navigation);
         game_->setTimingCategory(settings_.preferences().timing);
         const auto changes=game_->update(elapsed,input());
+        splitDevices_.disconnected=0;
         pendingRaceAction_=NativeDisplayAction::None;
         if(game_->closeReady()){DestroyWindow(window);return;}
         if(closeFromMenu_&&!game_->closePending()){closeFromMenu_=false;openGameMenu(window);return;}
         rawKeys_.clear();
         if(changes.raceStarted){
-            if(audio_)audio_->reset(game_->race().audioSeed());
-            else audio_=std::make_unique<WindowsAudioOutput>(game_->race().audioSeed());
+            const auto split=game_->splitRacing()?game_->splitScreen()->race():nullptr;
+            const auto first=split?split->scene(0).audioSeed():game_->race().audioSeed();
+            const auto second=split?std::optional{split->scene(1).audioSeed()}:std::nullopt;
+            if(audio_)audio_->reset(first,second?&*second:nullptr);
+            else audio_=std::make_unique<WindowsAudioOutput>(first,second?&*second:nullptr);
             audio_->setMuted(muted_);audio_->setPlaying(true);
         }
         if(audio_){
             for(const auto& frame:changes.audio)audio_->submit(frame);
+            for(const auto& pair:changes.splitAudio)audio_->submitPair(pair);
             audio_->setPlaying(game_->page()==NativeMenuPage::Race&&!game_->raceEnded()&&!game_->transitioning());
         }
         if(changes.unavailable!=NativeGameUnavailable::none){
@@ -286,8 +306,17 @@ private:
         }
         if(freshGame_){elapsed=0;freshGame_=false;}
         const bool wasBlocked=settings_.blocksGame();
-        const bool wasConnected=pad_.pad.connected;pad_=controller_.poll();
-        if(!wasConnected&&pad_.pad.connected)clearGameInput();
+        const bool wasConnected=pad_.pad.connected;
+        if(game_->splitScreen()){
+            const auto polled=controller_.pollSplit();
+            splitDevices_.poll(polled.pads);
+            pad_={};
+            for(const auto& p:polled.pads)if(p.connected){pad_.pad=p;break;}
+            pad_.pausePressed=polled.pausePressed;
+        }else{
+            pad_=controller_.poll();
+            if(!wasConnected&&pad_.pad.connected)clearGameInput();
+        }
         if(pad_.disconnected){
             launcherView_.releaseNavigation();
             if(inRace())settings_.suspendRace(navigation(),raceMenu(),quitContext());clearGameInput();
@@ -305,7 +334,7 @@ private:
         // Wait for controls from both presets to release after a settings
         // change, so switching layouts cannot turn a held trigger into gas.
         if(suppressInput_&&std::none_of(blockedKeys_.begin(),blockedKeys_.end(),[](bool down){return down;})&&
-            !padInputs(pad_.pad))suppressInput_=false;
+            (game_->splitScreen()||!padInputs(pad_.pad)))suppressInput_=false;
         if(!wasBlocked)update(window,elapsed);
         // Settings pause the game. The editor invalidates its own changes,
         // so idle controller polls need no game render or preview redraw.
@@ -328,7 +357,9 @@ private:
     bool inRace()const{return game_&&game_->page()==NativeMenuPage::Race&&!game_->transitioning();}
     bool responsiveMenu()const{return game_&&!inRace()&&settings_.preferences().navigation==NativeMenuNavigation::Responsive;}
     unsigned navigation()const{
-        return displayPadNavigation(pad_.pad)|(keys_[VK_UP]?1u:0u)|(keys_[VK_DOWN]?2u:0u)|
+        auto buttons=displayPadNavigation(pad_.pad);
+        if(game_&&game_->splitScreen())for(const auto& p:splitDevices_.pads)buttons|=displayPadNavigation(p);
+        return buttons|(keys_[VK_UP]?1u:0u)|(keys_[VK_DOWN]?2u:0u)|
             (keys_[VK_LEFT]?4u:0u)|(keys_[VK_RIGHT]?8u:0u)|((keys_[VK_RETURN]||keys_[VK_SPACE])?16u:0u)|(keys_[VK_ESCAPE]?32u:0u);
     }
     void clearGameInput(){
@@ -393,16 +424,26 @@ private:
         }
         RECT client{};GetClientRect(window,&client);
         const auto& prefs=settings_.preferences();
-        const auto view=raceViewForDisplay(prefs.view,client.right,client.bottom);
-        const auto* pixels=game_?&game_->render(prefs.interpolate,settings_.blocksGame(),view):nullptr;
+        std::array<const std::vector<std::uint32_t>*,2> frames{};
+        if(game_){
+            if(game_->splitRacing()){
+                const auto views=splitViewports(client.right,client.bottom);
+                for(unsigned i=0;i<2;++i){
+                    const auto view=raceViewForDisplay(prefs.view,views[i].width,views[i].height);
+                    frames[i]=&game_->render(prefs.interpolate,settings_.blocksGame(),view,i);
+                }
+            }else frames[0]=&game_->render(prefs.interpolate,settings_.blocksGame(),
+                raceViewForDisplay(prefs.view,client.right,client.bottom));
+        }
         syncGhostMenu();
         {
             const WindowPaint painting{window};
             if(!painting.target)throw std::runtime_error("Cannot begin native game paint");
             if(client.right<=0||client.bottom<=0)return;
             backBuffer_.paint(painting.target,client.right,client.bottom,[&](HDC dc){
-                if(pixels){
-                    display_.paint(dc,client.right,client.bottom,*pixels,prefs);
+                if(frames[0]){
+                    if(frames[1])display_.paintSplit(dc,client.right,client.bottom,frames,prefs);
+                    else display_.paint(dc,client.right,client.bottom,*frames[0],prefs);
                     display_.overlay(dc,client.right,client.bottom,settings_,settingsError_);
                     if(settings_.page()!=NativeDisplayPage::Settings){const auto feedback=game_->ghostFeedback();display_.ghostFeedback(dc,client.right,client.bottom,std::wstring(feedback.begin(),feedback.end()),game_->ghostFeedbackWarning());}
                     if(settings_.page()==NativeDisplayPage::Settings)launcherView_.paint(dc,client.right,client.bottom,launcher_,settingsError_);
@@ -411,7 +452,7 @@ private:
                 else launcherView_.paint(dc,client.right,client.bottom,launcher_);
             });
         }
-        if(pixels&&!IsIconic(window))++frames_;
+        if(frames[0]&&!IsIconic(window))++frames_;
     }
     LRESULT message(HWND window,UINT kind,WPARAM key,LPARAM data){
         switch(kind){
@@ -436,7 +477,7 @@ private:
         case WM_ACTIVATEAPP:
             focused_=key!=0;
             if(!focused_){if(inRace())settings_.suspendRace(0,raceMenu(),quitContext());clearGameInput();blockedKeys_.fill(false);settings_.releaseNavigation();launcherView_.releaseNavigation();}
-            else if(responsiveMenu())for(unsigned n=0;n<blockedKeys_.size();++n)blockedKeys_[n]=(GetAsyncKeyState(int(n))&0x8000)!=0;
+            else if(responsiveMenu()||(game_&&game_->splitRacing()))for(unsigned n=0;n<blockedKeys_.size();++n)blockedKeys_[n]=(GetAsyncKeyState(int(n))&0x8000)!=0;
             return 0;
         case WM_SYSKEYDOWN:
             if(key==VK_F10||key==VK_F11)return message(window,WM_KEYDOWN,key,data);

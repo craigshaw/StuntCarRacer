@@ -172,6 +172,7 @@ refresh its receipt. Install once after the selected checks pass.
 | Cockpit events, wheel state, first/repeated races, three-lap fixture | `check_native_cockpit.py` | `analysis/native-cockpit/` |
 | Opponent AI, contact and painter | `check_native_opponents.py` | `analysis/native-opponents/` |
 | Headless linked races, native and paired original machines | [Run the native test and paired oracle](research/computer-link.md#reproduce-the-original-code-checks) | `native_linked_race_tests/` and `computer_link_oracle/` in the corresponding preset's test output |
+| Local split-screen, device assignment, audio, drawing isolation | Build `native_split_screen_tests`, `native_linked_race_tests` and `native_multiplayer_saved_session_tests`, then run those three CTests | `build/windows/test-output/Release/native_split_screen_tests/` includes menu and viewport images and offscreen timings |
 | Rendering, view isolation, both leagues/all tracks | `check_native_render_audit.py` | `analysis/render-audit/` |
 | Recorded replay, interpolation, input clock, offline audio | `check_native_rendering.py` | `analysis/native-render/` |
 | Static-track ghost rendering proof and isolation | `check_native_ghost.py` | `analysis/ghost-proof/` |

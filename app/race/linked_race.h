@@ -54,6 +54,12 @@ class LinkedRace {
 public:
     LinkedRace(const NativeMemory& fresh,const LinkedFixture&,SeatOrder=SeatOrder::firstThenSecond);
     const LinkedSeat& seat(unsigned i) const {return *seats_.at(i);}
+    // HUD consumers receive the same ordered, read-only events as local play.
+    void setPresentation(unsigned i,state::replay::ReplayPresentationObserver observer) {
+        seats_.at(i)->state.presentation=std::move(observer);
+    }
+    void clearInputs() noexcept {for(auto& s:seats_)s->inputs.clear();}
+    void sample(unsigned i,unsigned mask){seats_.at(i)->inputs.sample(mask);}
     unsigned exchanges() const {return exchanges_;}
     bool paused() const;
     const std::optional<LinkedResult>& result() const {return result_;}

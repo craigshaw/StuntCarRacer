@@ -121,7 +121,7 @@ There is no single-player manual save/load/Replay route or legacy HALL import.
 
 Open **Hall of Fame** from an active career's main menu to browse **All players**.
 **Driving as** identifies the open career. Completed human laps from
-Practice, Single Race, season races and local multiplayer save into separate Original and
+Practice, Single Race, season races and turn-based multiplayer save into separate Original and
 Enhanced installation-wide archives, together with completed competitive
 three-lap races. Each track/league/timing/type board retains up to 20 attempts,
 including ties and multiple attempts by one
@@ -200,7 +200,37 @@ matchup forfeits the remaining fixtures using the original scoring rules.
 Winning normal Division 1 begins Super League Division 4. Super League victory
 uses its original message without the separate division-winner award image.
 
-Multiplayer opens Continue, New Game and Browse Saved Games. New Game asks for a
+## Split Screen
+
+Choose **Multi Player → Split Screen** for a two-player exhibition on this PC.
+Use Up and Down to select a row, then Left and Right to change the track,
+league or either driver's control preset. Press Enter or controller A to choose
+seats. The first person to join gets P1 at the top or left.
+
+| Devices | Joining and driving |
+| --- | --- |
+| Two XInput controllers | Press A on each controller. Each uses the bindings for that driver's preset. |
+| Keyboard and one controller | Press Enter for the keyboard and A on the controller in the desired order. Both use their preset bindings. |
+| Shared keyboard | Press and release Enter twice. P1 uses WASD and Space for boost. P2 uses the arrow keys and Ctrl for boost. These keys are fixed while sharing. |
+
+Release the controls to start. Some keyboards cannot register every combination
+of simultaneous keys. Use a controller if inputs go missing. **Auto (Native)**
+fits each view separately. A 16:9 window stacks the two views and a 32:9 window
+puts them side by side. The other view settings apply to both players.
+
+Escape, P or Start opens the shared Game menu. Losing focus pauses both drivers.
+If an assigned controller disconnects, press A on a controller or Enter on the
+keyboard to fill the vacant seat, then release the controls. **Leave Race**
+abandons the exhibition and returns to setup. Controller Back/View retires just
+that driver when the original rules allow it.
+
+The result screen offers a rematch, setup or a return to Multiplayer. Both
+drivers join again for a rematch. Races use original Computer Link timing and
+scoring. They do not write championship saves, Hall records or ghosts.
+
+## Turn-based championships
+
+Multiplayer also offers Continue, New Game and Browse Saved Games as applicable. New Game asks for a
 title, any division and Normal/Super League, independently of careers. Add Player
 retains names; Continue requires two, and the eighth name
 automatically completes setup. Every driver races the first track, then the

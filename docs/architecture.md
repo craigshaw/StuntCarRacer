@@ -106,8 +106,10 @@ polling RNG advances are not reproduced.
 
 The faithful baseline remains selectable. Future camera, aspect, filter and graphics
 options belong to presentation. [Computer Link](research/computer-link.md)
-has a [headless native race driver](components/computer-link.md) and a test-only
-paired oracle. The Windows player retains its turn-based championship.
-Split-screen and LAN have no host or menu integration yet.
+has a [native race driver](components/computer-link.md) and a test-only paired
+oracle. Split Screen runs two local seats on one fixed clock. Each camera uses
+its own completed frames, cockpit and drawing buffers. The host mixes two
+audio streams and draws one shared pause overlay. The exhibition is separate
+from the turn-based championship. LAN remains planned.
 Use [verification by change](development.md#choose-verification-by-change) before
 altering either boundary.

@@ -157,6 +157,32 @@ void WindowsGameDisplay::paint(HDC dc,int width,int height,const std::vector<std
         if(drawn==GDI_ERROR||!drawn)throw std::runtime_error("Cannot scale native game image");
     }
 }
+void WindowsGameDisplay::paintSplit(HDC dc,int width,int height,
+        const std::array<const std::vector<std::uint32_t>*,2>& frames,const NativeDisplayPreferences& prefs){
+    const auto views=splitViewports(width,height);
+    for(unsigned i=0;i<2;++i){
+        const auto& r=views[i];
+        if(!r.width||!r.height)continue;
+        const auto saved=SaveDC(dc);
+        SetViewportOrgEx(dc,r.x,r.y,nullptr);
+        IntersectClipRect(dc,0,0,r.width,r.height);
+        paint(dc,r.width,r.height,*frames[i],prefs);
+        // Five-row pixel labels stay outside the centre of the windscreen.
+        const int unit=std::clamp(r.height/180,1,5);
+        const int x=r.width-14*unit,y=3*unit;
+        RECT badge{x,y,x+11*unit,y+9*unit};
+        FillRect(dc,&badge,static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH)));
+        constexpr unsigned labels[2][5]={{0x72,0x56,0x72,0x42,0x47},{0x77,0x51,0x77,0x44,0x47}};
+        for(int row=0;row<5;++row)for(int col=0;col<7;++col)if(labels[i][row]&(64>>col)){
+            const int left=x+(col+2)*unit,top=y+(row+2)*unit;
+            RECT dot{left,top,left+unit,top+unit};
+            FillRect(dc,&dot,static_cast<HBRUSH>(GetStockObject(WHITE_BRUSH)));
+        }
+        RestoreDC(dc,saved);
+    }
+    RECT line=views[1].x?RECT{views[1].x-1,0,views[1].x+1,height}:RECT{0,views[1].y-1,width,views[1].y+1};
+    FillRect(dc,&line,static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH)));
+}
 void WindowsGameDisplay::fpsOverlay(HDC dc,int width,int height,double framesPerSecond){
     const double scale=std::clamp(std::min(double(width)/960,double(height)/720),0.75,1.5);
     const auto px=[&](int value){return int(std::lround(value*scale));};

@@ -19,7 +19,7 @@ void checked(MMRESULT result,const char* operation){
 }
 struct WindowsAudioOutput::Impl {
     mutable std::mutex mutex;
-    std::unique_ptr<GameAudio> audio;
+    std::unique_ptr<GameAudioMix> audio;
     std::thread worker;
     HANDLE changed{},completed{};HWAVEOUT device{};
     bool playing{},muted{},stopping{},flush{};
@@ -27,7 +27,7 @@ struct WindowsAudioOutput::Impl {
     std::uint64_t completions{};
     struct Buffer {std::array<std::int16_t,960> pcm{};WAVEHDR header{};bool queued{};};
     std::array<Buffer,4> buffers;
-    explicit Impl(const GameAudioSeed& seed):audio(std::make_unique<GameAudio>(seed)){
+    Impl(const GameAudioSeed& seed,const GameAudioSeed* second):audio(std::make_unique<GameAudioMix>(seed,second)){
         changed=CreateEventW(nullptr,FALSE,FALSE,nullptr);completed=CreateEventW(nullptr,TRUE,FALSE,nullptr);
         if(!changed||!completed){if(changed)CloseHandle(changed);if(completed)CloseHandle(completed);throw std::runtime_error("Cannot create audio events");}
         worker=std::thread([this]{run();});
@@ -55,8 +55,8 @@ struct WindowsAudioOutput::Impl {
                     for(auto& buffer:buffers){
                         if(buffer.queued&&(buffer.header.dwFlags&WHDR_DONE)){buffer.queued=false;++completions;}
                         if(!buffer.queued&&playing){
-                            auto pcm=audio->renderFrames(480);
-                            if(muted)buffer.pcm.fill(0);else std::copy(pcm.begin(),pcm.end(),buffer.pcm.begin());
+                            auto pcm=audio->renderFrames(480,muted);
+                            std::copy(pcm.begin(),pcm.end(),buffer.pcm.begin());
                             checked(waveOutWrite(device,&buffer.header,sizeof(WAVEHDR)),"Write audio buffer");buffer.queued=true;
                         }
                     }
@@ -67,10 +67,18 @@ struct WindowsAudioOutput::Impl {
         if(device){waveOutReset(device);for(auto& b:buffers)if(b.header.dwFlags&WHDR_PREPARED)waveOutUnprepareHeader(device,&b.header,sizeof(WAVEHDR));waveOutClose(device);device=nullptr;}
     }
 };
-WindowsAudioOutput::WindowsAudioOutput(const GameAudioSeed& seed):impl_(std::make_unique<Impl>(seed)){}
+WindowsAudioOutput::WindowsAudioOutput(const GameAudioSeed& seed,const GameAudioSeed* second):impl_(std::make_unique<Impl>(seed,second)){}
 WindowsAudioOutput::~WindowsAudioOutput()=default;
 void WindowsAudioOutput::submit(const GameAudioFrame& frame){std::lock_guard<std::mutex> lock(impl_->mutex);impl_->audio->submit(frame);}
-void WindowsAudioOutput::reset(const GameAudioSeed& seed){std::lock_guard<std::mutex> lock(impl_->mutex);impl_->audio=std::make_unique<GameAudio>(seed);impl_->flush=true;SetEvent(impl_->changed);}
+void WindowsAudioOutput::submitPair(const std::array<GameAudioFrame,2>& frames){
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    for(unsigned i=0;i<2;++i)impl_->audio->submit(frames[i],i);
+}
+void WindowsAudioOutput::reset(const GameAudioSeed& seed,const GameAudioSeed* second){
+    auto next=std::make_unique<GameAudioMix>(seed,second);
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    impl_->audio=std::move(next);impl_->flush=true;SetEvent(impl_->changed);
+}
 void WindowsAudioOutput::setPlaying(bool value){std::lock_guard<std::mutex> lock(impl_->mutex);if(impl_->playing!=value){impl_->playing=value;impl_->flush=true;SetEvent(impl_->changed);}}
 void WindowsAudioOutput::setMuted(bool value){std::lock_guard<std::mutex> lock(impl_->mutex);if(impl_->muted!=value){impl_->muted=value;impl_->flush=true;SetEvent(impl_->changed);}}
 std::string WindowsAudioOutput::error()const{std::lock_guard<std::mutex> lock(impl_->mutex);return impl_->failure;}

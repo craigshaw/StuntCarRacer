@@ -55,6 +55,7 @@ unsigned displayViewIndex(NativeView)noexcept;
 const wchar_t* viewName(NativeView)noexcept;
 // Resolve Auto before rendering. The host clips the spare scenery to the client.
 NativeView raceViewForDisplay(NativeView,int width,int height)noexcept;
+std::array<PresentationRectangle,2> splitViewports(int width,int height)noexcept;
 int displayWidthAtScale(NativeView,unsigned scale,int width=0,int height=0)noexcept;
 PresentationRectangle displayRectangle(int width,int height,const NativeDisplayPreferences&,int sourceWidth=0);
 PresentationRectangle displayCanvas(const PresentationRectangle&,int sourceWidth,const NativeDisplayPreferences&);

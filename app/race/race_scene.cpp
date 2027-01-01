@@ -1,4 +1,5 @@
 #include "race/race_scene.h"
+#include "race/linked_race.h"
 #include "session/native_multiplayer_state.h"
 #include "presentation/scene_commands.h"
 #include "state/track_mesh_adapter.h"
@@ -63,9 +64,8 @@ OpponentCarInputs interpolateOpponent(const OpponentCarInputs& from,const Oppone
     return result;
 }
 } // namespace
-struct RaceScene::Simulation {
+struct RaceScene::History {
     scr::state::replay::Ram initial;
-    scr::state::replay::NativeReplay native;
     NearTrackGeometryState geometry;
     NativeCockpitPresentation instruments;
     NativeRaceMessageFrame message;
@@ -77,16 +77,24 @@ struct RaceScene::Simulation {
     std::array<WheelAnimationState,7> wheelTimeline{};
     unsigned wheelVblanks{};
     unsigned ticks{};
+    EnhancedClockPresentation enhancedClock;
+    explicit History(const NativeMemory& capture,bool fresh=false):initial(capture),
+        geometry(state::nearGeometry::readState(capture)),instruments(capture,fresh),
+        message(captureNativeRaceMessage(capture)),flameFrame(capture[0x1bb69]),
+        wheels(state::wheelAnimation::readState(capture.data())){}
+};
+struct RaceScene::Simulation : History {
+    scr::state::replay::NativeReplay native;
     unsigned outerRestarts{};
     DriveControlPreset preset{};
     LapTiming lapTiming;
-    EnhancedClockPresentation enhancedClock;
     std::vector<LapTimingCompletion> timedCompletions;
     std::unique_ptr<LapRecorder> laps;
     std::unique_ptr<HallRaceRecording> hall;
     std::ofstream controls,trace;
     std::filesystem::path recording;
-    explicit Simulation(const scr::state::replay::Ram& capture):initial(capture),native(capture),geometry(scr::state::nearGeometry::readState(capture)),instruments(capture),message(captureNativeRaceMessage(capture)),flameFrame(capture[0x1bb69]),wheels(scr::state::wheelAnimation::readState(capture.data())),lapTiming(scr::timing::gate(native.progressData,capture[0x1ca32]),state::raceSelection::competitive(capture)){}
+    explicit Simulation(const NativeMemory& capture):History(capture),native(capture),
+        lapTiming(scr::timing::gate(native.progressData,capture[0x1ca32]),state::raceSelection::competitive(capture)){}
 };
 RaceScene::RaceScene()=default;
 RaceScene::~RaceScene()=default;
@@ -94,7 +102,7 @@ void RaceScene::initialise(const std::filesystem::path& chip,const std::filesyst
     auto capture=scr::state::replay::loadCapture(chip.string().c_str());const auto original=readFile(payload);
     chipPath_=chip;payloadPath_=payload;nativePackPath_.clear();initialiseMemory(*capture,original);
 }
-void RaceScene::initialiseMemory(const std::array<std::uint8_t,0x80000>& memory,const std::vector<std::uint8_t>& original){
+void RaceScene::initialiseAssets(const NativeMemory& memory,const std::vector<std::uint8_t>& original){
     trackContentIdentity_=ghostTrackContentIdentity(original);
     assets_=decodeRaceRenderAssets(original.data(),original.size(),memory.data(),memory.size());
     wheelAssets_=decodeNativeWheelSprites(memory.data(),memory.size());
@@ -107,6 +115,10 @@ void RaceScene::initialiseMemory(const std::array<std::uint8_t,0x80000>& memory,
     }
     sides_=buildTrackSides(mesh_,{memory[0x691b3],memory[0x691b2],false});
     mountains_=decodeMountainHorizonData(original.data(),original.size());
+    frames_.clear();cachedFrame_=~0u;
+}
+void RaceScene::initialiseMemory(const NativeMemory& memory,const std::vector<std::uint8_t>& original){
+    initialiseAssets(memory,original);
     simulation_=std::make_unique<Simulation>(memory);
     auto& simulation=*simulation_;
     simulation.chains=captureNativeChainState(memory);
@@ -175,10 +187,48 @@ void RaceScene::initialiseMemory(const std::array<std::uint8_t,0x80000>& memory,
     };
     presentationTrack_=simulation_->native.progressData;trig_=simulation_->native.physicsData.trig;
     projection_.angleTable=presentationTrack_.angleTable;projection_.magnitudeTable=presentationTrack_.magnitudeTable;
-    frames_.clear();cachedFrame_=~0u;
 }
-RaceFrame RaceScene::captureFrame(Simulation& simulation,unsigned tick,unsigned controls){
-    namespace a=scr::state::audio;auto& state=simulation.native;auto& geometry=simulation.geometry;
+void RaceScene::initialiseLinked(const LinkedSeat& seat,const std::vector<std::uint8_t>& payload){
+    const auto& state=seat.state;
+    initialiseAssets(state.ram,payload);
+    linked_=std::make_unique<History>(state.ram,true);
+    // The standalone grid skips the pre-race screen. Prime the fuel display
+    // before the first consumption event using the seat's private HUD.
+    linked_->instruments.update(state::replay::ReplayPresentationStage::fuel,state.ram,{});
+    presentationTrack_=state.progressData;trig_=state.physicsData.trig;
+    projection_.angleTable=presentationTrack_.angleTable;projection_.magnitudeTable=presentationTrack_.magnitudeTable;
+    frames_.resize(2);
+}
+void RaceScene::linkedEvent(state::replay::ReplayPresentationStage stage,const NativeMemory& ram,const RaceTimingEffects& timing){
+    auto& h=*linked_;
+    h.instruments.update(stage,ram,timing);
+    if(stage==state::replay::ReplayPresentationStage::wheels){
+        h.chainDraws=advanceNativeChains(ram[0x1bbdf],h.chains,captureCockpitFrame(ram.data(),ram.size()));
+        advanceBoostFlames(ram[0x1bb62],h.flameFrame);
+        h.message=captureNativeRaceMessage(ram);
+    }
+}
+void RaceScene::captureLinked(const LinkedSeat& seat){
+    auto& h=*linked_;
+    if(h.chainRestarts!=seat.state.restarts){
+        h.chainRestarts=seat.state.restarts;
+        h.chains=captureNativeChainState(seat.state.ram);
+    }
+    frames_[0]=std::move(frames_[1]);
+    frames_[1]=captureFrame(h,seat.state,h.ticks++,seat.controls,&seat.frame);
+}
+void RaceScene::finishLinked(const LinkedSeat& seat){
+    auto& h=*linked_;
+    h.wheelTimeline=seat.frame.wheels;
+    h.wheelVblanks=6;
+    finishFrame(h,seat.state,frames_[1]);
+    if(h.ticks==2)h.initial=seat.state.ram; // Audio starts after both placement swaps.
+    if(h.ticks<=2||!canInterpolatePresentation(frames_[0].restarts,frames_[1].restarts,frames_[0].action,frames_[1].action))
+        frames_[0]=frames_[1];
+    cachedFrame_=~0u;
+}
+RaceFrame RaceScene::captureFrame(History& simulation,const state::replay::NativeReplay& state,unsigned tick,unsigned controls,const LinkedFrame* linked){
+    namespace a=scr::state::audio;auto& geometry=simulation.geometry;
     RaceFrame frame;frame.tick=tick;frame.controls=controls;frame.presentationMicroseconds=std::int64_t(tick)*120000;
     if(state.ram[0x1ca33]==5){
         auto track=std::make_shared<TrackPresentationSnapshot>();track->progress=state.progressData;
@@ -196,13 +246,19 @@ RaceFrame RaceScene::captureFrame(Simulation& simulation,unsigned tick,unsigned 
     frame.camera.viewportCenterY=a::word(state.ram.data(),0x1bc42);
     frame.camera.sinRoll=a::word(state.ram.data(),0x1c250);frame.camera.cosRoll=a::word(state.ram.data(),0x1c252);
     auto& nearInputs=frame.nearInputs;
-    nearInputs.progress=scr::state::trackProgress::readState(state.ram);nearInputs.camera=frame.camera;
+    nearInputs.progress=linked?linked->progress:scr::state::trackProgress::readState(state.ram);nearInputs.camera=frame.camera;
     // Original off-grid progress retains the near-render index which the
     // previous frame already cleared at0x65002. The native gameplay adapter
     // keeps renderer writes separate, so restore that presentation value here.
     if(!state.trackFound)nearInputs.progress.renderIndex=0;
     nearInputs.displayUpdate=state.ram[0x5d724];nearInputs.opponentSegment=state.ram[0x1bba6];nearInputs.opponentSubSegment=state.ram[0x1bc24];
     nearInputs.minimumBoundaryDistance=a::word(state.ram.data(),0x63ede);
+    if(linked){
+        // The second read overwrites scratch used by the original near road.
+        nearInputs.opponentSegment=linked->behindSegment;
+        nearInputs.opponentSubSegment=std::uint8_t(linked->behindProgress>>8);
+        nearInputs.minimumBoundaryDistance=linked->minimumBoundary;
+    }
     nearInputs.drawing.minimumQueueOffset=a::word(state.ram.data(),0x1bc1e);
     nearInputs.drawing.renderingOrderMode=state.ram[0x1bb9a];nearInputs.drawing.raceStartTimer=state.ram[0x1bbdf];
     nearInputs.drawing.offRoadSideFlags=nearInputs.progress.offRoadSide;nearInputs.drawing.offsetFromRoadCenter=nearInputs.progress.lateralOffset;
@@ -220,8 +276,8 @@ RaceFrame RaceScene::captureFrame(Simulation& simulation,unsigned tick,unsigned 
     geometry=std::move(scene.geometry);frame.nearTrack=std::move(scene.presentation);
     return frame;
 }
-void RaceScene::finishFrame(Simulation& simulation,RaceFrame& frame){
-    namespace a=scr::state::audio;const auto& state=simulation.native;
+void RaceScene::finishFrame(History& simulation,const state::replay::NativeReplay& state,RaceFrame& frame){
+    namespace a=scr::state::audio;
     frame.restarts=state.restarts;frame.action=unsigned(state.outerAction);
     frame.cockpit=captureCockpitFrame(state.ram.data(),state.ram.size());
     frame.cockpit.flameFrame=simulation.flameFrame;
@@ -259,8 +315,8 @@ RaceFrame RaceScene::advanceSimulation(Simulation& simulation,unsigned controls,
     if(preset==DriveControlPreset::Modern&&!(controls&1))state.ram[0x1bba8]=0;
     state.controlsStage();state.physicsStage();state.engineStage();state.progressStage();
     // Original rendering boundary: before effects, timing and outer transitions.
-    auto frame=captureFrame(simulation,simulation.ticks,controls);
-    state.groundStage();state.wheelsStage();state.bridgeStage();state.speedometerStage();state.damageStage();state.timingStage();state.distanceStage();state.outerStage();finishFrame(simulation,frame);
+    auto frame=captureFrame(simulation,state,simulation.ticks,controls);
+    state.groundStage();state.wheelsStage();state.bridgeStage();state.speedometerStage();state.damageStage();state.timingStage();state.distanceStage();state.outerStage();finishFrame(simulation,state,frame);
     ++simulation.ticks;
     return frame;
 }
@@ -346,7 +402,7 @@ void RaceScene::beginLiveRecording(const std::filesystem::path& directory){
     }
     auto& simulation=*simulation_;
     simulation.wheelTimeline.fill(simulation.wheels);
-    const auto seed=simulation.geometry;auto frame=captureFrame(simulation,0,0);simulation.geometry=seed;finishFrame(simulation,frame);
+    const auto seed=simulation.geometry;auto frame=captureFrame(simulation,simulation.native,0,0);simulation.geometry=seed;finishFrame(simulation,simulation.native,frame);
     frame.presentationMicroseconds=-120000;
     frames_.push_back(frame);frames_.push_back(std::move(frame));
 }
@@ -359,7 +415,7 @@ unsigned RaceScene::liveTicks()const noexcept{return simulation_?simulation_->ti
 bool RaceScene::liveTerminal()const noexcept{return simulation_&&(simulation_->native.outerAction==RaceTransitionAction::raceEnd||simulation_->native.outerAction==RaceTransitionAction::quit);}
 const std::filesystem::path& RaceScene::liveRecording()const noexcept{return simulation_->recording;}
 GameAudioSeed RaceScene::audioSeed()const{
-    namespace a=scr::state::audio;const auto& ram=simulation_->initial;GameAudioSeed seed;
+    namespace a=scr::state::audio;const auto& ram=linked_?linked_->initial:simulation_->initial;GameAudioSeed seed;
     seed.samples.assign(ram.begin(),ram.end());seed.parameters=a::readData(ram.data());seed.playback=a::readState(ram.data());
     seed.engine={a::word(ram.data(),0x1bc34),a::word(ram.data(),0xf472)};seed.pitchDelta=a::word(ram.data(),0x1bbf4);
     seed.frame.forwardSpeed=a::word(ram.data(),0x1bd30);seed.frame.wheelMovement=ram[0x1bb7e];seed.frame.inputFlags=ram[0x1bb47];
@@ -632,7 +688,7 @@ void RaceScene::draw(const PresentationPose& frame,const NearTrackPresentation& 
         const unsigned vblank=std::min(6u,unsigned(std::floor(fraction*6+1e-9)));
         const auto placements=next?interpolateNativeWheelSprites(discrete->wheelSprites,next->wheelSprites,discrete->cockpit,next->cockpit,fraction):discrete->wheelSprites;
         if(!bitmapOnly_)composeNativeWheelSprites(wheelAssets_,placements,discrete->wheelTimeline[vblank],foreground);
-        drawNativeRaceMessage(simulation_->initial,assets_,discrete->message,foreground);
+        drawNativeRaceMessage(linked_?linked_->initial:simulation_->initial,assets_,discrete->message,foreground);
     }
     if(wide)compositeCentredFrame(foreground,pixels_);
 }

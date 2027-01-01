@@ -459,6 +459,7 @@ NativeGameUpdate NativeGameSession::updateImpl(double elapsed,const NativeGameIn
     return result;
 }
 void NativeGameSession::releaseInput(const NativeMenuInput& held)noexcept{
+    if(split_)split_->release();
     if(hallBrowserActive_)hallBrowser_.block(held);
     driveLatch_.clear();quitPending_=false;
     navigationClock_.clear();navigationClock_.enterScreen(held);
@@ -594,7 +595,8 @@ void NativeGameSession::updateOpening(const NativeGameInput& input,double elapse
     }
     handleOpeningAction(opening_->update(input.menu,elapsed),previous,result);
 }
-const std::vector<std::uint32_t>& NativeGameSession::render(bool interpolate,bool paused,NativeView view){
+const std::vector<std::uint32_t>& NativeGameSession::render(bool interpolate,bool paused,NativeView view,unsigned seat){
+    if(splitRacing())return split_->render(seat,interpolate,view,translucent_);
     ghostConditionsDiffer_=false;
     presentationView_=view;
     if(careerPanel_!=CareerPanel::None){packNativeMenuPixels(careerImage(),pixels_);return pixels_;}

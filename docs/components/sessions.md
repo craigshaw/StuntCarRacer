@@ -21,7 +21,9 @@ retain the completed division/league context after gameplay progression changes 
 Require fresh Confirm/Back across transitions and release held input after
 overlays or focus changes. Text entry owns its keys. Host Leave Race selects
 the normal quit outcome immediately; original recorded/controller quit inputs
-retain their timing gates. Computer Link remains disabled and deferred.
+retain their timing gates. [Split Screen](computer-link.md#stage-3--local-split-screen)
+owns a separate exhibition. Leave Race discards it and returns both players to
+setup. The Computer Link entry remains disabled pending LAN support.
 
 Restart Practice reloads the live scene from the session's prepared race-entry
 state. Each attempt starts a fresh clock and recording run, rebinds the current

@@ -1,10 +1,9 @@
 # Simultaneous multiplayer implementation plan
 
-**Stages 1 and 2 are complete for the documented evidence scope.** Computer Link
-remains disabled in the player. Stages 3–6 are proposals. The first playable
-goal is a three-lap Little Ramp race with two local drivers, separate cockpits,
-boost, damage, contact, recovery, results and a rematch. The same race should
-then work across two PCs on a LAN.
+**Stages 1–3** cover the original protocol, the native two-driver simulation
+and [playable local split-screen](../playing.md#split-screen). The original
+Computer Link option remains disabled. Stages 4–6 are proposals for LAN play
+and competition support.
 
 Read the [race findings and original-code tests](../research/computer-link.md),
 [setup protocol](../research/computer-link-setup.md) and
@@ -86,27 +85,49 @@ The player still offers the existing local routes only.
 
 ## Stage 3 — Local split-screen
 
-- Add a simultaneous race choice under Multi Player. Retain existing Continue,
-  New Game, Browse and turn-based saves. Use the same standalone race setup
-  for both screens, independent of a career. Assign controllers before Ready.
-- Extend [Windows input](../../app/platform/windows/drive_input.cpp) to reserve
-  two distinct XInput slots, or one slot and keyboard. Keep separate bindings,
-  presets and latches. A missing device pauses both seats. Require explicit
-  reassignment and release held inputs before resuming.
-- Capture two independent [race frames](../../app/race/race_scene.cpp) and
-  render each viewport with its own camera, cockpit, HUD, wheels, particles,
-  opponent and history. Resolve Auto from each rectangle. Start with stacked
-  32:9 views on 16:9 and adjacent 16:9 views on 32:9. Fit other displays with
-  the existing aspect limits. Preserve car scale and both 4:3 modes.
-- Mix the two engines and effects using independent playback state with
-  headroom. Use one pause overlay and one result screen. Require both seats
-  ready for the start and rematch.
+[SplitScreenSession](../../app/session/split_screen_session.cpp) is the last
+choice under Multi Player. It builds a private exhibition from the validated
+payload on every start. Track, league and each seat's preset survive a rematch.
+Neither the saved championship nor career memory supplies racing state.
+The shared result reads the original outcome and points. There is no record
+submission, championship scoring or ghost capture.
 
-**Exit checks.** Play Little Ramp through a finish, lift, quit and rematch.
-Test two pads and keyboard plus pad, controller loss, focus loss, resize,
-smoothing and muted audio. Compare gameplay traces with one view, both
-views in either order and neither. Inspect drawn contact, occlusion and bridge
-frames. Measure two-view frame time against the 60 Hz target on real hardware.
+- [Windows input](../../app/platform/windows/drive_input.cpp) polls all four
+  XInput indices. Each fresh A or Enter press takes the next vacant seat.
+  Two keyboard joins use disjoint fixed layouts. Other assignments use the
+  bindings for each seat's preset. Ready and rematch require both seats and
+  release. Device loss freezes the pair until an explicit replacement joins.
+  The host Game menu and focus suspension stop the clock for both seats and
+  clear pending input. Back/View goes through the linked retirement gates.
+- [SplitScreenRace](../../app/race/split_screen_race.cpp) completes both
+  placement exchanges, then samples both input latches and advances a single
+  120 ms clock. Each [RaceScene](../../app/race/race_scene.cpp) owns its own
+  cockpit memory, near-road geometry, previous and current frames and drawing
+  buffers. The scene observer snapshots the camera, car and mutable bridge
+  before effects. After the exchange, the HUD, wheel timeline, particles and
+  audio commands complete each frame. Rendering never advances the clock.
+- Auto resolves each viewport separately. A 16:9 client stacks two 32:9
+  views. Clients at least 8:3 use adjacent views, giving two 16:9 views on
+  a 32:9 display. Explicit views retain the original aspect and scale rules.
+  The overlay covers both views. Two independent audio players mix at 3/8
+  gain each. Muting still advances both players.
+
+### Verification
+
+[native_split_screen_tests](../../tests/integration/native_split_screen_tests.cpp)
+replays the Little Ramp finish with no drawing, each camera alone and both
+draw orders. It checks both complete gameplay memories, controls, scheduling,
+selected engine and wheel state and the result against a separate headless
+pair after every exchange. The contact and Draw Bridge fixtures exercise
+visibility and recovery. The menu route covers synthetic keyboard and pad
+states, release, reassignment, retirement and rematches. The audio test
+compares the output sample by sample with two standalone players across mute.
+
+The test output includes BMPs of the menus, single views and composed Windows
+views, plus offscreen draw and scaling timings. Live checks still need two
+physical controllers, Alt+Tab, a disconnect during play, monitoring both
+engines and measuring frame delivery on a real display. The paired original
+comparison covers the simulation. It does not compare host pixels or latency.
 
 ## Stage 4 — LAN through Computer Link
 

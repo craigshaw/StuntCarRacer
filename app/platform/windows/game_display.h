@@ -53,6 +53,7 @@ public:
     void monitorChanged(HWND);
     bool isFullscreen()const noexcept{return fullscreen_;}
     void paint(HDC,int width,int height,const std::vector<std::uint32_t>&,const NativeDisplayPreferences&);
+    void paintSplit(HDC,int width,int height,const std::array<const std::vector<std::uint32_t>*,2>&,const NativeDisplayPreferences&);
     void overlay(HDC,int width,int height,const NativeDisplaySettings&,const std::wstring& error);
     void fpsOverlay(HDC,int width,int height,double framesPerSecond);
     void ghostFeedback(HDC,int width,int height,const std::wstring&,bool warning);

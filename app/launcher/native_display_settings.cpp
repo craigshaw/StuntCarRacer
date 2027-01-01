@@ -202,6 +202,12 @@ const wchar_t* viewName(NativeView view)noexcept{
     const auto index=displayViewIndex(view);
     return displayViews[index<std::size(displayViews)?index:0].label;
 }
+std::array<PresentationRectangle,2> splitViewports(int width,int height)noexcept{
+    // Adjacent views when each has room for at least 4:3. Give the odd
+    // pixel to the second viewport, including during interactive resize.
+    if(3LL*width>=8LL*height)return {{{0,0,width/2,height},{width/2,0,width-width/2,height}}};
+    return {{{0,0,width,height/2},{0,height/2,width,height-height/2}}};
+}
 NativeView raceViewForDisplay(NativeView view,int width,int height)noexcept{
     if(view!=NativeView::AutoNative)return view;
     // Use the smallest canvas that covers this aperture. Its projection,

@@ -25,6 +25,9 @@
 #include <vector>
 
 namespace scr::runtime {
+struct LinkedSeat;
+struct LinkedFrame;
+class SplitScreenRace;
 struct TrackPresentationSnapshot {
     TrackProgressData progress;
     TrackMesh mesh;
@@ -137,6 +140,14 @@ public:
     const RenderStatistics& statistics() const noexcept {return statistics_;}
     std::size_t backgroundCompressedBytes() const noexcept {return assets_.backgroundCompressedBytes;}
 private:
+    friend class SplitScreenRace;
+    struct History;
+    std::unique_ptr<History> linked_;
+    void initialiseAssets(const NativeMemory&,const std::vector<std::uint8_t>&);
+    void initialiseLinked(const LinkedSeat&,const std::vector<std::uint8_t>&);
+    void linkedEvent(state::replay::ReplayPresentationStage,const NativeMemory&,const RaceTimingEffects&);
+    void captureLinked(const LinkedSeat&);
+    void finishLinked(const LinkedSeat&);
     struct Simulation;
     std::unique_ptr<Simulation> simulation_;
     std::filesystem::path chipPath_,payloadPath_,recordingsDirectory_;
@@ -146,8 +157,8 @@ private:
     void initialise(const std::filesystem::path& chip,const std::filesystem::path& payload);
     void initialiseMemory(const std::array<std::uint8_t,0x80000>&,const std::vector<std::uint8_t>&);
     void beginLiveRecording(const std::filesystem::path&);
-    RaceFrame captureFrame(Simulation&,unsigned tick,unsigned controls);
-    void finishFrame(Simulation&,RaceFrame&);
+    RaceFrame captureFrame(History&,const state::replay::NativeReplay&,unsigned tick,unsigned controls,const LinkedFrame* linked=nullptr);
+    void finishFrame(History&,const state::replay::NativeReplay&,RaceFrame&);
     RaceFrame advanceSimulation(Simulation&,unsigned controls,bool quit,DriveControlPreset preset=DriveControlPreset::Original);
     RaceRenderAssets assets_;
     NativeWheelSprites wheelAssets_;

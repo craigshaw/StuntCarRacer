@@ -16,6 +16,7 @@
 #include "persistence/native_multiplayer_checkpoint.h"
 #include "persistence/native_multiplayer_store.h"
 #include "menus/hall_browser.h"
+#include "session/split_screen_session.h"
 #include <optional>
 
 namespace scr::runtime {
@@ -27,6 +28,7 @@ struct NativeGameInput {
     DriveControlPreset drivePreset{DriveControlPreset::Original};
     // Host Game menu command; independent of the original keyboard quit gates.
     bool leaveRace{},restartPractice{};
+    SplitDevices split;
 };
 enum class NativeGameUnavailable { none,menuRoute };
 enum class NativeGameStart { OriginalOpening,EstablishedMenu };
@@ -34,6 +36,7 @@ struct NativeGameUpdate {
     bool raceStarted{},raceExited{};
     NativeGameUnavailable unavailable{};
     std::vector<GameAudioFrame> audio;
+    std::vector<SplitScreenRace::AudioPair> splitAudio;
 };
 // Original opening -> names -> roster -> menu -> selection -> race -> menu.
 // The memory belongs to the session; leaving a race retains the recovered RNG,
@@ -59,16 +62,19 @@ public:
     bool closeReady()const noexcept{return closeReady_;}
     bool closePending()const noexcept{return departure_==Departure::Close;}
     bool multiplayer()const noexcept{return (*data_.memory)[0x5eb76]!=0;}
-    bool competitive()const noexcept{return menu_&&menu_->competitive();}
+    const SplitScreenSession* splitScreen()const noexcept{return split_.get();}
+    bool splitRacing()const noexcept{return split_&&split_->phase()==SplitScreenSession::Phase::Racing;}
+    bool competitive()const noexcept{return splitRacing()||(menu_&&menu_->competitive());}
     bool singleRace()const noexcept{return menu_&&menu_->singleRace();}
     std::string saveStatus()const;
     bool careerHome()const noexcept{return careerPanel_==CareerPanel::Home;}
     bool hasSuspendedSeason()const noexcept{return !suspendedSeason_.empty();}
     const std::optional<NativeCareerInfo>& activeCareer()const noexcept{return activeCareer_;}
     void setNavigation(NativeMenuNavigation);
-    const std::vector<std::uint32_t>& render(bool interpolate=false,bool paused=false,NativeView view=NativeView::Original);
+    const std::vector<std::uint32_t>& render(bool interpolate=false,bool paused=false,NativeView view=NativeView::Original,unsigned seat=0);
     NativeMenuPage page()const noexcept{
         if(careerPanel_!=CareerPanel::None)return NativeMenuPage::Opening;
+        if(splitRacing())return NativeMenuPage::Race;
         if(multiplayerPanel_!=MultiplayerPanel::None)return NativeMenuPage::Opening;
         if(finishPending_)return NativeMenuPage::Race;
         if(openingActive())return NativeMenuPage::Opening;
@@ -105,7 +111,7 @@ public:
     void startEnhancedHallChallenge(std::shared_ptr<const PinnedEnhancedHallGhost>,const NativeMenuInput& held={});
     void requestEnhancedHallChallenge(const EnhancedHallAttempt&);
     void setPracticeGhostVisible(bool visible)noexcept{practiceGhostVisible_=visible;}
-    void setTranslucentRollCage(bool enabled)noexcept{race_.setTranslucentRollCage(enabled);}
+    void setTranslucentRollCage(bool enabled)noexcept{translucent_=enabled;race_.setTranslucentRollCage(enabled);}
     bool practiceGhostActive()const noexcept;
     bool canClearPracticeGhost()const;
     std::string practiceGhostTime()const;
@@ -117,7 +123,7 @@ public:
     EnhancedHallRead enhancedHall()const;
     bool flushRecords();
     const HallBrowser* hallBrowser()const noexcept{return hallBrowserActive_?&hallBrowser_:nullptr;}
-    bool raceEnded()const noexcept{return page()==NativeMenuPage::Race&&(finishPending_||race_.liveTerminal());}
+    bool raceEnded()const noexcept{return !splitRacing()&&page()==NativeMenuPage::Race&&(finishPending_||race_.liveTerminal());}
     bool canRestartPractice()const noexcept{return page()==NativeMenuPage::Race&&!transitioning()&&!competitive()&&!raceEnded();}
     bool transitioning()const noexcept{return transition_!=Transition::None;}
     void releaseInput(const NativeMenuInput& held={})noexcept;
@@ -135,7 +141,9 @@ private:
     unsigned draftNameLength_{};
     std::unique_ptr<NativeCareerStore> careerStore_;
     std::unique_ptr<NativeMultiplayerStore> multiplayerStore_;
-    enum class MultiplayerPanel {None,Select,Home,List,Title,Configuration,CreateError,Notice};
+    enum class MultiplayerPanel {None,Select,Home,List,Title,Configuration,CreateError,Notice,Split};
+    std::unique_ptr<SplitScreenSession> split_;
+    bool translucent_{true};
     MultiplayerPanel multiplayerPanel_{MultiplayerPanel::None};
     MultiplayerPanel multiplayerNoticeReturn_{MultiplayerPanel::Select};
     std::optional<SavedGameEntry> activeMultiplayer_,newMultiplayer_;

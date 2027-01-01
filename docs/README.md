@@ -30,7 +30,7 @@
 ## Implementation plans
 
 - [Simultaneous multiplayer](components/computer-link.md) covers the headless
-  two-driver simulation and plans for split-screen and LAN.
+  two-driver simulation, local split-screen and the plan for LAN.
   [Computer Link research](research/computer-link.md)
   documents the original exchange, setup, competition and paired 68000 tests.
   The player still disables Computer Link.

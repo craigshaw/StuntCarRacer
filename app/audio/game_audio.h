@@ -3,6 +3,7 @@
 #include "audio/engine_audio.h"
 #include "audio/paula_mixer.h"
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 namespace scr::runtime {
@@ -45,5 +46,15 @@ private:
     GameAudioStatistics statistics_;
     void vblank();
     void apply(const std::vector<AudioRegisterWrite>&);
+};
+// One device clock, independent Paula state per active cockpit.
+class GameAudioMix {
+public:
+    explicit GameAudioMix(const GameAudioSeed&,const GameAudioSeed* second=nullptr);
+    void submit(const GameAudioFrame&,unsigned seat=0);
+    std::vector<std::int16_t> renderFrames(std::size_t count,bool muted=false);
+private:
+    GameAudio first_;
+    std::unique_ptr<GameAudio> second_;
 };
 } // namespace scr::runtime

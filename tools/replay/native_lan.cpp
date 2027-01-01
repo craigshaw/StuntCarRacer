@@ -57,8 +57,15 @@ void lobby(LanSession session,const NativeStartupData& game,const std::string& d
 }
 }
 int wmain(int argc,wchar_t** argv)try{
+    if(argc==3&&std::wstring(argv[1])==L"find"){
+        for(const auto& [address,port]:LanHost::find(std::filesystem::path(argv[2]).string()))
+            std::cout<<"found "<<address<<" "<<port<<std::endl;
+        return 0;
+    }
     const bool check=argc>1&&std::wstring(argv[argc-1])==L"--check";
     if(check)--argc;
+    const bool advertise=argc>1&&std::wstring(argv[argc-1])==L"--advertise";
+    if(advertise)--argc;
     std::string driver;
     if(argc>=7&&std::wstring(argv[argc-2])==L"--setup"){
         const std::wstring value=argv[argc-1];
@@ -67,9 +74,10 @@ int wmain(int argc,wchar_t** argv)try{
         argc-=2;
     }
     if(argc<5||argc>6)throw std::invalid_argument(
-        "Usage: native_lan host|join IPv4 PORT ASSET_PACK [original|modern] [--setup NAME] [--check]");
+        "Usage: native_lan host|join IPv4 PORT ASSET_PACK [original|modern] [--setup NAME] [--advertise] [--check] or find LOCAL_IP");
     const std::wstring role=argv[1],preset=argc==6?argv[5]:L"original";
     if(role!=L"host"&&role!=L"join")throw std::invalid_argument("Expected host or join");
+    if(advertise&&role!=L"host")throw std::invalid_argument("Only hosts can advertise");
     if(preset!=L"original"&&preset!=L"modern")throw std::invalid_argument("Expected original or modern");
     const auto local=preset==L"original"?DriveControlPreset::Original:DriveControlPreset::Modern;
     const auto address=std::filesystem::path(argv[2]).string();
@@ -82,6 +90,7 @@ int wmain(int argc,wchar_t** argv)try{
     const auto game=startNativeGame(argv[4]);
     if(role==L"host"){
         LanHost host(address,port);
+        if(advertise)host.advertise();
         std::cout<<"listening "<<address<<" "<<host.port()<<std::endl;
         lobby(host.accept(*game.memory,local),game,driver,check);
     }else lobby(LanSession::join(address,port,*game.memory,local),game,driver,check);

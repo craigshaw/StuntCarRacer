@@ -8,11 +8,12 @@ LanRace::LanRace(const NativeStartupData& game,const LanSession& session)
     :fresh_(*game.memory),session_(session.id()),revision_(session.setup().revision()),local_(session.seat()),
      pair_(fresh_,game.payload,session.confirmedFixture(),local_){}
 
-bool LanRace::advance(LanSession& session,LanDrive drive){
+bool LanRace::advance(LanSession& session,LanDrive drive,LanFrameTimes times){
     if(session.id()!=session_||session.seat()!=local_||session.setup().revision()!=revision_)
         throw std::logic_error("Wrong LAN race");
     const auto inputs=session.exchangeInput(race().exchanges(),drive);
-    if(inputs[0].hold||inputs[1].hold)return false;
+    linkPause_=inputs[0].stall||inputs[1].stall;
+    if(linkPause_||inputs[0].hold||inputs[1].hold)return false;
     {
         std::lock_guard<std::mutex> lock(mutex_);
         drawable_=false;
@@ -23,6 +24,7 @@ bool LanRace::advance(LanSession& session,LanDrive drive){
     {
         std::lock_guard<std::mutex> lock(mutex_);
         committed_=Clock::now();
+        frameTimes_=times;
         drawable_=true;
     }
     return true;
@@ -32,11 +34,12 @@ GameAudioFrame LanRace::audioFrame()const{
     std::lock_guard<std::mutex> lock(mutex_);
     return pair_.scene(local_).frames().back().audio;
 }
-bool LanRace::draw(std::vector<std::uint32_t>& pixels,bool smooth,NativeView view,double fraction){
+bool LanRace::draw(std::vector<std::uint32_t>& pixels,bool smooth,NativeView view,double fraction,LanFrameTimes* times){
     std::lock_guard<std::mutex> lock(mutex_);
     if(!drawable_)return false;
     if(fraction<0)fraction=std::clamp(std::chrono::duration<double>(Clock::now()-committed_).count()/gameplayTickSeconds,0.,1.);
     pixels=pair_.render(local_,smooth?fraction:1.,smooth,view,view!=NativeView::Original);
+    if(times)*times=frameTimes_;
     return true;
 }
 

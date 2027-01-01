@@ -105,6 +105,14 @@ void exercise(LanSession session,const NativeStartupData& game,const fs::path& o
     blocked([&]{session.stepResults(LanVote::rematch);});
     check(!race.advance(session,{1,false,!seat})&&!race.race().exchanges(),"Peer pause advanced the grid");
     check(race.advance(session,{seat?2u:1u})&&race.advance(session,{}),"Placement");
+    const auto before=race.race().digest(fresh);
+    for(unsigned i=0;i<2;++i){
+        check(!race.advance(session,{31,true,false,seat==i})&&race.linkPause(),"Delay ignored");
+        check(!race.advance(session,{1,false,true})&&!race.linkPause(),"Lost pause");
+        check(!race.advance(session,{1,false,seat==i}),"One driver resumed both");
+    }
+    const auto after=race.race().digest(fresh);
+    check(after.match==before.match&&after.memory==before.memory&&after.driver==before.driver,"Pause changed simulation");
     GameAudio audio(race.audioSeed());
     check(!race.advance(session,{0,false,seat!=0})&&race.race().exchanges()==2,"Guest pause advanced the grid");
     for(unsigned n=0;!session.results()&&n<180;++n){
@@ -130,12 +138,26 @@ void exercise(LanSession session,const NativeStartupData& game,const fs::path& o
     divergent.step({{{seat?0u:1u},{2}}});
     bool refused=false;
     try{session.confirmExchange(divergent,fresh);}
-    catch(const std::runtime_error& error){refused=std::string(error.what())=="Race state differs";}
+    catch(const LanDisagreement& error){
+        const std::string detail=error.what();
+        refused=detail.find("Race state differs at revision ")==0&&detail.find("exchange 1 (P1 driver)")!=std::string::npos;
+    }
     check(refused&&!session.results(),"Divergence did not stop both peers");
     gated();
 }
 }
 int main(int argc,char** argv)try{
+    using namespace std::chrono_literals;
+    const LanPacing::Time start{};
+    LanPacing pace{start};
+    pace.complete(start+70ms);
+    check(pace.due==start+120ms&&!pace.missed&&!pace.pending,"Delay added a tick");
+    pace.complete(start+241ms);
+    check(pace.due==start+361ms&&pace.missed==1&&!pace.pending,"Catch-up after a late tick");
+    pace.complete(start+661ms);
+    check(pace.due==start+781ms&&pace.missed==3&&pace.requestPause(pace.due),"Stall did not freeze play");
+    pace.complete(pace.due);
+    check(!pace.pending&&pace.requestPause(pace.due+240ms),"Late worker missed a stall");
     if(argc<3)throw std::invalid_argument("Expected primary pack, output and optional alternate pack");
     const auto first=startNativeGame(argv[1]),second=startNativeGame(argc>3?argv[3]:argv[1]);
     const auto firstId=linkedStartupIdentity(*first.memory),secondId=linkedStartupIdentity(*second.memory);

@@ -3,12 +3,13 @@
 #include "platform/windows/lan_socket.h"
 
 namespace scr::runtime {
+struct LanDisagreement : std::runtime_error {using std::runtime_error::runtime_error;};
 struct LanDeparture : std::runtime_error {
     LanDeparture():std::runtime_error("Peer left the session"){}
 };
 struct LanDrive {
     unsigned mask{};
-    bool retire{},hold{};
+    bool retire{},hold{},stall{};
 };
 enum class LanVote : std::uint32_t {idle,rematch,withdraw,edit};
 struct LanResults {
@@ -27,6 +28,10 @@ public:
     unsigned seat()const noexcept{return seat_;}
     const std::array<DriveControlPreset,2>& presets()const noexcept{return presets_;}
     bool heartbeat(); // false on an orderly departure
+    void onWait(std::function<void()> f){
+        if(!peer_)throw std::logic_error("No connected peer");
+        peer_->onWait(std::move(f));
+    }
     void leave();
     void beginSetup(const NativeMemory& fresh,const std::string& name);
     const LanSetup& setup()const{return setup_.value();}
@@ -46,12 +51,15 @@ private:
     std::optional<LanSetup> setup_;
     std::optional<LanResults> results_;
     bool awaitingState_{};
+    LanSocket::Deadline exchangeDeadline_{};
     std::uint32_t next_{},poll_{};
 };
 
 class LanHost {
 public:
     LanHost(const std::string& address,std::uint16_t port);
+    void advertise();
+    static LanSocket::Hosts find(const std::string& address);
     std::uint16_t port()const;
     LanSession accept(const NativeMemory& fresh,DriveControlPreset local,
                       std::chrono::milliseconds wait=std::chrono::seconds(120));

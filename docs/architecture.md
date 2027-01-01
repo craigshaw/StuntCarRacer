@@ -123,6 +123,8 @@ use the shared menu and [confirm the selected grid](components/computer-link.md#
 before any driving input. The [LAN race worker](../app/session/lan_race.cpp)
 checks both cars after each step before publishing the local view. A rematch
 reuses the connection and starts a fresh race after both players vote.
+The [network playability checks](components/computer-link.md#stage-45--network-playability)
+cover delay, shared recovery pauses, aborted races and diagnostic checksums.
 The installed player does not start a listener or connect to a peer.
 Use [verification by change](development.md#choose-verification-by-change) before
 altering either boundary.

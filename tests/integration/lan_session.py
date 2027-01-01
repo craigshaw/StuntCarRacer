@@ -4,6 +4,7 @@ import socket
 import struct
 import subprocess
 import threading
+import time
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -17,10 +18,12 @@ def check(condition, message):
 
 
 @contextmanager
-def process(executable, role, port, pack, preset, setup=False):
+def process(executable, role, port, pack, preset, setup=False, advertise=False):
     args = [executable, role, ADDRESS, str(port), pack, preset]
     if setup:
         args.extend(["--setup", "Alpha" if role == "host" else "Bravo"])
+    if advertise:
+        args.append("--advertise")
     args.append("--check")
     with subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True,
                           stderr=subprocess.STDOUT, creationflags=subprocess.CREATE_NO_WINDOW) as child:
@@ -35,8 +38,8 @@ def process(executable, role, port, pack, preset, setup=False):
 
 
 @contextmanager
-def host(args, setup=False):
-    with process(args.host, "host", 0, args.pack, "original", setup) as child:
+def host(args, setup=False, advertise=False):
+    with process(args.host, "host", 0, args.pack, "original", setup, advertise) as child:
         line = child.stdout.readline().split()
         check(len(line) == 3 and line[:2] == ["listening", ADDRESS], f"Listen failed: {line}")
         yield child, int(line[2])
@@ -71,6 +74,25 @@ def direct(args, setup=False):
             return session
 
 
+def discovery(args):
+    with host(args, advertise=True) as (first, port):
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
+            udp.bind((ADDRESS, 0))
+            with subprocess.Popen([args.guest, "find", ADDRESS], stdout=subprocess.PIPE, text=True,
+                                  creationflags=subprocess.CREATE_NO_WINDOW) as find:
+                # Malformed, obsolete and zero-port adverts must be ignored.
+                for _ in range(5):
+                    for packet in (b"SCRL", struct.pack("!4sIH", b"SCRL", 3, 1234),
+                                   struct.pack("!4sIH", b"SCRL", 4, 0), bytes(11)):
+                        udp.sendto(packet, (ADDRESS, 28601))
+                    time.sleep(.05)
+                output, _ = find.communicate(timeout=5)
+                check(find.returncode == 0 and output.strip() == f"found {ADDRESS} {port}",
+                      f"Incorrect discovery result {output}")
+        with process(args.guest, "join", port, args.alternate, "modern") as second:
+            check(outcome(first)[0] == outcome(second)[0], "Advertised session failed verification")
+
+
 def read_exact(stream, size):
     data = bytearray()
     while len(data) < size:
@@ -83,7 +105,7 @@ def read_exact(stream, size):
 def frame(stream, expected):
     header = read_exact(stream, HEADER.size)
     magic, version, kind, length, session = HEADER.unpack(header)
-    check((magic, version, kind) == (b"SCRL", 3, expected) and length <= 120, f"Bad frame {kind}")
+    check((magic, version, kind) == (b"SCRL", 4, expected) and length <= 120, f"Bad frame {kind}")
     return header + read_exact(stream, length)
 
 
@@ -201,7 +223,11 @@ def race_mismatch(args, fault, error):
             return refuse(server, ack, 0)
         server.sendall(ack)
         commit = frame(server, 18)
+        if fault == "commit":
+            commit[HEADER.size + 16] ^= 1
+            return refuse(guest, commit, 0)
         guest.sendall(commit)
+        server.sendall(frame(guest, 21))
         guest.sendall(frame(server, 19))
         vote = frame(guest, 19)
         if fault == "duplicate result":
@@ -234,6 +260,7 @@ def main():
         args.alternate = args.pack
 
     check(direct(args) != direct(args, setup=True), "Reused session ID")
+    discovery(args)
     for phase, offset, error in [
         (1, 0, "Invalid LAN frame"), (1, 4, "Incompatible LAN protocol"),
         (1, 8, "Invalid LAN frame"), (1, 15, "Invalid LAN frame"),
@@ -278,6 +305,7 @@ def main():
         ("duplicate input", "Invalid numbered input"), ("wrong seat", "Invalid numbered input"),
         ("altered echo", "Invalid numbered input"), ("checkpoint", "Race state differs"),
         ("score", "Race result differs"), ("acknowledgement", "Race result differs"),
+        ("commit", "Race result differs"),
         ("duplicate result", "Invalid LAN frame"), ("stale vote", "Invalid or stale rematch vote"),
         ("previous race", "Invalid numbered input"),
     ]:

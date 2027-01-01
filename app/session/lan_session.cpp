@@ -16,11 +16,11 @@ using state::checkpoint::Reader;
 using state::checkpoint::Writer;
 constexpr auto limit=5s;
 constexpr std::uint32_t magic=0x4c524353; // SCRL in little-endian byte order
-constexpr std::uint32_t protocol=3; // Wire format and message order.
+constexpr std::uint32_t protocol=4; // Wire format and message order.
 constexpr std::uint32_t rules=1;    // Simulation or scoring changes.
 enum class Kind : std::uint32_t {hello=1,offer,confirm,accepted,reject,heartbeat,leave,input,
                                  driver,command,settings,start,startAck,ordered,stateCheck,
-                                 result,resultAck,resultCommit,vote,votes};
+                                 result,resultAck,resultCommit,vote,votes,resultSeen};
 constexpr unsigned helloSize=20,proofSize=8+2*40; // Two presets and two five-part digests.
 unsigned bodySize(Kind type){
     switch(type){
@@ -32,7 +32,7 @@ unsigned bodySize(Kind type){
     case Kind::input:case Kind::ordered:return 20;
     case Kind::command:case Kind::vote:case Kind::votes:return 16;
     case Kind::stateCheck:return 52;
-    case Kind::result:case Kind::resultAck:case Kind::resultCommit:return 48;
+    case Kind::result:case Kind::resultAck:case Kind::resultCommit:case Kind::resultSeen:return 48;
     case Kind::settings:return 120;
     case Kind::start:case Kind::startAck:return 12;
     case Kind::accepted:case Kind::heartbeat:case Kind::leave:return 0;
@@ -62,9 +62,9 @@ const char* message(Reason reason){
     default:return "Invalid LAN frame";
     }
 }
-struct Mismatch : std::runtime_error {
+struct Mismatch : LanDisagreement {
     Reason reason;
-    explicit Mismatch(Reason why):std::runtime_error(message(why)),reason(why){}
+    explicit Mismatch(Reason why,const std::string& detail={}):LanDisagreement(message(why)+detail),reason(why){}
 };
 std::uint64_t newSession(){
     std::uint64_t value{};
@@ -98,7 +98,7 @@ Frame receive(LanSocket& peer,LanSocket::Deadline until,Kind expected,std::uint6
     if(kind==Kind::reject&&length==bodySize(kind)&&session==id){
         Bytes body(length);
         peer.read(body.data(),body.size(),until);
-        throw std::runtime_error(std::string("Peer refused connection: ")+message(Reason(Reader{body}.u32())));
+        throw LanDisagreement(std::string("Peer refused connection: ")+message(Reason(Reader{body}.u32())));
     }
     if(expected==Kind::offer ? session==0 : session!=id)throw Mismatch(Reason::session);
     if((expected==Kind::heartbeat||expected==Kind::command)&&kind==Kind::leave&&!length)return {session,{},true};
@@ -166,6 +166,13 @@ void refuse(LanSocket& peer,LanSocket::Deadline until,std::uint64_t id,Reason re
 } // namespace
 
 LanHost::LanHost(const std::string& address,std::uint16_t port):listener_(LanSocket::listen(address,port)){}
+void LanHost::advertise(){
+    if(!listener_)throw std::logic_error("Host already paired");
+    listener_->advertise(protocol);
+}
+LanSocket::Hosts LanHost::find(const std::string& address){
+    return LanSocket::find(address,protocol,Clock::now()+2s);
+}
 std::uint16_t LanHost::port()const{
     if(!listener_)throw std::logic_error("Host already paired");
     return listener_->port();
@@ -305,11 +312,11 @@ const LinkedFixture& LanSession::confirmedFixture()const{
 }
 namespace {
 unsigned bits(LanDrive drive){
-    return drive.mask|(drive.retire?32u:0u)|(drive.hold?64u:0u);
+    return drive.mask|(drive.retire?32u:0u)|(drive.hold?64u:0u)|(drive.stall?128u:0u);
 }
 LanDrive unpack(unsigned value){
-    if(value>127)throw Mismatch(Reason::controls);
-    return {value&31u,bool(value&32),bool(value&64)};
+    if(value>255)throw Mismatch(Reason::controls);
+    return {value&31u,bool(value&32),bool(value&64),bool(value&128)};
 }
 Bytes resultReceipt(unsigned revision,unsigned exchanges,const LinkedResult& r,std::uint64_t match){
     // The match checksum includes all clocks, record names and display flags.
@@ -353,7 +360,8 @@ std::array<LanDrive,2> LanSession::exchangeInput(std::uint32_t exchange,LanDrive
             if(r.u32()!=bits(local))throw Mismatch(Reason::controls);
         }
         ++poll_;
-        awaitingState_=!pair[0].hold&&!pair[1].hold;
+        awaitingState_=!pair[0].hold&&!pair[1].hold&&!pair[0].stall&&!pair[1].stall;
+        exchangeDeadline_=until;
         peer_=std::move(peer);
         return pair;
     }catch(const Mismatch& error){
@@ -363,7 +371,8 @@ std::array<LanDrive,2> LanSession::exchangeInput(std::uint32_t exchange,LanDrive
 }
 void LanSession::confirmExchange(const LinkedRace& race,const NativeMemory& fresh){
     if(!peer_||!awaitingState_||race.exchanges()!=next_+1)throw std::logic_error("Unexpected LAN checkpoint");
-    const auto until=Clock::now()+limit;
+    // A single deadline covers input, the state comparison and the finish.
+    const auto until=exchangeDeadline_;
     auto peer=std::move(peer_);
     try{
         const auto digest=race.digest(fresh);
@@ -372,7 +381,13 @@ void LanSession::confirmExchange(const LinkedRace& race,const NativeMemory& fres
         appendDigest(state,digest);
         state.u32(bool(race.result()));
         sendFrame(*peer,until,Kind::stateCheck,id_,state.data);
-        if(receive(*peer,until,Kind::stateCheck,id_).data!=state.data)throw Mismatch(Reason::drift);
+        const auto remote=receive(*peer,until,Kind::stateCheck,id_).data;
+        if(remote!=state.data){
+            const auto byte=std::mismatch(state.data.begin(),state.data.end(),remote.begin()).first-state.data.begin();
+            constexpr const char* domains[]={"fixture/exchange","match","P1 memory","P1 driver","P2 memory","P2 driver","finish"};
+            throw Mismatch(Reason::drift," at revision "+std::to_string(setup_->revision())+
+                           " exchange "+std::to_string(race.exchanges())+" ("+domains[byte/8]+")");
+        }
         if(race.result()){
             const auto receipt=resultReceipt(setup_->revision(),race.exchanges(),*race.result(),digest.match);
             if(!seat_)sendFrame(*peer,until,Kind::result,id_,receipt);
@@ -381,7 +396,11 @@ void LanSession::confirmExchange(const LinkedRace& race,const NativeMemory& fres
             if(seat_){
                 sendFrame(*peer,until,Kind::resultAck,id_,receipt);
                 if(receive(*peer,until,Kind::resultCommit,id_).data!=receipt)throw Mismatch(Reason::score);
-            }else sendFrame(*peer,until,Kind::resultCommit,id_,receipt);
+                sendFrame(*peer,until,Kind::resultSeen,id_,receipt);
+            }else{
+                sendFrame(*peer,until,Kind::resultCommit,id_,receipt);
+                if(receive(*peer,until,Kind::resultSeen,id_).data!=receipt)throw Mismatch(Reason::score);
+            }
             results_.emplace().score=*race.result();
         }
         ++next_;

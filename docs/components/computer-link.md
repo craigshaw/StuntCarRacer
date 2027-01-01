@@ -2,10 +2,10 @@
 
 **Stages 1–3.5** cover the original protocol, the native two-driver simulation,
 [local split-screen](../playing.md#split-screen) and a common multiplayer
-entry point. **Stages 4.1–4.4** add two-process verification and playable
+entry point. **Stages 4.1–4.5** add two-process verification and playable
 [LAN Single Race](#try-shared-setup) with shared results and rematches in
 the development tool. The player's Computer Link row remains disabled
-pending [two-PC network testing](#stage-45--network-playability).
+pending the [two-PC trial](#two-pc-trial).
 
 Read the [race findings and original-code tests](../research/computer-link.md),
 [setup protocol](../research/computer-link-setup.md) and
@@ -180,8 +180,9 @@ and disconnection handling.
 2. **Complete.** Implement Host and Join by address, compatibility checks and session identity.
 3. **Complete.** Connect the common gameplay menu and confirm the same fixture on both peers.
 4. **Complete.** Run races with local presentation, shared results and a rematch handshake.
-5. Verify pause, loss, delay, disconnection and divergence. Add optional LAN
-   discovery. Enable the LAN row only after the decision gate below passes.
+5. **In progress.** Local delay, pause, disconnect, divergence and discovery
+   checks are implemented. Enable the LAN row only after the two-PC trial
+   passes the decision gate below.
 
 ### Stage 4.1 — Two-process replay
 
@@ -266,7 +267,7 @@ Partial reads and writes share the operation's original deadline.
    A refusal carries a reason code. A disconnect or timeout ends the attempt.
    Each new pairing gets a new ID.
 
-Protocol 3 uses a 24-byte little-endian header with `SCRL`, protocol version,
+Protocol 4 uses a 24-byte little-endian header with `SCRL`, protocol version,
 message type, body length (four bytes each) and session ID (eight bytes).
 Each phase has an exact body size, at most 120 bytes. Bump the protocol
 for incompatible framing or message order, and the rules revision for
@@ -346,7 +347,7 @@ can confirm. A press queued against an older revision is discarded.
    revision and a checksum of the agreed state. The guest validates it and
    acknowledges the same values. Only then can the session expose
    `confirmedFixture()` or accept numbered race inputs. Both peers must
-   support protocol 3, including ordered controls and result confirmation.
+   support protocol 4, including link pauses and final result receipt.
 
 ### Try shared setup
 
@@ -406,7 +407,8 @@ deadline to avoid a burst of catch-up physics.
 3. The host sends a 48-byte result with revision, exchange count, match
    checksum, exit, outcome, winner, fastest driver, points and damage.
    The guest checks it against its own result and echoes it. The host
-   confirms once. A dropped connection never counts as a retirement.
+   confirms once and waits for the guest's matching receipt before showing
+   results. A dropped connection never counts as a retirement.
 4. Both peers compare numbered votes. Two votes repeat the start handshake
    on a new revision using the same settings and starting grid. Both rebuild
    the cars and clear old input, results and counters. Returning to setup
@@ -444,7 +446,76 @@ input across a rematch.
 
 ### Stage 4.5 — Network playability
 
-Use the following contracts for the two-PC trials.
+The clock keeps the current input on the same 120 ms step. A late step
+completes once and the clock starts a new interval. There is no catch-up
+burst or extra tick of input buffering. After two ticks (240 ms) the
+window shows **Waiting for connection**, keeps the last confirmed view
+and stops audio. The next ordered poll carries a stall flag from either
+peer. Both discard queued driving commands, hold the cars and ask for a
+fresh **P** or **Start** from each driver. Neither can resume play alone.
+
+One five-second deadline covers the entire exchange, including all fragments,
+checksums and any result handshake. Esc can cancel a blocked read. Transport
+loss, orderly departure and disagreement have distinct end screens. Rejoin
+with a new connection. A disagreement logs the revision, exchange and first
+differing checksum on the detecting PC. No state repair, AI substitution,
+championship scoring or save writes occur. A loss during the last receipt
+can leave one PC with a confirmed exhibition result and the other without
+confirmation. Neither can start a rematch on the broken connection.
+
+#### Optional discovery
+
+Append `--advertise` to the host command while waiting for a guest. On the
+other PC run `native_lan.exe find LOCAL_IP` with that PC's own IPv4 address.
+The listener reports candidate addresses and TCP ports for two seconds.
+Join explicitly as usual. Discovery never bypasses compatibility checks.
+The ten-byte advertisement contains only the magic, version and TCP port.
+It uses UDP 239.255.111.83 port 28601 on the chosen interface with TTL 1.
+Loopback trials use local unicast. Direct IP needs no discovery traffic.
+
+#### Verify Stage 4.5
+
+Run the [race checks](#verify-stage-44) and then the following from the
+repository root on a Windows desktop.
+
+```powershell
+. .\scripts\env.ps1
+& $AmigaPython tests/integration/lan_play.py --exe build/windows/Release/native_lan.exe --pack analysis/assets/stunt-car-racer.scr-assets --alternate analysis/assets/stunt-car-racer-woodpecker.scr-assets --output build/windows/test-output/Release/lan-play.json
+```
+
+Omit `--alternate` to use one import. The relay drives two hidden windows
+on loopback and requests paints at nominal 60 Hz. It covers focus loss and
+overlapping pauses, 3–17 ms of jitter per message, a 155 ms late input,
+a partial header held until both peers wait, cancellation, a silent timeout,
+a dropped result commit and a divergent P1 memory checksum. It checks
+that a single resume cannot move the cars. The relay simulates delayed
+delivery and stream loss above TCP. It cannot measure physical packet loss,
+actual monitor latency or multicast across a router.
+
+#### Two-PC trial
+
+Build the same Release tool for both drivers, then run
+`./scripts/stage_lan_trial.ps1` to create `build/windows/lan-trial.zip`.
+Extract on each PC inside its portable game directory, or put that PC's own
+`stunt-car-racer.scr-assets` beside the trial executable. On a trusted LAN
+run `host.cmd` and then `join.cmd`, entering the host's IPv4 address on both.
+The trial uses TCP 28600. Keep both windows focused.
+
+1. Complete three laps, compare results, vote for a rematch, then swap
+   hosts. Try smoothing on and off. Note steering feel and the network type.
+2. Pause both drivers, release one, then the other. Briefly interrupt the
+   link if possible. Check both drivers must confirm recovery after a stall.
+   Disconnect during another race and check for an unscored exit.
+3. Keep `host.log` and `join.log` before running the launchers again. Compare
+   session IDs and result lines. Each timing line gives the revision,
+   driving steps, missed 120 ms intervals, link pauses, exchange mean/max
+   in ms and two sets of sample count/mean/max in ms. `paint_ms` starts at
+   the local poll. `input_ms` starts at the first control change consumed
+   by that poll. Both end at the first completed window paint using the
+   confirmed frame pair. Smoothing can add a tick before the full effect
+   is visible. The two PCs do not need synchronized clocks.
+
+#### Release criteria
 
 | Phase | Contract |
 | --- | --- |

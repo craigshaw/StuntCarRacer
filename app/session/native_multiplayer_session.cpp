@@ -50,7 +50,7 @@ NativeMenuRenderState NativeGameSession::multiplayerMenuState()const{
 NativeMenuImage NativeGameSession::multiplayerImage()const{
     std::string heading="Turn Based",detail;std::vector<std::string> rows;unsigned selected=multiplayerChoice_;
     switch(multiplayerPanel_){
-    case MultiplayerPanel::Menu:return multiplayerMenu_.image(*data_.memory);
+    case MultiplayerPanel::Menu:return multiplayerMenu_.image(*data_.memory,splitSeries_.totals);
     case MultiplayerPanel::Lan:return lan_->image(*data_.memory);
     case MultiplayerPanel::Split:return split_->image(*data_.memory);
     case MultiplayerPanel::Select:
@@ -170,7 +170,7 @@ bool NativeGameSession::updateMultiplayer(double elapsed,const NativeGameInput& 
                 multiplayerMenu_.returnFromRace();
             }else{
                 splitSeries_=split_->series();
-                multiplayerMenu_.selectTrack();
+                multiplayerMenu_.resumeSplit(split_->fixture());
             }
             split_.reset();
             showMultiplayerPanel(MultiplayerPanel::Menu);

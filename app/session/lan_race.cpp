@@ -44,17 +44,10 @@ bool LanRace::draw(std::vector<std::uint32_t>& pixels,bool smooth,NativeView vie
 }
 
 NativeMenuImage LanResults::image(const NativeMemory& fresh,const LanSetup& setup,unsigned local)const{
-    const unsigned winner=(score.outcome>>7)&1,fastest=(score.outcome>>6)&1;
-    const auto driver=[&](unsigned i){
-        return setup.name(i)+"   "+std::to_string(setup.totals()[i])+"  +"+std::to_string(score.points[i]);
-    };
-    const auto detail=score.exit==RaceTransitionAction::quit?setup.name(1-winner)+" retired":
-        "Fastest lap   "+setup.name(fastest);
     const auto status=[](bool yes){return yes?"Yes":"Waiting";};
     const auto votesLine=std::string("P1 ")+status(votes[0])+"    P2 "+status(votes[1]);
-    return makeNativeChoiceImage(fresh,setup.name(winner)+" wins",
-        {driver(0),driver(1),votes[local]?"Withdraw rematch vote":"Vote for rematch"},2,
-        "Total points   + this race\n"+detail+"\n"+votesLine+"\nEnter to vote   Esc to leave"+
-        (local?"":"\nBackspace to change setup"),"",votes[local]);
+    return singleRaceResults(fresh,score,{setup.name(0),setup.name(1)},setup.totals(),
+        {votes[local]?"Withdraw rematch vote":"Vote for rematch"},2,
+        votesLine+"\nEnter to vote   Esc to leave"+(local?"":"\nBackspace to change setup"),votes[local]);
 }
 } // namespace scr::runtime

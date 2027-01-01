@@ -214,7 +214,9 @@ An empty name uses Player 1 or Player 2. Only the display name is copied.
 The career, controls and personal bests stay separate.
 
 Results show total points for each seat followed by **+** the points earned
-in that race. Rematches keep the totals across track and league changes.
+in that race. A win is worth two points and the fastest lap earns one.
+The totals also appear on track selection. Rematches keep them across track
+and league changes.
 Leaving Single Race clears them. Split Screen and LAN use original Computer
 Link scoring and do not submit Hall of Fame records or ghosts. Human laps
 in Turn Based remain eligible.
@@ -223,10 +225,14 @@ in Turn Based remain eligible.
 
 Choose **Multiplayer → Split Screen → Single Race** for a two-player exhibition on this PC.
 Use Up and Down to select a row, then Left and Right to change the track,
-league or either driver's control preset. Press Enter or controller A to choose
-seats. P1 is at the top or left. On **Choose seats**, Up and Down select
-the seat and Left or Right opens its driver name editor. You can also join
-straight away, starting with P1.
+league or either driver's control preset. Press Enter or controller A to
+open **Driver setup**. Select **Driver 1** or **Driver 2** and press Enter
+or A to choose a local profile or type a name. Left and Right on a driver
+row switch their control preset.
+
+Select **Choose seats** to assign the keyboard or controllers. P1 is at
+the top or left. Use Up or Down to select a seat, or join in order starting
+with P1. Esc or B returns to Driver setup.
 
 | Devices | Joining and driving |
 | --- | --- |

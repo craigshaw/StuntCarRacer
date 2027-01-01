@@ -1,4 +1,5 @@
 #include "menus/multiplayer_menu.h"
+#include "race/linked_race.h"
 #include <algorithm>
 #include <string_view>
 
@@ -11,6 +12,24 @@ constexpr std::string_view driverCharacters="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghi
 std::string presetName(DriveControlPreset preset){
     return preset==DriveControlPreset::Original?"Original":"Modern";
 }
+}
+std::string pointsSummary(const SingleRaceTotals& totals){
+    return "Points   P1 "+std::to_string(totals[0])+"    P2 "+std::to_string(totals[1]);
+}
+NativeMenuImage singleRaceResults(const NativeMemory& m,const LinkedResult& score,
+    const std::array<std::string,2>& names,const SingleRaceTotals& totals,
+    const std::vector<std::string>& actions,unsigned selected,const std::string& help,bool confirmed){
+    const unsigned winner=(score.outcome>>7)&1,fastest=(score.outcome>>6)&1;
+    std::vector<std::string> rows;
+    for(unsigned i=0;i<2;++i){
+        auto row=names[i];
+        row.resize(14,' ');
+        rows.push_back(row+std::to_string(totals[i])+(totals[i]==1?" pt   +":" pts  +")+std::to_string(score.points[i]));
+    }
+    rows.insert(rows.end(),actions.begin(),actions.end());
+    const auto detail=score.exit==RaceTransitionAction::quit?names[1-winner]+" retired":"Fastest lap   "+names[fastest];
+    return makeNativeChoiceImage(m,names[winner]+" wins",rows,selected,
+        "Total points   + this race\n"+detail+(help.empty()?"":"\n"+help),"",confirmed);
 }
 DriverNameEditor::DriverNameEditor(std::vector<std::string> profiles):choices_(std::move(profiles)){
     choices_.insert(choices_.begin(),std::string{});
@@ -75,7 +94,7 @@ NativeMenuRenderState MultiplayerMenu::state()const noexcept{
     }
     return result;
 }
-NativeMenuImage MultiplayerMenu::image(const NativeMemory& m)const{
+NativeMenuImage MultiplayerMenu::image(const NativeMemory& m,const SingleRaceTotals& totals)const{
     if(page_==Page::Modes){
         const auto detail=choice_==turnBased?"2-8 drivers take turns":
                           choice_==splitScreen?"2 players on this PC":
@@ -93,8 +112,8 @@ NativeMenuImage MultiplayerMenu::image(const NativeMemory& m)const{
         fixture_.superLeague?"League  Super":"League  Normal",
         "P1 controls   "+presetName(fixture_.drivers[0].preset),
         "P2 controls   "+presetName(fixture_.drivers[1].preset)},
-        choice_,lan_?"Host uses arrows to edit\nEnter to review   C controls\nBackspace back   Esc leave":
-        "Left / Right to change\nEnter or A to choose seats\nEsc or B to go back","",false,state().disabledRows);
+        choice_,pointsSummary(totals)+(lan_?"\nHost edits   Enter to review\nBksp back  C controls  Esc exit":
+        "\nLeft / Right to change\nEnter / A for driver setup"),"",false,state().disabledRows);
 }
 void MultiplayerMenu::returnFromRace()noexcept{
     lan_=false;

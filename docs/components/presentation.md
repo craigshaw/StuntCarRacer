@@ -75,6 +75,15 @@ edited elevation profiles, which can retain every road sample. This keeps
 the same viewport and camera, honours shorter track-specific cuts and
 limits far projection to one circuit of the mesh.
 
+In wide Split Screen and LAN cockpits, linked opponents use the road queue
+and viewport clip beyond the disk's 3,200-unit track-distance cutoff.
+When a projected axle would shrink below six pixels in both dimensions,
+the renderer builds the small silhouette around that axle's centre with
+the camera's roll. The projected ground footprint and road painter order
+still govern placement and occlusion. Both 4:3 views and non-linked races
+retain the original car projection. The split-screen tests compare the same
+32:9 snapshot from the two-view and single-seat renderers.
+
 Derive exterior transparency from indexed artwork topology, before palette fades;
 a global black colour key would erase opaque car details. Compose the wide cage
 and its damage once before drawing the opaque car and effects. With translucency

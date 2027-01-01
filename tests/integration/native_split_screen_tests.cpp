@@ -45,7 +45,8 @@ void bitmap(const fs::path& path,const std::uint32_t* pixels,int w,int h){
     stream.write(reinterpret_cast<const char*>(pixels),w*h*4);
     check(bool(stream),"Could not save test image");
 }
-void composed(NativeGameSession& game,const fs::path& out,int w,int h,NativeView expected,unsigned repeats=1){
+void composed(NativeGameSession& game,const fs::path& out,int w,int h,NativeView expected,unsigned repeats=1,
+              NativeView requested=NativeView::AutoNative){
     WindowsGameDisplay display;
     auto dc=CreateCompatibleDC(nullptr);
     BITMAPINFO info{};
@@ -55,7 +56,7 @@ void composed(NativeGameSession& game,const fs::path& out,int w,int h,NativeView
     check(target&&data,"Cannot create display test target");
     auto old=SelectObject(dc,target);
     NativeDisplayPreferences prefs;
-    prefs.view=NativeView::AutoNative;
+    prefs.view=requested;
     prefs.scaling=NativeScaling::Fit;
     const auto boxes=splitViewports(w,h);
     const auto begin=Clock::now();
@@ -64,7 +65,7 @@ void composed(NativeGameSession& game,const fs::path& out,int w,int h,NativeView
         for(unsigned i=0;i<2;++i){
             const auto& box=boxes[i];
             const auto view=raceViewForDisplay(prefs.view,box.width,box.height);
-            check(view==expected,"Auto chose the wrong view");
+            check(view==expected,"Wrong view for a split viewport");
             pixels[i]=&game.render(true,false,view,i);
         }
         check(pixels[0]!=pixels[1]&&*pixels[0]!=*pixels[1],"Cameras shared a buffer or pose");
@@ -163,16 +164,21 @@ void session(const fs::path& pack,const fs::path& out,const NativeStartupData& f
     press(8);press(0,2);press(4);press(0,8);press(4);
     input.split.keys[13]=true;press(16);tick();
     auto split=game->splitScreen();
-    check(split&&split->phase()==Phase::Ready,"Missing seat selection");
-    input.split.keys[13]=false;tick();image("ready.bmp");
-    press(8);
+    check(split&&split->phase()==Phase::Drivers&&game->menuState().selected==2,"Missing driver setup");
+    input.split.keys[13]=false;tick();image("drivers.bmp");
+    press(0,1);press(16);
     check(game->usingTextInput(),"Split driver editing did not open");
     for(char c:std::string("FIRST DRIVER")){input.textChar=c;tick();}
     input.textChar=0;press(16);
-    press(2);press(4);input.textChar='X';tick();input.textChar=0;back();press(1);
+    press(2);press(16);input.textChar='X';tick();input.textChar=0;back();
     check(!game->usingTextInput()&&split->series().name(0)=="FIRST DRIVER"&&split->series().name(1)=="Player 2",
           "Accepted or cancelled name changed the wrong seat");
     image("named.bmp");
+    press(8);check(split->fixture().drivers[1].preset==DriveControlPreset::Modern,"P2 preset unchanged");
+    press(4);press(2);press(16);
+    check(split->phase()==Phase::Ready,"Driver confirmation skipped seat assignment");
+    back();check(split->phase()==Phase::Drivers&&split->series().name(0)=="FIRST DRIVER","Back lost drivers");
+    press(16);image("ready.bmp");
     auto& keys=input.split.keys;
     auto& pads=input.split.pads;
     auto join=[&](unsigned i){
@@ -188,28 +194,45 @@ void session(const fs::path& pack,const fs::path& out,const NativeStartupData& f
     headless.step({});headless.step({});
     auto& race=split->race()->race();
     identical(headless,race);
-    for(unsigned n=2;n<rows.size();++n){
+    auto drive=[&](unsigned n){
         for(unsigned k=0;k<5;++k)keys[DriveBindings{}.keyboard[2*k]]=(rows[n][0].mask&(1u<<k))!=0;
         const auto pad=rows[n][1].mask;
         pads[3].buttons=std::uint16_t((pad&15)|(pad&16?0x1000:0));
         const auto update=tick(gameplayTickSeconds);
         check(update.splitAudio.size()==1&&update.audio.empty(),"Audio routes");
+    };
+    for(unsigned n=2;n<rows.size();++n){
+        drive(n);
         check(headless.step(rows[n]),"Unexpected early headless finish");
         if(n==180){
             composed(*game,out,1920,1080,NativeView::Ultrawide,60);
             composed(*game,out,1280,360,NativeView::Widescreen);
             composed(*game,out,959,541,NativeView::Ultrawide);
         }
+        if(n==280)composed(*game,out,1920,1080,NativeView::Ultrawide,1,NativeView::Ultrawide);
         identical(headless,race);
     }
     check(split->phase()==Phase::Results&&race.result()->winnerId==11,"Incorrect shared result");
     image("result.bmp");
-    const auto points=race.result()->points;
+    auto points=race.result()->points;
+    check(points[0]==2&&points[1]==1&&split->series().totals==points&&game->menuState().selected==2,
+          "Points for race win and fastest lap missing on results");
     keys.fill(false);pads={};tick();press(16);
     check(on(Page::SingleRace)&&!game->menuState().selected,"Rematch bypassed track selection");
+    image("rematch.bmp");
+    press(16);press(16);split=game->splitScreen();
+    join(4);check(join(3).raceStarted,"Could not start full rematch");
+    for(unsigned n=2;n<rows.size();++n)drive(n);
+    check(split->phase()==Phase::Results&&split->race()->race().result()->points==points,
+          "A natural rematch changed the points award");
+    for(auto& value:points)value*=2;
+    check(split->series().totals==points,"Two full races did not add up to 4-2");
+    image("full-rematch.bmp");
+    keys.fill(false);pads={};tick();press(16);
     press(8);press(16);split=game->splitScreen();
-    check(split&&!split->race()&&split->fixture().track==1&&split->phase()==Phase::Ready&&
+    check(split&&!split->race()&&split->fixture().track==1&&split->phase()==Phase::Drivers&&
           split->series().totals==points&&split->series().name(0)=="FIRST DRIVER","Rematch lost totals or names");
+    press(16);
     join(1);check(!join(1).raceStarted&&join(3).raceStarted,"Duplicate pad took both seats");
     auto& rematch=split->race()->race();
     pads[1].buttons=4;pads[3].buttons=8;tick();
@@ -247,7 +270,7 @@ void session(const fs::path& pack,const fs::path& out,const NativeStartupData& f
     pads={};tick();tick();
     for(unsigned i=0;i<2;++i)check(split->series().totals[i]==points[i]+rematch.result()->points[i],"Incorrect cumulative score");
     image("totals.bmp");
-    press(16);press(16);split=game->splitScreen();
+    press(16);press(16);press(16);split=game->splitScreen();
     join(4);check(join(4).raceStarted,"Shared keyboard rematch");
     keys['W']=true;keys['A']=true;keys[40]=true;keys[39]=true;keys[17]=true;
     tick(gameplayTickSeconds);
@@ -266,21 +289,54 @@ void session(const fs::path& pack,const fs::path& out,const NativeStartupData& f
         press(16);
         if(!row)check(game->splitScreen()->series().totals==std::array<std::uint32_t,2>{}&&
                       game->splitScreen()->series().name(0)=="Player 1","New series kept previous results");
-        join(0);check(join(1).raceStarted,"Result route did not start new race");
+        press(16);join(0);check(join(1).raceStarted,"Result route did not start new race");
         pads[0].buttons=0x20;
         for(unsigned i=0;i<180&&game->splitRacing();++i)tick(gameplayTickSeconds);
         check(game->splitScreen()&&game->splitScreen()->phase()==Phase::Results,"Result route missing after retirement");
-        pads={};tick();press(0,1u<<row);press(16);
+        pads={};tick();press(0,1u<<(row+2));press(16);
         if(!row)check(on(Page::SingleRace)&&fixture.track==1&&!game->splitScreen(),"Rematch lost the selected circuit");
         else check(on(Page::Modes)&&game->menuState().selected==1&&!game->splitScreen(),"Multiplayer missed the mode chooser");
     }
     press(0,8);press(16);
     check(game->openingActive()&&game->openingPage()==NativeOpeningPage::Mode,"Back did not return to player selection");
 }
+void wideOpponent(const NativeStartupData& data,const fs::path& out){
+    for(unsigned track:{0u,6u}){
+        const LinkedFixture fixture{track};
+        auto split=std::make_unique<SplitScreenRace>(*data.memory,data.payload,fixture);
+        auto peer=std::make_unique<PresentedLinkedRace>(*data.memory,data.payload,fixture,1);
+        peer->step({});peer->step({});
+        const std::array<LinkedInput,2> input{{{1},{2}}};
+        for(unsigned n=2;n<=(track?227u:225u);++n){
+            split->advance(gameplayTickSeconds,input);
+            peer->step(input);
+        }
+        const auto& view=split->scene(1);
+        split->render(1,false,NativeView::Extended,true);
+        check(!view.statistics().opponentPixels,"Expected a car outside the narrow view");
+        const auto& screen=split->render(1,false,NativeView::Ultrawide,true);
+        check(screen==peer->render(1,1,false,NativeView::Ultrawide,true),"LAN and split 32:9 views differ");
+        if(track==0){
+            // The right-hand distant car projects to a 1x1 axle. Its polygons
+            // used to occupy zero pixels even with an unobstructed road.
+            check(view.statistics().opponentPixels>=6,"Outer 32:9 opponent vanished");
+            view.saveBitmap(out/"distant-right.bmp");
+            split->advance(gameplayTickSeconds*.5,input);
+            split->render(1,true,NativeView::Ultrawide,true);
+            check(view.statistics().opponentPixels>0,"Smoothing lost the outer opponent");
+        }else{
+            // This turn puts the opponent beyond the original distance cut
+            // and behind a nearer wall. Keep the original road painter order.
+            check(view.frames().back().opponent.distance>=0xc80&&view.statistics().opponentPolygons&&
+                  !view.statistics().opponentPixels,"Distant car culled early or visible through wall");
+        }
+        identical(peer->race(),split->race());
+    }
+}
 void mixedResume(const NativeStartupData& data){
     LinkedFixture fixture{};
     fixture.drivers[1].preset=DriveControlPreset::Modern;
-    SplitScreenSession session(fixture);
+    SplitScreenSession session(fixture,{},{"ALICE","BOB"});
     NativeGameInput held;
     auto& keyboard=held.split.keys;
     auto& pad=held.split.pads[0];
@@ -290,6 +346,14 @@ void mixedResume(const NativeStartupData& data){
         session.update(elapsed,held,{},data.payload,update);
         return update.splitAudio.size();
     };
+    auto press=[&](unsigned action){
+        NativeGameUpdate update;
+        session.update(0,held,{std::uint8_t(action)},data.payload,update);
+    };
+    press(1);press(1);press(16);press(8);press(16);
+    press(2);press(16);press(4);press(16);
+    check(session.series().name(0)=="ALICE"&&session.series().name(1)=="BOB","Cannot select both profiles");
+    press(2);press(16);
     tick();keyboard[13]=true;tick();keyboard[13]=false;tick();
     pad.buttons=0x1000;tick();pad.buttons=0;tick();
     check(session.phase()==SplitScreenSession::Phase::Racing,"Mixed device start");
@@ -365,6 +429,7 @@ int main(int argc,char** argv)try {
     const auto game=startNativeGame(argv[1]);
     mixedResume(game);
     const fs::path out=argv[2];
+    wideOpponent(game,out);
     const auto finish=scr::test::readLinkedInputs(argv[3],1614);
     auto audio=std::make_unique<SplitScreenRace>(*game.memory,game.payload,LinkedFixture{});
     checkAudio(*audio,finish);

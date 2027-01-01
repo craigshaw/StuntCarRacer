@@ -634,7 +634,10 @@ const std::vector<std::uint32_t>& RaceScene::renderViewImpl(double position,cons
     std::optional<OpponentCarInputs> opponent;
     if(from.opponentEnabled){
         const auto& to=fraction>1e-9?frames_[index+1]:from;
-        if(to.opponentEnabled)opponent=interpolateOpponent(from.opponent,to.opponent,visual.camera,fraction);
+        if(to.opponentEnabled){
+            opponent=interpolateOpponent(from.opponent,to.opponent,visual.camera,fraction);
+            opponent->wideLinkedView=linked_&&isWideView(settings.view);
+        }
     }
     const auto commands=buildViewCommands(visual,from,opponent,viewPadding(settings.view),settings.view!=NativeView::Original?16:0,isWideView(settings.view)?56:0);
     draw(visual,commands,wireframe,from.movingTrack.get(),&from,fraction,settings.showCockpit,settings.view,

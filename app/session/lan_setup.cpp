@@ -81,7 +81,7 @@ std::vector<std::uint8_t> LanSetup::snapshot()const{
     return std::move(w.data);
 }
 NativeMenuImage LanSetup::image(const NativeMemory& m,unsigned local)const{
-    if(!reviewing())return menu_.image(m);
+    if(!reviewing())return menu_.image(m,totals_);
     const auto& fixture=menu_.fixture();
     const auto track=m.begin()+0x1edaa+16*fixture.track;
     const auto driver=[&](unsigned i){

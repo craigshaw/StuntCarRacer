@@ -13,6 +13,7 @@ struct OpponentCarInputs {
     std::uint16_t distance{},roadOffset{},lineBytes{};
     std::uint8_t aheadFlag{},curveSmoothing{},scaledPerspective{};
     int horizontalPadding{},topPadding{},bottomPadding{};
+    bool wideLinkedView{};
 };
 struct OpponentCarFrame {
     std::array<std::uint16_t,4> clampedHeights{};

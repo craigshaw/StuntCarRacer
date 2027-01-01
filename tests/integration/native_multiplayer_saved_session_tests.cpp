@@ -98,6 +98,8 @@ void splitDetour(NativeGameSession& game,const fs::path& folder){
     check(game.multiplayerMenu()&&game.multiplayerMenu()->page()==MultiplayerMenu::Page::SingleRace,
           "Split Screen did not reach shared setup");
     press(game);
+    check(game.splitScreen()&&game.splitScreen()->phase()==SplitScreenSession::Phase::Drivers,"Missing driver setup");
+    press(game);
     NativeGameInput join;join.split.keys[13]=true;
     for(unsigned i=0;i<2;++i){game.update(0,join);game.update(0,{});}
     check(game.splitRacing(),"Shared keyboard did not start");
@@ -245,6 +247,21 @@ void independentGames(const fs::path& pack,const fs::path& root,NativeMenuNaviga
     auto game=open(pack,root,navigation);create(*game,2,3,11);const auto first=game->activeMultiplayer()->id;press(*game);const auto state=progression(game->memory());back(*game);back(*game);back(*game);back(*game);
     choose(*game,0);press(*game);press(*game);text(*game,"CAREER");press(*game);press(*game);check(game->activeCareer()&&!game->activeMultiplayer(),"Creating a career retained multiplayer ownership");choose(*game,2);press(*game);back(*game);back(*game);check(game->careerHome(),"Mixed career did not return home");check(game->requestClose(),"Mixed career did not close");game.reset();
     const auto careers=files(root/L"careers");
+    game=open(pack,root,navigation);
+    openModes(*game);choose(*game,1);press(*game);press(*game);press(*game);
+    check(game->splitScreen()&&game->splitScreen()->phase()==SplitScreenSession::Phase::Drivers,
+          "Cannot reach split driver setup from a saved profile");
+    choose(*game,0);press(*game);game->update(0,input(8));ready(*game);press(*game);
+    check(game->splitScreen()->series().name(0)=="career","Saved profile not selected in Split Screen");
+    choose(*game,1);press(*game);
+    for(char c:std::string("GUEST TWO")){NativeGameInput entry;entry.textChar=c;game->update(0,entry);}
+    press(*game);
+    check(game->splitScreen()->series().name(1)=="GUEST TWO","Guest name missing alongside profile");
+    back(*game);press(*game);
+    check(game->splitScreen()->series().name(0)=="career"&&game->splitScreen()->series().name(1)=="GUEST TWO",
+          "Driver selection lost on track edit");
+    check(game->requestClose()&&files(root/L"careers")==careers,"Driver setup altered career files");
+    game.reset();
     game=open(pack,root,navigation);create(*game,8,1,0,true,true);const auto second=game->activeMultiplayer()->id;press(*game);back(*game);check(second!=first&&game->requestClose(),"Second named game reused the first identity");game.reset();
     const auto list=entries(pack,root);unsigned row=0;for(unsigned n=0;n<list.size();++n)if(list[n].id==first)row=n;
     game=open(pack,root,navigation);selectMode(*game);browse(*game,row);press(*game);check(game->multiplayerHome()&&game->activeMultiplayer()->id==first&&progression(game->memory())==state,"Switching games or deleting/restoring a career changed multiplayer configuration/progress");press(*game);check(game->page()==NativeMenuPage::Matchup&&game->memory()[0x1c9ce]==3&&game->memory()[0x1c9d0]==11,"Other saved-game configuration leaked on Resume");check(game->requestClose()&&files(root/L"careers")==careers,"Multiplayer switching rewrote a restored career");

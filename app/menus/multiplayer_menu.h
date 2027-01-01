@@ -4,6 +4,13 @@
 #include "session/linked_fixture.h"
 
 namespace scr::runtime {
+struct LinkedResult;
+using SingleRaceTotals=std::array<std::uint32_t,2>;
+std::string pointsSummary(const SingleRaceTotals&);
+NativeMenuImage singleRaceResults(const NativeMemory&,const LinkedResult&,
+    const std::array<std::string,2>& names,const SingleRaceTotals&,
+    const std::vector<std::string>& actions,unsigned selected,const std::string& help={},bool confirmed=false);
+
 // The picker takes a snapshot of display names only. Empty means the
 // default Player 1/2 label. A cancelled edit never changes the seat.
 class DriverNameEditor {
@@ -30,10 +37,11 @@ public:
     Page page()const noexcept{return page_;}
     const LinkedFixture& fixture()const noexcept{return fixture_;}
     NativeMenuRenderState state()const noexcept;
-    NativeMenuImage image(const NativeMemory&)const;
+    NativeMenuImage image(const NativeMemory&,const SingleRaceTotals& totals={})const;
     Action update(NativeMenuInput pulse,DriveControlPreset preset);
     void returnFromRace()noexcept;
     void selectTrack()noexcept{select(Page::SingleRace);}
+    void resumeSplit(const LinkedFixture& fixture)noexcept{fixture_=fixture;selectTrack();}
     void beginLan(const std::array<DriveControlPreset,2>& presets);
     void togglePreset(unsigned seat);
 private:

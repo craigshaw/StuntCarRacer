@@ -26,12 +26,12 @@ struct SplitDevices {
 // assignments still belong to a single start.
 struct SplitSeries {
     std::array<std::string,2> names{};
-    std::array<std::uint32_t,2> totals{};
+    SingleRaceTotals totals{};
     std::string name(unsigned i)const{return names[i].empty()?"Player "+std::to_string(i+1):names[i];}
 };
 class SplitScreenSession {
 public:
-    enum class Phase { Ready, Name, Racing, Reconnect, Results };
+    enum class Phase { Drivers, Name, Ready, Racing, Reconnect, Results };
     enum class Action { None, Setup, Multiplayer };
     explicit SplitScreenSession(const LinkedFixture& fixture,SplitSeries series={},std::vector<std::string> profiles={})
         :fixture_(fixture),series_(std::move(series)),driver_(std::move(profiles)){}
@@ -51,11 +51,11 @@ public:
 private:
     static constexpr unsigned keyboard=4,empty=5;
     std::array<unsigned,2> devices_{empty,empty};
-    const LinkedFixture fixture_;
+    LinkedFixture fixture_;
     SplitSeries series_;
     DriverNameEditor driver_;
-    Phase phase_{Phase::Ready};
-    unsigned choice_{},previousJoin_{};
+    Phase phase_{Phase::Drivers};
+    unsigned choice_{2},previousJoin_{};
     bool waitRelease_{true};
     std::array<LinkedInput,2> blockedInputs_{};
     std::unique_ptr<SplitScreenRace> race_;

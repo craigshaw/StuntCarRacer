@@ -93,7 +93,9 @@ seats and builds a private exhibition from the validated
 payload on every start. Rematch reopens track selection. Track, league,
 driver names, presets and per-seat totals survive until leaving Single Race.
 Neither the saved championship nor career memory supplies racing state.
-The shared result reads the original outcome and points. There is no record
+Driver setup exposes a profile or typed name and preset for each seat
+before joining devices. Both modes use the same score rows and track
+selection totals. The shared result reads the original outcome and points. There is no record
 submission, championship scoring or ghost capture.
 
 - [Windows input](../../app/platform/windows/drive_input.cpp) polls all four
@@ -145,7 +147,7 @@ input bounds and the RAM used as the checkpoint baseline are unchanged.
 | Route under Multiplayer | Behaviour |
 | --- | --- |
 | Turn Based | Continue, New Game and Browse Saved Games according to availability. An open game retains its championship, Practice and saved-game actions. |
-| Split Screen → Single Race | Choose a track, league and both presets, then assign local seats. Rematch returns to track selection before new seat assignments. |
+| Split Screen → Single Race | Choose a track and league, review both drivers and presets, then assign local seats. Rematch returns to track selection before new seat assignments. |
 | Computer Link - LAN | Host or join, then use the shared gameplay and setup screens. Both drivers review and confirm. |
 | Championship under simultaneous modes | Disabled until Stage 5. Use the same championship rules and save format for local and LAN sessions. |
 

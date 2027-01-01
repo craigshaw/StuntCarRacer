@@ -29,6 +29,10 @@
 
 ## Implementation plans
 
+- [Simultaneous multiplayer](components/computer-link.md) covers the proposed
+  split-screen and LAN stages. [Computer Link research](research/computer-link.md)
+  documents the original exchange, setup, competition and paired 68000 tests.
+  The player still disables Computer Link.
 - [Portable player data and multiplayer saves](components/portable-player-data.md):
   agreed ownership and folder structure, native multiplayer autosave/Resume,
   copying, recovery and the staged implementation plan. Portable defaults,

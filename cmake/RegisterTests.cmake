@@ -148,6 +148,7 @@ if(SCR_BUILD_ORACLE)
     scr_test(${target} "oracle;assets" "${SCR_TEST_PAYLOAD}" "${SCR_TEST_PAYLOAD}")
   endforeach()
   if(WIN32)
+    scr_test(computer_link_oracle "oracle;assets" "${SCR_TEST_PAYLOAD}" "${SCR_TEST_PAYLOAD}")
     foreach(stage native_opening_flow native_player_name native_opening_render
         native_hall_of_fame native_hall_records native_save_state native_save_menu
         native_multiplayer_state native_multiplayer_render native_opponent_race

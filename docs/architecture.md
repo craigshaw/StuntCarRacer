@@ -105,6 +105,8 @@ delays use measured PAL timing; rendering cost, bus contention and incidental id
 polling RNG advances are not reproduced.
 
 The faithful baseline remains selectable. Future camera, aspect, filter and graphics
-options belong to presentation; Computer Link remains deliberately deferred.
+options belong to presentation. [Computer Link](research/computer-link.md)
+has a test-only paired oracle. The [split-screen and LAN plan](components/computer-link.md)
+keeps simultaneous play separate from the current turn-based championship.
 Use [verification by change](development.md#choose-verification-by-change) before
 altering either boundary.

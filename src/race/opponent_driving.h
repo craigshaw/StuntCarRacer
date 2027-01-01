@@ -46,6 +46,9 @@ struct OpponentDrivingState {
 // speed selection, avoidance and subsegment integration. Caller owns the
 // Practice/competitive gate; race-start and recovery gates are retained here.
 void updateOpponentLogic(const OpponentDrivingData&,const OpponentDrivingInputs&,OpponentDrivingState&);
+// Split across the two Computer Link reads (0x5a40c and 0x641b6).
+void locateLinkedOpponent(const OpponentDrivingData&,OpponentDrivingState&);
+void buildOpponentFootprint(OpponentDrivingState&);
 // Original setupTrackGeometryForFrame0x5a186. Generates the original wheel
 // support heights and car footprint in the current camera coordinate system.
 void setupOpponentTrackGeometry(const OpponentDrivingData&,const OpponentDrivingInputs&,OpponentDrivingState&);

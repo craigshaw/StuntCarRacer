@@ -11,9 +11,13 @@ bool negative(std::uint8_t n) noexcept {return (n&0x80)!=0;}
 RaceTransitionEffects inspectRaceEnd(const RaceTransitionInputs& in,RaceTransitionState& s) noexcept {
     RaceTransitionEffects e{};
     if(!negative(s.frameBufferSyncMask&s.frameBufferToggle)||in.lapDisplayDuration||
+        (in.linkRole&&in.remoteDisplayDuration)||
         (!in.raceStartTimer&&!in.wheelMovementActive))return e;
     e.action=RaceTransitionAction::raceEnd;
-    if(!in.raceComplete){s.resultsIcon=11;event(e,RaceTransitionEventKind::renderPlayerIcon,11);s.outcomeFlags=0xc0;}
+    if(!in.raceComplete){
+        if(in.linkRole&&in.wreckOwner!=in.linkRole)s.outcomeFlags=0;
+        else {s.resultsIcon=11;event(e,RaceTransitionEventKind::renderPlayerIcon,11);s.outcomeFlags=0xc0;}
+    }
     event(e,RaceTransitionEventKind::renderMessagePanel);
     s.messageActive=0x80;s.messageMode=4;s.messageIndex=0x3c;
     event(e,RaceTransitionEventKind::displayEndMessage,0x3c);
@@ -69,7 +73,7 @@ RaceTransitionEffects continueRaceTransition(const RaceTransitionInputs& in,Race
 }
 RaceTransitionEffects quitLocalRace(const RaceTransitionInputs& in,RaceTransitionState& s) noexcept {
     RaceTransitionEffects e{};
-    if(!in.raceComplete)s.outcomeFlags=0xc0;
+    if(!in.raceComplete)s.outcomeFlags=in.linkRole&&in.quitOwner!=in.linkRole?0:0xc0;
     event(e,RaceTransitionEventKind::updateNetworkFlags);e.action=RaceTransitionAction::quit;return e;
 }
 RaceTransitionEffects beginRacePause(const RaceTransitionInputs& in,RaceTransitionState& s) noexcept {

@@ -9,9 +9,10 @@ perspective. A roster of 2–8 people can rotate through these seats.
 
 - [Connection, menu control, serial and block formats](computer-link-setup.md)
 - [Competition, rotating drivers, scores and records](computer-link-competition.md)
-- [Proposed native split-screen and LAN implementation](../components/computer-link.md)
+- [Native linked simulation and proposed split-screen and LAN stages](../components/computer-link.md)
 
-This guide describes the disk. The Windows player still disables Computer Link.
+This guide describes the disk and its comparison with the headless native
+simulation. The Windows player still disables Computer Link.
 The [paired original-code test](../../tests/oracle/computer_link_oracle.cpp)
 executes selected paths in two independent MC68000 contexts with a simulated
 cable. The [coverage table](#reproduce-the-original-code-checks) distinguishes
@@ -171,9 +172,21 @@ exit at `0x5d698` stores both drivers' damage and clears incomplete race totals.
 
 ## Reproduce the original-code checks
 
-Use the [oracle prerequisites](../development.md#original-code-and-replay-prerequisites)
-and the verified local Quartex payload. CTest checks the payload hash. A
-missing fixture is a skip. The test links Musashi only in the oracle build.
+The [native integration test](../../tests/integration/native_linked_race_tests.cpp)
+uses the verified local asset pack and also runs on the alternate pack when
+available. It checks the full seat memory after each exchange in both
+evaluation orders, with and without a scene observer. It opens no window.
+
+```powershell
+cmake --preset windows-release
+cmake --build --preset windows-release --target native_linked_race_tests --parallel 1 -- /nr:false
+ctest --preset windows-release -R '^native_linked_race_tests$' --output-on-failure
+```
+
+For the [paired test](../../tests/oracle/computer_link_oracle.cpp), use the
+[oracle prerequisites](../development.md#original-code-and-replay-prerequisites).
+CTest verifies the Quartex payload hash. Missing private inputs produce skips.
+Musashi is linked only by the oracle build.
 
 ```powershell
 cmake --preset windows-oracle
@@ -181,24 +194,55 @@ cmake --build --preset windows-oracle --target computer_link_oracle --parallel 1
 ctest --preset windows-oracle -R '^computer_link_oracle$' --output-on-failure
 ```
 
-| Evidence | What it covers |
-| --- | --- |
-| Paired execution from `0x5d326` | Native asset, game and track preparation followed by original placement and driving. 155 exchanges for each track in each league, with one car driving forward and the other reversing. A separate track 0 run covers a crossing, fall, independent lift, pressing fire to resume and remote quit. |
-| Original routines with controlled inputs | Staggered pairing, shared menu poll, eight-driver roster block, F1 gate, two pairing periods at every roster size, pause and resume, countdown authority, bad check word, frame wrap and retry, overlap, bridge hold, exact tie, all four outcome combinations through result transfer and scoring. |
-| Static analysis or table inspection | Remaining menu paths, longer block exchanges, special exits, legacy saves, report order and championship boundaries. Follow the linked guides for addresses and limitations. |
+### Paired execution
 
-The test checks 2,948 paired exchanges at the point after field import and
-before competitive contact. This includes 2,480 grid exchanges, 461 in the
-recovery and quit case, five in the pause case and two controlled countdowns.
-The contact, corruption and skew cases have their own boundaries.
+Two original contexts start at `0x5d326` after native asset, game and track
+preparation and original matchup selection. The native pair starts from
+the same fresh game and its own fixture preparation. Both receive the same
+driver inputs. No original state is copied into the evolving native pair.
+The [authored inputs](../../tests/replays/link/README.md) contain only
+exchange numbers and masks.
 
-The test runs unmodified disk instructions in two separately saved CPU and
-memory contexts. It advances the two serial rings at chosen boundaries,
+| Full comparisons | Exchanges | What the test requires |
+| --- | ---: | --- |
+| Eight tracks × two leagues | 2,480 | 155 per grid, forward versus reverse, two placement frames and release |
+| Little Ramp, either driver recovering | 922 | Two runs of 460 plus retirement. Reversed roles for the inputs, independent seeds and reduced damage allowances in the second run |
+| Pause | 6 | Arm, freeze, complete the original control handshakes and resume driving |
+| Little Ramp finish | 1,614 | Both cars driven, three completed laps by driver 11, fastest lap by driver 10, final points 2–1 |
+| Little Ramp wreck | 788 | 38 exchanges with a collision active on at least one side, role `0x40` wrecked |
+| Draw Bridge | 444 | Independent lift for `0x80`, wreck for `0x40`, mutable bridge data on each machine |
+| **Total** | **6,254** | Two original perspectives compared with two native perspectives |
+
+Each send is checked against all 28 bytes, using a test-only encoder for
+the native fields. The test compares progress and near-road inputs at
+`0x64f80`, applied fields at `0x576ca`, contact forces, latches and geometry
+at `0x576ec`, then RNG, road, damage, time banks, crossings and outcomes
+after timing. The next loop, placement or pause entry checks transitions,
+including placement waits. At exit it checks both damage positions, saved
+seeds and incomplete totals, then executes the original result block transfer
+and scoring against the native result. The comparison covers selected
+gameplay fields. Scratch space and graphics output can differ.
+
+Two controlled countdown exchanges bring the cable counter to 6,256.
+Additional routine tests cover a forced grid miss on both sides, remote
+display and missing-packet timing gates, simultaneous finish and equal
+lap times, an overlap through force consumption, and both bridge approach
+orders with and without a lift timer. The bridge test establishes that
+the hold can differ between machines. It does not measure the frequency
+of visible differences in play.
+
+Stage 1 also checks staggered pairing, shared menu input, roster blocks,
+F1, two pairing periods at every roster size, a bad check word, frame wrap
+and retry, and all four scoring combinations on the original code. These
+legacy serial and menu paths are outside the synchronous native exhibition.
+The setup and competition guides identify the remaining static evidence.
+
+The harness moves bytes between serial rings at chosen boundaries,
 completes timer and frame waits, models joystick reads, treats the blitter
-as idle and ignores device writes. It does not emulate serial interrupts,
-line timing, audio playback or physical displays. Tests start at selected
-entries. No continuous menu-to-championship run, naturally driven three-lap
-finish, two physical Amigas, or packet-loss tolerance is claimed.
+as idle and ignores device writes. It skips the end-of-race wait for fire.
+It does not emulate interrupt timing, audio playback or physical displays.
+No continuous menu-to-championship run, two physical Amigas or tolerance of
+packet loss is claimed.
 
 ## Source and evidence map
 

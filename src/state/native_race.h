@@ -39,8 +39,10 @@ struct NativeReplay {
     bool trackFound{true};
     ReplayPresentationObserver presentation;
     void present(ReplayPresentationStage stage,const RaceTimingEffects& effects={}) {if(presentation)presentation(stage,ram,effects);}
-    explicit NativeReplay(const Ram& initial):ram(initial),physicsData(physics::readData(initial)),progressData(trackProgress::readData(initial)),opponentData(opponent::readData(initial)),restartData(restart::readData(initial)) {
-        if(ram[0x57c3c])throw std::invalid_argument("Replay requires local single-player mode");
+    enum class Mode { local, linked };
+    explicit NativeReplay(const Ram& initial,Mode mode=Mode::local):ram(initial),physicsData(physics::readData(initial)),progressData(trackProgress::readData(initial)),opponentData(opponent::readData(initial)),restartData(restart::readData(initial)) {
+        if(mode==Mode::local&&ram[0x57c3c])throw std::invalid_argument("Replay requires local single-player mode");
+        if(mode==Mode::linked&&(ram[0x57c3c]!=0x80&&ram[0x57c3c]!=0x40))throw std::invalid_argument("Missing link role");
         if(!physicsData.track.segmentCount)throw std::invalid_argument("Replay requires loaded track data");
     }
     void begin(unsigned mask) {controller=hardware(mask,controller.ciaDataDirection);--ram[0x1bbac];std::fill_n(ram.begin()+0xead6,128,std::uint8_t{});audioWrites.clear();}
@@ -54,19 +56,25 @@ struct NativeReplay {
         auto e=updateGamePhysics(physics::readInputs(ram),physicsData,s);physics::writeState(ram,s);audioWrites.insert(audioWrites.end(),e.begin(),e.end());
     }
     void engineStage() {auto s=effects::readState(ram);updateEnginePitch(effects::readInputs(ram),s);effects::writeState(ram,s);}
-    void progressStage() {
+    void playerProgressStage() {
         // prepareFrameRendering0x64e3c clears this per-frame geometry flag.
         ram[0x1bbba]=0;
-        auto s=trackProgress::readState(ram);const bool found=updateTrackProgress(progressData,trackProgress::readInputs(ram),s);trackFound=found;trackProgress::writeState(ram,s);
+        auto s=trackProgress::readState(ram);
+        trackFound=updateTrackProgress(progressData,trackProgress::readInputs(ram),s);
+        trackProgress::writeState(ram,s);
+    }
+    void contactStage() {
+        const auto distance=calculatePlayerDistance(contact::readDistanceData(ram.data()),contact::readDistanceInputs(ram.data()));
+        contact::writeDistanceState(ram.data(),distance);
+        auto contactState=contact::readState(ram.data());
+        handleOpponentPositioning(contact::readData(ram.data()),contact::readInputs(ram.data()),contactState);
+        contact::writeState(ram.data(),contactState);
+    }
+    void progressStage() {
+        playerProgressStage();
         if(!(ram[0x1ca22]&0x80))return;
         opponent::logic(ram,opponentData);
-        if(found){
-            const auto distance=calculatePlayerDistance(contact::readDistanceData(ram.data()),contact::readDistanceInputs(ram.data()));
-            contact::writeDistanceState(ram.data(),distance);
-            auto contactState=contact::readState(ram.data());
-            handleOpponentPositioning(contact::readData(ram.data()),contact::readInputs(ram.data()),contactState);
-            contact::writeState(ram.data(),contactState);
-        }
+        if(trackFound)contactStage();
         opponent::geometry(ram,opponentData);
     }
     void sounds(const std::vector<std::uint8_t>& ids) {
@@ -95,18 +103,24 @@ struct NativeReplay {
         if(!swapRaceBuffers(s))throw std::logic_error("Frame boundary failed");transitions::writeState(ram.data(),s);
     }
     void frameStage() {progressStage();groundStage();wheelsStage();}
-    void restartStage(std::uint8_t segment) {
+    void beginPlacement(std::uint8_t segment) {
         ++restarts;
         restart::initialize(ram,segment,restartData,progressData,physicsData,audioWrites);
         restart::wheels(ram,physicsData.trig);restart::debris(ram);
-        frameStage();timingStage();--ram[0x1bbac];swapStage();
-        physicsStage();frameStage();timingStage();--ram[0x1bbac];speedometerStage();swapStage();
+    }
+    void finishPlacement() {
         ram[0x1bb72]=ram[0x5d724]=0x80;
         // Palette fades and platform delays have no admitted gameplay writes.
         // The comparator executes their CPU instructions at the wait boundary.
         waitVblanks+=ram[0x616d8];ram[0x616d8]=0;ram[0x616da]=0;
         ram[0x1bb1a]=ram[0x1bb1b]=0;
         scr::state::memory::writeWord(ram,0x69ede,0x8020);sounds({7});engineStage();
+    }
+    void restartStage(std::uint8_t segment) {
+        beginPlacement(segment);
+        frameStage();timingStage();--ram[0x1bbac];swapStage();
+        physicsStage();frameStage();timingStage();--ram[0x1bbac];speedometerStage();swapStage();
+        finishPlacement();
     }
     void outerStage() {
         auto s=transitions::readState(ram.data());

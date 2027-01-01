@@ -16,7 +16,7 @@ only to separate verification executables.
 | `scr_records` | `app/records/`, Hall/Enhanced codecs in `app/persistence/`, `app/race/practice_ghost_target.*` | Original/Enhanced record models, timing values and formats, pinned Practice targets |
 | `scr_hall_storage` | `app/persistence/*hall_store.*`, `hall_archive_engine.h`, `app/platform/windows/shared_hall_storage.*` | Separate category archives sharing file locking, recovery and background reads and writes |
 | `scr_player_data` | `app/persistence/player_data_layout.*`, `player_preferences.*`, Windows `player_data_ownership.*` | Canonical layout, coordinated selection/display preferences and process-held root ownership |
-| `scr_runtime` | `app/assets/`, `menus/`, `presentation/`, shared rule adapters | Initialization, original menus/text/screens and competition helpers |
+| `scr_runtime` | `app/assets/`, `menus/`, `presentation/`, digital input and shared race drivers | Initialization, original menus/text/screens, competition helpers and headless linked exhibitions |
 | `scr_game` | `app/session/`, `race/`, `persistence/`, `input/`, `audio/`, Hall browser in `menus/` and `presentation/` | Session handoff, career storage, gameplay orchestration, snapshots, lap recording and Hall completion delivery |
 | `scr_host_ui` | `app/launcher/`, Windows launcher/display adapters | Setup, preferences, overlays, image scaling and fullscreen |
 | Windows host | `app/main.cpp`, `app/platform/windows/` | Window/event loop, keyboard, XInput and audio device lifetime |
@@ -106,7 +106,8 @@ polling RNG advances are not reproduced.
 
 The faithful baseline remains selectable. Future camera, aspect, filter and graphics
 options belong to presentation. [Computer Link](research/computer-link.md)
-has a test-only paired oracle. The [split-screen and LAN plan](components/computer-link.md)
-keeps simultaneous play separate from the current turn-based championship.
+has a [headless native race driver](components/computer-link.md) and a test-only
+paired oracle. The Windows player retains its turn-based championship.
+Split-screen and LAN have no host or menu integration yet.
 Use [verification by change](development.md#choose-verification-by-change) before
 altering either boundary.

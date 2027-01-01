@@ -169,8 +169,7 @@ void initializeNativeGameData(NativeMemory& memory) {
     writeLong(memory,0x2007a,0);writeLong(memory,0x2007e,0);memory[0x20080]=0x7e;
 }
 
-void initializeNativeRace(NativeMemory& memory,TrackProfileMode mode) {
-    if(memory[0x57c3c])throw std::invalid_argument("Native startup requires a local race");
+void prepareNativeRaceGrid(NativeMemory& memory) {
     if(!memory[0x1ca1a]||memory[0x1ca1b]>=memory[0x1ca1a])
         throw std::invalid_argument("Native startup requires a loaded track and spawn segment");
     // Original overview return at 0x5d31c clears menu text displacement
@@ -179,13 +178,20 @@ void initializeNativeRace(NativeMemory& memory,TrackProfileMode mode) {
     memory[0x57c5b]=memory[0x57c63]=0;
     initializeNativePlayerConfiguration(memory);
     // Original setupDamageBar loads this driver's allowance in Practice too.
-    if(memory[0x5eb76])loadNativeMultiplayerDamage(memory);
+    if(memory[0x57c3c])memory[0x1c9cf]=memory[0x1ca36+memory[0x5eb79]];
+    else if(memory[0x5eb76])loadNativeMultiplayerDamage(memory);
     initializeNativeDamageHoles(memory);
     memory[0x691b3]=memory[0x1c9d0]?0:9;memory[0x691b2]=memory[0x1c9d0]?8:10;
     memory[0x1bb1d]=memory[0x1ca1b];memory[0x1bb0c]=4;memory[0x1bbed]=0x4c;
     // Original initializeTrackCoordinates0x63a58 constructs road support and
     // seeds each opponent wheel before the two normal startup warm-up frames.
     scr::state::opponent::initializeCoordinates(memory,scr::state::opponent::readData(memory));
+    if(memory[0x57c3c]==0x40)memory[0x1bbe1]=0x80;
+}
+
+void initializeNativeRace(NativeMemory& memory,TrackProfileMode mode) {
+    if(memory[0x57c3c])throw std::invalid_argument("Native startup requires a local race");
+    prepareNativeRaceGrid(memory);
     scr::state::replay::NativeReplay state(memory);
     state.physicsData.track.profileMode=mode;
     state.progressData.track.profileMode=mode;

@@ -171,7 +171,7 @@ refresh its receipt. Install once after the selected checks pass.
 | Opening, raw keyboard/name editor, startup pixels | `check_native_opening.py` | `analysis/native-opening/` |
 | Cockpit events, wheel state, first/repeated races, three-lap fixture | `check_native_cockpit.py` | `analysis/native-cockpit/` |
 | Opponent AI, contact and painter | `check_native_opponents.py` | `analysis/native-opponents/` |
-| Original Computer Link, two simulated machines | [Build and run the paired oracle](research/computer-link.md#reproduce-the-original-code-checks) | `build/windows-oracle/test-output/Release/computer_link_oracle/` |
+| Headless linked races, native and paired original machines | [Run the native test and paired oracle](research/computer-link.md#reproduce-the-original-code-checks) | `native_linked_race_tests/` and `computer_link_oracle/` in the corresponding preset's test output |
 | Rendering, view isolation, both leagues/all tracks | `check_native_render_audit.py` | `analysis/render-audit/` |
 | Recorded replay, interpolation, input clock, offline audio | `check_native_rendering.py` | `analysis/native-render/` |
 | Static-track ghost rendering proof and isolation | `check_native_ghost.py` | `analysis/ghost-proof/` |

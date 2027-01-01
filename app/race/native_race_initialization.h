@@ -24,6 +24,9 @@ void initializeNativeGameTables(NativeMemory& memory);
 // track loading. Runs the recovered vehicle placement and two warm-up frames.
 // No CPU, captured state or ROM is involved in these native routines.
 void initializeNativeRace(NativeMemory& memory,TrackProfileMode mode=TrackProfileMode::Original);
+// Common race entry through opponent setup. Placement is scheduled separately
+// on the link because each of its two frames must rendezvous with the peer.
+void prepareNativeRaceGrid(NativeMemory& memory);
 
 // Local original league helpers. The six-round fixture schedule and driver
 // traits are read from the asset image; these routines retain the original RNG

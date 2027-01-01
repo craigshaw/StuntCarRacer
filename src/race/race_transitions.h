@@ -26,6 +26,7 @@ struct RaceTransitionInputs {
     std::uint8_t selectedTrackInDivision{},savedHolePosition{},randomTail{};
     std::uint16_t menuFadeColor{};
     std::uint32_t randomSeed{};
+    std::uint8_t linkRole{},remoteDisplayDuration{},wreckOwner{},quitOwner{};
 };
 struct RaceTransitionState {
     std::uint8_t frameBufferSyncMask{},frameBufferToggle{},restartCountdown{},blinkCountdown{};
@@ -40,7 +41,7 @@ struct RaceTransitionState {
     std::uint32_t frameBuffers{},displayFrameBuffer{},renderFrameBuffer{},renderFrameBufferInset{},pendingDisplayFrameBuffer{};
     std::uint32_t savedRandomSeed{};
 };
-// Original local-mode end gate [0x5d4ba,0x5d574). On raceEnd the caller must
+// Original end gate [0x5d4ba,0x5d574). On raceEnd the caller must
 // swap buffers, then finishRaceEnd. Render/audio/input operations are events.
 RaceTransitionEffects inspectRaceEnd(const RaceTransitionInputs&,RaceTransitionState&) noexcept;
 // Original 0x5dac0 plus 0x1b7b6. Returns false at the platform wait boundary

@@ -14,6 +14,9 @@ struct RaceTimingInputs {
     std::uint16_t playerDistanceDifference{};
     std::uint8_t selectedTrackInDivision{},offTrackStateFlags{},finishLineSegment{},lapLineSegment{},numberOfTrackSegments{};
     std::uint8_t maximumLaps{},currentPlayerId{},raceStartTimer{},wheelMovementActive{},raceCompletionCheckFlag{};
+    // Zero role retains the local AI timing path.
+    std::uint8_t linkRole{},remotePlayerId{},remoteDisplayDuration{};
+    bool missingRemoteFrame{};
 };
 struct RaceTimingState {
     std::array<PackedLapTime,24> times{};
@@ -49,7 +52,7 @@ struct RaceTimingEffects {
     unsigned count{};
     std::optional<HumanLapCrossing> humanLapCrossing;
 };
-// Original local-mode scheduler [0x5db34,0x5dc38), including lap crossing,
+// Original scheduler [0x5db34,0x5dc38), including lap crossing,
 // records and finish state. Graphics become ordered events. Network transport
 // is outside this API. currentPlayerId must be 0..11 (24 record slots).
 RaceTimingEffects updateRaceTiming(const RaceTimingInputs&,RaceTimingState&);

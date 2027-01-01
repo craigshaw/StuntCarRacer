@@ -13,9 +13,12 @@ inline RaceTimingInputs readInputs(const std::uint8_t* r){
     std::copy_n(r+0x1ecab,256,in.playerNames.begin());in.playerDistanceDifference=word(r,0x1bc3e);
     in.selectedTrackInDivision=r[0x1ca22];in.offTrackStateFlags=r[0x1bb9c];in.finishLineSegment=r[0x1ca1d];
     in.lapLineSegment=r[0x1ca32];in.numberOfTrackSegments=r[0x1ca1a];in.maximumLaps=r[0x1bb99];
-    in.currentPlayerId=r[0x5eb79];in.raceStartTimer=r[0x1bbdf];in.wheelMovementActive=r[0x1bb7e];in.raceCompletionCheckFlag=r[0x1bb75];return in;
+    in.currentPlayerId=r[0x5eb79];in.raceStartTimer=r[0x1bbdf];in.wheelMovementActive=r[0x1bb7e];in.raceCompletionCheckFlag=r[0x1bb75];
+    in.linkRole=r[0x57c3c];in.remotePlayerId=r[0x1ca29];in.remoteDisplayDuration=r[0x1bb76];in.missingRemoteFrame=r[0x57c3a]!=0;
+    return in;
 }
 inline void writeInputs(std::uint8_t* r,const RaceTimingInputs& in){
+    r[0x57c3c]=in.linkRole;r[0x1ca29]=in.remotePlayerId;r[0x1bb76]=in.remoteDisplayDuration;r[0x57c3a]=in.missingRemoteFrame?0x80:0;
     r[0x1bb1c]=in.segmentIndex[0];r[0x1bb1d]=in.segmentIndex[1];putWord(r,0x1bb0a,in.trackProgress[0]);putWord(r,0x1bb0c,in.trackProgress[1]);
     std::copy(in.playerNames.begin(),in.playerNames.end(),r+0x1ecab);putWord(r,0x1bc3e,in.playerDistanceDifference);
     r[0x1ca22]=in.selectedTrackInDivision;r[0x1bb9c]=in.offTrackStateFlags;r[0x1ca1d]=in.finishLineSegment;

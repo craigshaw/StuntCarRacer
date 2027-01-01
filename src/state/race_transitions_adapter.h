@@ -15,9 +15,10 @@ using timing::word;using timing::longword;using timing::putWord;using timing::pu
  X(frameBuffers,0x6a584) X(displayFrameBuffer,0x6a588) X(renderFrameBuffer,0x6a58c) X(renderFrameBufferInset,0x6a590) X(pendingDisplayFrameBuffer,0x1b812) X(savedRandomSeed,0x636b8)
 inline RaceTransitionInputs readInputs(const std::uint8_t* r){
     return {r[0x1bbdf],r[0x1bb7e],r[0x1bb9c],r[0x1bcd0],r[0x1bb9b],r[0x1bbaf],r[0x1bbcc],r[0x1bb73],r[0x1c9cf],r[0xead6+0x19]==0xb3,r[0xead6+0x45]==0xb3,
-        r[0x1ca22],r[0x1bbb5],r[0x625a6],word(r,0x23c32),longword(r,0x625a2)};
+        r[0x1ca22],r[0x1bbb5],r[0x625a6],word(r,0x23c32),longword(r,0x625a2),r[0x57c3c],r[0x1bb76],r[0x1bbe2],r[0x1bb64]};
 }
 inline void writeInputs(std::uint8_t* r,const RaceTransitionInputs& in){
+    r[0x57c3c]=in.linkRole;r[0x1bb76]=in.remoteDisplayDuration;r[0x1bbe2]=in.wreckOwner;r[0x1bb64]=in.quitOwner;
     r[0x1bbdf]=in.raceStartTimer;r[0x1bb7e]=in.wheelMovementActive;r[0x1bb9c]=in.offTrackFlags;r[0x1bcd0]=in.carHeightLow;
     r[0x1bb9b]=in.lastValidSegment;r[0x1bbaf]=in.raceComplete;r[0x1bbcc]=in.lapDisplayDuration;r[0x1bb73]=in.majorImpactCooldown;r[0x1c9cf]=in.holePosition;
     r[0xead6+0x19]=in.pausePressed?0xb3:0;r[0xead6+0x45]=in.quitPressed?0xb3:0;

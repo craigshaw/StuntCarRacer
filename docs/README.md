@@ -29,8 +29,9 @@
 
 ## Implementation plans
 
-- [Simultaneous multiplayer](components/computer-link.md) covers the proposed
-  split-screen and LAN stages. [Computer Link research](research/computer-link.md)
+- [Simultaneous multiplayer](components/computer-link.md) covers the headless
+  two-driver simulation and plans for split-screen and LAN.
+  [Computer Link research](research/computer-link.md)
   documents the original exchange, setup, competition and paired 68000 tests.
   The player still disables Computer Link.
 - [Portable player data and multiplayer saves](components/portable-player-data.md):

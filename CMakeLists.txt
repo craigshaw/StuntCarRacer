@@ -41,6 +41,7 @@ add_library(scr_simulation STATIC
   src/race/opponent_collision.cpp
   src/race/driving_effects.cpp
   src/race/race_timing.cpp
+  src/race/linked_exchange.cpp
   src/race/race_transitions.cpp
   src/race/race_restart.cpp
   src/track/track_initialization.cpp
@@ -137,6 +138,8 @@ if(WIN32)
     app/assets/native_startup.cpp
     app/assets/native_asset_initialization.cpp
     app/race/native_race_initialization.cpp
+    app/race/linked_race.cpp
+    app/input/drive_input.cpp
     app/presentation/native_menu_render.cpp
     app/presentation/native_track_preview.cpp
     app/presentation/native_palette_fade.cpp
@@ -190,7 +193,6 @@ if(WIN32)
     app/presentation/presentation_interpolation.cpp
     app/presentation/enhanced_clock.cpp
     app/presentation/ghost_bridge.cpp
-    app/input/drive_input.cpp
     app/audio/game_audio.cpp
   )
   target_include_directories(scr_game PUBLIC app)

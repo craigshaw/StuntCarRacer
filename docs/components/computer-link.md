@@ -1,7 +1,7 @@
 # Simultaneous multiplayer implementation plan
 
-**Stage 1 is complete for the documented evidence scope.** Computer Link
-remains disabled in the player. Stages 2–6 are proposals. The first playable
+**Stages 1 and 2 are complete for the documented evidence scope.** Computer Link
+remains disabled in the player. Stages 3–6 are proposals. The first playable
 goal is a three-lap Little Ramp race with two local drivers, separate cockpits,
 boost, damage, contact, recovery, results and a rematch. The same race should
 then work across two PCs on a LAN.
@@ -23,55 +23,66 @@ these boundaries.
 
 ## Stage 2 — Two human drivers, headless
 
-Build a separate linked race driver under `app/race/`. Keep typed calculations
-in `src/race/` and recovered-layout adapters in `src/state/`. A session under
-`app/session/` supplies the race configuration. Limit transport and device code
-to the host. Preserve the ordinary local route, including its RNG and timing.
+[LinkedRace](../../app/race/linked_race.h) runs one competitive exhibition
+from a fresh `startNativeGame` image and a [fixture](../../app/session/linked_fixture.h).
+No menu, device, network, account or save is involved. Supply an original
+track ID (0–7), league, both presets, remaining damage positions (0–10)
+and optional saved RNG words. The default seeds come from game startup.
+Seat 0 is role `0x80` / driver 11 and seat 1 is role `0x40` / driver 10.
+Both start with fresh time banks. No prior totals or career records carry in.
 
-1. **Define the initial conditions.** Fix the track, league, roles, driver IDs,
-   damage, original time banks, both RNG states and control presets. Give
-   each seat its own memory, mutable track and caches, clock state, pending
-   effects, controls and presentation history. Share immutable assets.
-   Add a linked entry beside [local startup](../../app/race/native_race_initialization.cpp).
-   Preserve local validation and the disabled menu until a playable path exists.
-2. **Recover the exchange as typed operations.** Extract the local progress
-   boundary in [NativeReplay](../../src/state/native_race.h). Separate
-   construction, early progress import, later field merge, footprint, contact
-   and geometry. For both cars, capture the outgoing fields before applying
-   either receive. Preserve word wrapping, signed shifts, different off-grid
-   paths and the intermediate near-road inputs. Never feed a peer's raw RAM
-   or graphics buffers into the game.
-3. **Schedule placement and ordinary steps.** Each seat records its next
-   phase. At a common exchange, one seat can be in recovery while the other
-   is driving. Consume each seat's pending five-bit mask only when it reads
-   controls. Preserve Modern accelerator release per seat. Model the
-   initial two placement frames, ordinary driving, recovery placement,
-   pause and completion explicitly. Keep 120 ms ordinary gameplay steps,
-   six 50 Hz interrupt periods per ordinary step and independent 60 Hz
-   presentation. Measure placement and fade waits separately before deciding
-   host pacing. Never enlarge the physics timestep to catch up.
-4. **Complete the native race rules.** Use the original receive gates, side
-   choice, four-particle limit, damage strip, countdown and collision latches.
-   Apply each seat's forces once at its next suspension step. Retain per-seat
-   bridge geometry at frame capture, then update that seat's road only at
-   the original bridge stage. Investigate visible divergence with both
-   approach orders and during a lift. Any optional common-road adjustment
-   needs its own rule version and tests.
-5. **Resolve one result.** Port remote clock and crossing rules alongside
-   [local timing](../../src/race/race_timing.cpp). Cover exact ties, equal
-   fastest laps, wreck, retirement, and both damage allowances. Reconcile
-   from the `0x80` perspective, then score once per fixture. Keep scoring
-   and career, PB, ghost and Hall delivery disconnected for the first exhibition.
+```cpp
+auto game = scr::runtime::startNativeGame(pack);
+scr::runtime::LinkedRace race(*game.memory, {});
+race.step({}); // First placement exchange.
+race.step({}); // Second placement exchange.
+race.step({{{1}, {2}}}); // Independent accelerator and reverse inputs.
+```
 
-**Exit checks.** Extend [computer_link_oracle](../../tests/oracle/computer_link_oracle.cpp)
-to compare native and original pairs from the same identified seeds and inputs.
-Evolve both independently. Compare sent fields, applied state, forces, RNG,
-track geometry, timer banks, transitions and result by exchange. Include the
-460-exchange recovery case, reversed controls, starts in both leagues on every
-circuit and a driven three-lap finish. Log the first differing seat, phase and
-field. Prove repeatability with both seat evaluation orders and with rendering
-disabled. Rerun baseline opponent, timing, restart, bridge and local multiplayer
-comparisons. Keep all 68000 execution test-only.
+### Exchange contract
+
+- Call `step` once per exchange. Check each seat's `phase` for the next
+  operation. Placement has two exchanges at startup and at each lift.
+  One driver can keep driving while the other is placed. Each seat owns a
+  [native simulation](../../src/state/native_race.h), mutable road and caches,
+  controls, audio and particle events, interrupt state and frame history.
+- Each input carries the five drive bits, pause and quit. Pending actions
+  survive placement until that seat reads controls. Modern gas follows the
+  held input. A driving update advances 120 ms and six separate 50 Hz wheel
+  and engine updates. Placement and fade waits are counted separately.
+  The initial pair of swaps accounts for six wait periods in total, with
+  another six pending at the fade. These are counts at the original
+  boundaries. Stage 3 must still choose the host's wall-clock fade pacing.
+- [Both cars](../../src/race/linked_exchange.h) are captured before either
+  receive. The [adapter](../../src/state/linked_exchange_adapter.h) imports
+  segment and progress first. Off-grid lookup has its own opponent update.
+  After the remaining fields arrive, each perspective computes footprint,
+  distance, contact and geometry. Suspension consumes the resulting forces
+  once. The native exchange uses typed fields with synchronous delivery.
+  Serial framing, retries and corrupt packets stay in the original-code test.
+- The optional read-only observer sees `nearRoad`, `received`, `scene` and
+  `timed` for each seat. Capture a viewport at `scene`, using the saved
+  early progress and opponent position in `frame` for near-road lines.
+  Capture mutable bridge geometry there too. Effects and bridge animation
+  run afterwards. The observer can be omitted entirely.
+- Pause arms for one pass. Once paused, `step` returns false until `resume`.
+  Send retirement through the input so the original wheel and off-road
+  gates apply. The exhibition uses role `0x80` as the exit authority.
+  `result()` publishes a single reconciled result, including both perspectives'
+  outcome bits, points, damage, times and record fields. The seat images
+  retain their individual exit states before result transfer. Further steps
+  return false. Construct a new race from the unchanged game for a rematch.
+  No points or records are persisted.
+
+### Verification
+
+[Native-only tests](../../tests/integration/native_linked_race_tests.cpp)
+compare both seat orders with and without an observer, exercise input
+latches and run a three-lap finish and a Draw Bridge lift and wreck.
+The [paired original comparison](../research/computer-link.md#reproduce-the-original-code-checks)
+also covers both leagues on all eight circuits, two independent recovery
+scripts, pause, collision forces, scoring and controlled boundary cases.
+The player still offers the existing local routes only.
 
 ## Stage 3 — Local split-screen
 

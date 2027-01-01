@@ -98,6 +98,11 @@ void pair(OpponentDrivingState& s,unsigned source,unsigned destination,std::uint
 }
 void bounds(OpponentDrivingState& s,unsigned index){s.interpolationScratch=interpolateTrackCoordinate({s.controls[0],s.controls[1],s.controls[2],s.controls[3],std::uint8_t(s.adjustedDistance),s.blend});const auto value=s.interpolationScratch;const auto shifted=(value>>3)|((value&0x80000000u)?0xe0000000u:0u);s.bounds[index]=std::uint16_t(shifted);s.scratch1=std::uint8_t(value>>24);s.scratch2=std::uint8_t(value>>16);s.progress.scratch3=std::uint8_t(value>>8);s.progress.scratch4=std::uint8_t(value);}
 }
+void locateLinkedOpponent(const OpponentDrivingData& d,OpponentDrivingState& s){
+    if(s.segment>=d.track.track.segmentCount)throw std::out_of_range("Linked segment outside track");
+    (void)behind(d,s,255);
+}
+void buildOpponentFootprint(OpponentDrivingState& s){footprint(s);}
 void updateOpponentLogic(const OpponentDrivingData& d,const OpponentDrivingInputs& in,OpponentDrivingState& s){
     if(!in.raceStartComplete||in.crashRecovery)return;validate(d,in,s);s.progress.segment=loadTrackSegmentConfiguration(d.track.track,s.segment);wheels(d,in,s);ai(d,in,s);target(in,s);avoidance(d,s);acceleration(s);
     s.progress.scratch3=s.progress.segment.alternateOrientation;

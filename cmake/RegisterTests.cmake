@@ -62,6 +62,13 @@ scr_test(frame_timing_tests "native;unit;timing" "")
 scr_test(software_renderer_tests "native;assets" "${SCR_TEST_PAYLOAD}" "${SCR_TEST_PAYLOAD}")
 
 if(WIN32)
+  set(linked_inputs "${PROJECT_SOURCE_DIR}/tests/replays/link/little-ramp.csv")
+  set(linked_alternate "")
+  if(EXISTS "${SCR_TEST_ALTERNATE_ASSET_PACK}")
+    set(linked_alternate "${SCR_TEST_ALTERNATE_ASSET_PACK}")
+  endif()
+  scr_test(native_linked_race_tests "native;assets" "${SCR_TEST_ASSET_PACK}"
+    "${SCR_TEST_ASSET_PACK}" "${linked_inputs}" ${linked_alternate})
   scr_test(little_ramp_draft_tests "native;assets;timing" "${SCR_TEST_ASSET_PACK}"
     "${SCR_TEST_ASSET_PACK}" "${PROJECT_SOURCE_DIR}/tools/replay/tracks/little-ramp-raised.txt"
     "${PROJECT_SOURCE_DIR}/tests/replays/laps/little-ramp-raised.csv" "${test_output}/little_ramp_draft_tests")
@@ -148,7 +155,8 @@ if(SCR_BUILD_ORACLE)
     scr_test(${target} "oracle;assets" "${SCR_TEST_PAYLOAD}" "${SCR_TEST_PAYLOAD}")
   endforeach()
   if(WIN32)
-    scr_test(computer_link_oracle "oracle;assets" "${SCR_TEST_PAYLOAD}" "${SCR_TEST_PAYLOAD}")
+    scr_test(computer_link_oracle "oracle;assets" "${SCR_TEST_PAYLOAD}"
+      "${SCR_TEST_PAYLOAD}" "${linked_inputs}" "${PROJECT_SOURCE_DIR}/tests/replays/link/wreck.csv")
     foreach(stage native_opening_flow native_player_name native_opening_render
         native_hall_of_fame native_hall_records native_save_state native_save_menu
         native_multiplayer_state native_multiplayer_render native_opponent_race

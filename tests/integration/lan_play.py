@@ -164,6 +164,12 @@ def run(args, case):
                 key(hwnd, 13)
             both("P Pause")
             if case == "clean":
+                both("Smoothing on")
+                key(p1, ord("F"))
+                check("Smoothing off" in title(p1) and "Smoothing on" in title(p2),
+                      "Host smoothing did not stay local")
+                key(p1, ord("F"))
+                both("Smoothing on")
                 check(user.PostMessageW(p1, 8, 0, 0), "Focus loss failed")
                 both("Paused")
                 key(p2, ord("P"))
@@ -224,6 +230,9 @@ def run(args, case):
             logs = [child.stdout.read().splitlines() for child in (host, guest)]
             results = [[line for line in log if line.startswith("result ")] for log in logs]
             check(results[0] == results[1] and len(results[0]) == (2 if success else 0), f"Results {logs}")
+            if not success:
+                check(all(any(line.startswith("partial ") and "refresh_ms" in line for line in log) for log in logs),
+                      f"Missing interrupted-race timings {logs}")
             if success:
                 check(results[0][0].endswith("3 0") and results[0][1].endswith("0 3"), f"Score {logs}")
                 for log in logs:
@@ -231,6 +240,8 @@ def run(args, case):
                     check((int(timing[7]) > 0) == (case == "stall"), f"Incorrect stalls {log}")
                     check((int(timing[5]) > 0) == (case in ("late", "stall")), f"Incorrect missed ticks {log}")
                     check(int(timing[12]) > 0 and int(timing[16]) > 0, f"Missing timing {log}")
+                    check(timing[19] == "refresh_ms" and int(timing[20]) > 0 and timing[23] == "over_25ms",
+                          f"Missing presentation cadence {log}")
             if case == "drift":
                 check(all(any("exchange 6 (P1 memory)" in line for line in log) for log in logs), str(logs))
             if case == "timeout":

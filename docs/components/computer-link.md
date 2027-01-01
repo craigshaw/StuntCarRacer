@@ -426,7 +426,7 @@ during a race pauses the one losing focus.
 | XInput | Steer with the left stick or D-pad. Use up/down for Original or RT/LT for Modern. Boost with A or RB. |
 | P or Start | Toggle your pause. Both cars wait until both players release their pauses. Focus or controller loss sets your pause. |
 | R or controller Back | Request retirement under the normal race rules. |
-| F or M | Toggle local smoothing or mute local audio. |
+| F or M | Toggle local smoothing or mute local audio. The title shows the current smoothing setting. |
 | Enter on results | Vote for a rematch or withdraw your vote. |
 | Host Backspace on results | Return both players to track and league selection. |
 | Esc | Leave the session. An unfinished race gets no score. |
@@ -514,6 +514,12 @@ The trial uses TCP 28600. Keep both windows focused.
    by that poll. Both end at the first completed window paint using the
    confirmed frame pair. Smoothing can add a tick before the full effect
    is visible. The two PCs do not need synchronized clocks.
+
+The trial uses the player's offscreen buffer and targets 60 Hz independently
+of network updates. `refresh_ms` gives the count, mean and maximum interval
+between local presentation ticks. `over_25ms` counts intervals longer than
+25 ms. These measure window scheduling, not physical monitor refresh. Leaving
+or disconnecting during play logs `partial` timing data without a result.
 
 #### Release criteria
 

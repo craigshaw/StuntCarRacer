@@ -4,6 +4,7 @@
 #include "lan_setup_window.h"
 #include "platform/windows/audio_output.h"
 #include "platform/windows/drive_input.h"
+#include "platform/windows/game_display.h"
 #include "session/lan_race.h"
 #include <algorithm>
 #include <iostream>
@@ -34,6 +35,30 @@ enum class Pause {running,local,remote,recovery};
 using Time=LanPacing::Time;
 using Clock=LanPacing::Clock;
 struct Cancelled {};
+// Use the player's presentation cadence. A 16 ms WM_TIMER can slip to
+// two scheduler ticks. Never catch up a late paint with a burst of frames.
+struct PresentationClock {
+    HANDLE timer=CreateWaitableTimerExW(nullptr,nullptr,CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                                        TIMER_MODIFY_STATE|SYNCHRONIZE);
+    Time next=Clock::now();
+    PresentationClock(){
+        if(!timer)timer=CreateWaitableTimerW(nullptr,FALSE,nullptr);
+        if(!timer)throw std::runtime_error("Cannot create LAN presentation timer");
+    }
+    PresentationClock(const PresentationClock&)=delete;
+    PresentationClock& operator=(const PresentationClock&)=delete;
+    ~PresentationClock(){CloseHandle(timer);}
+    void arm(){
+        const auto period=std::chrono::duration_cast<Clock::duration>(1s)/60;
+        const auto now=Clock::now();
+        next+=period;
+        if(next<=now)next=now+period;
+        LARGE_INTEGER due{};
+        due.QuadPart=-std::max<LONGLONG>(1,std::chrono::duration_cast<std::chrono::nanoseconds>(next-now).count()/100);
+        if(!SetWaitableTimer(timer,&due,0,nullptr,nullptr,FALSE))
+            throw std::runtime_error("Cannot arm LAN presentation timer");
+    }
+};
 struct View {
     LanSetup setup;
     std::shared_ptr<LanRace> race;
@@ -57,12 +82,16 @@ struct Window {
     const unsigned seat;
     View displayed;
     std::vector<std::uint32_t> pixels;
+    WindowsGameDisplay display;
+    WindowsBackBuffer buffer;
+    HMONITOR monitor{};
+    std::exception_ptr displayError;
     WindowsDriveInput devices;
     std::array<bool,256> keys{};
     DrivePad pad{};
     bool smooth{true},ended{};
     LanFrameTimes drawn;
-    Time lastPaint{};
+    Time lastPaint{},lastTick{};
 
     // Only the worker touches the socket, audio device and operation clock.
     std::unique_ptr<WindowsAudioOutput> audio;
@@ -78,6 +107,8 @@ struct Window {
     DriveInputLatch drive;
     Time changed{};
     Samples paints,edges;
+    Samples cadence;
+    unsigned lateFrames{};
     Command pending{};
     LanVote vote{};
     std::uint32_t revision{};
@@ -91,6 +122,17 @@ struct Window {
         changed={};
         retire=false;
     }
+    void paint(HWND hwnd,HDC target){
+        RECT client{};
+        GetClientRect(hwnd,&client);
+        if(client.right<=0||client.bottom<=0||!target)return;
+        NativeDisplayPreferences prefs;
+        prefs.scaling=NativeScaling::Fit;
+        // Only the completed, scaled 4:3 image reaches the window DC.
+        buffer.paint(target,client.right,client.bottom,[&](HDC dc){
+            display.paint(dc,client.right,client.bottom,pixels,prefs);
+        });
+    }
     void painted(){
         if(!displayed.race||drawn.sampled<=lastPaint)return;
         lastPaint=drawn.sampled;
@@ -100,8 +142,10 @@ struct Window {
         paints.record(drawn.sampled,now);
         if(drawn.changed!=Time{})edges.record(drawn.changed,now);
     }
-    bool draw(){
-        return displayed.race->draw(pixels,smooth,NativeView::Original,-1,&drawn);
+    void draw(){
+        // If the next state is awaiting confirmation, present the same
+        // complete pixels and timestamp again on this refresh.
+        displayed.race->draw(pixels,smooth,NativeView::Original,-1,&drawn);
     }
     void update(HWND hwnd){
         if(ended)return;
@@ -110,7 +154,7 @@ struct Window {
             std::lock_guard<std::mutex> lock(mutex);
             displayed=latest;
         }
-        if(previous!=displayed.race){keys.fill(false);pad={};drawn={};}
+        if(previous!=displayed.race){keys.fill(false);pad={};drawn={};lastTick={};}
         std::wstring title=seat?L"Computer Link - P2 Guest":L"Computer Link - P1 Host";
         if(displayed.waiting){
             title+=L"   |   Waiting for connection - Esc to leave";
@@ -119,7 +163,11 @@ struct Window {
             if(displayed.pause==Pause::recovery)title+=L"   |   Link paused - P to resume";
             else if(displayed.pause==Pause::local)title+=L"   |   Paused - P to release your pause";
             else if(displayed.pause==Pause::remote)title+=L"   |   Paused - waiting for the other driver";
-            else title+=L"   |   P Pause   R Retire   F Smoothing   M Audio";
+            else{
+                title+=L"   |   P Pause   R Retire   F Smoothing ";
+                title+=smooth?L"on":L"off";
+                title+=L"   M Audio";
+            }
             draw();
         }else if(displayed.results){
             packNativeMenuPixels(displayed.results->image(*game.memory,displayed.setup,seat),pixels);
@@ -150,7 +198,7 @@ struct Window {
         drive.sample(mask);
     }
     void tick(HWND hwnd){
-        if(ended||!displayed.race||displayed.waiting)return;
+        if(ended||!displayed.race||displayed.waiting){lastTick={};return;}
         const auto polled=devices.poll();
         pad=polled.pad;
         if(polled.disconnected||polled.pausePressed||polled.resetPressed){
@@ -161,7 +209,19 @@ struct Window {
             if(polled.resetPressed&&!hold&&displayed.pause==Pause::running)retire=true;
         }
         sample();
-        if(displayed.pause==Pause::running&&draw())InvalidateRect(hwnd,nullptr,FALSE);
+        if(displayed.pause!=Pause::running||IsIconic(hwnd)){lastTick={};return;}
+        const auto now=Clock::now();
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            if(lastTick!=Time{}&&latest.race==displayed.race){
+                cadence.record(lastTick,now);
+                if(now-lastTick>25ms)++lateFrames;
+            }
+        }
+        lastTick=now;
+        draw();
+        InvalidateRect(hwnd,nullptr,FALSE);
+        UpdateWindow(hwnd);
     }
     void press(WPARAM code,bool down){
         if(ended||displayed.waiting)return;
@@ -206,7 +266,7 @@ struct Window {
                 hold=false;
                 clearInput();
                 pending=Command::idle;vote=LanVote::idle;
-                if(race){paints={};edges={};}
+                if(race){paints={};edges={};cadence={};lateFrames=0;}
             }
             if(pause==Pause::recovery){hold=true;clearInput();}
             latest={session.setup(),std::move(race),session.results(),pause};
@@ -221,16 +281,34 @@ struct Window {
         LanPacing pace{Clock::now()+LanPacing::tick};
         pace.pending=Clock::now()-started>=LanPacing::stall;
         audio=std::make_unique<WindowsAudioOutput>(race->audioSeed());
-        const auto preset=session.confirmedFixture().drivers[seat].preset;
         {
             std::lock_guard<std::mutex> lock(mutex);
             audio->setMuted(muted);
         }
         audio->setPlaying(!pace.pending);
         publish(hwnd,session,race);
-        auto pause=Pause::running;
         unsigned stalls=0;
         Samples exchanges;
+        const auto rev=session.setup().revision();
+        try{
+            driveRace(hwnd,session,race,pace,stalls,exchanges);
+        }catch(...){
+            reportTiming(rev,false,pace,stalls,exchanges);
+            throw;
+        }
+        audio.reset();
+        reportTiming(rev,bool(session.results()),pace,stalls,exchanges);
+        if(!session.results())return;
+        const auto& score=session.results()->score;
+        std::cout<<"result "<<rev<<" "<<race->race().exchanges()<<" "
+                 <<unsigned(score.winnerId)<<" "<<unsigned(score.fastestId)<<" "
+                 <<score.points[0]<<" "<<score.points[1]<<std::endl;
+        publish(hwnd,session);
+    }
+    void driveRace(HWND hwnd,LanSession& session,const std::shared_ptr<LanRace>& race,
+                   LanPacing& pace,unsigned& stalls,Samples& exchanges){
+        const auto preset=session.confirmedFixture().drivers[seat].preset;
+        auto pause=Pause::running;
         while(!session.results()){
             std::this_thread::sleep_until(pace.due);
             LanDrive input;
@@ -238,7 +316,7 @@ struct Window {
             bool silence;
             {
                 std::lock_guard<std::mutex> lock(mutex);
-                if(closing)return;
+                if(closing)break;
                 started=Clock::now();
                 times={started,changed};
                 changed={};
@@ -269,22 +347,20 @@ struct Window {
                 publish(hwnd,session,race,pause);
             }
         }
-        audio.reset();
-        const auto& score=session.results()->score;
-        const auto rev=session.setup().revision();
-        Samples frames,changes;
+    }
+    void reportTiming(unsigned rev,bool complete,const LanPacing& pace,unsigned stalls,const Samples& exchanges){
+        Samples frames,changes,intervals;
+        unsigned late;
         {
             std::lock_guard<std::mutex> lock(mutex);
-            frames=paints;changes=edges;
+            frames=paints;changes=edges;intervals=cadence;late=lateFrames;
         }
-        std::cout<<"timing "<<rev<<" steps "<<exchanges.count<<" missed "<<pace.missed<<" stalls "<<stalls
+        std::cout<<(complete?"timing ":"partial ")<<rev<<" steps "<<exchanges.count<<" missed "<<pace.missed<<" stalls "<<stalls
                  <<" exchange_ms "<<exchanges.mean()<<" "<<exchanges.maximum
                  <<" paint_ms "<<frames.count<<" "<<frames.mean()<<" "<<frames.maximum
-                 <<" input_ms "<<changes.count<<" "<<changes.mean()<<" "<<changes.maximum<<std::endl;
-        std::cout<<"result "<<rev<<" "<<race->race().exchanges()<<" "
-                 <<unsigned(score.winnerId)<<" "<<unsigned(score.fastestId)<<" "
-                 <<score.points[0]<<" "<<score.points[1]<<std::endl;
-        publish(hwnd,session);
+                 <<" input_ms "<<changes.count<<" "<<changes.mean()<<" "<<changes.maximum
+                 <<" refresh_ms "<<intervals.count<<" "<<intervals.mean()<<" "<<intervals.maximum
+                 <<" over_25ms "<<late<<std::endl;
     }
     void run(HWND hwnd,LanSession& session){
         std::string message;
@@ -349,7 +425,10 @@ LRESULT CALLBACK procedure(HWND hwnd,UINT message,WPARAM w,LPARAM l){
     case WM_KEYDOWN:
         if(l&(1L<<30))return 0; // Require release before a new Ready press.
         if(w==VK_ESCAPE||(ui->ended&&w==VK_RETURN))PostMessageW(hwnd,WM_CLOSE,0,0);
-        else ui->press(w,true);
+        else{
+            ui->press(w,true);
+            if(w=='F'&&ui->displayed.race)ui->update(hwnd);
+        }
         return 0;
     case WM_KEYUP:ui->press(w,false);return 0;
     case WM_KILLFOCUS:
@@ -359,18 +438,21 @@ LRESULT CALLBACK procedure(HWND hwnd,UINT message,WPARAM w,LPARAM l){
             ui->hold=true;ui->clearInput();
         }
         return 0;
-    case WM_TIMER:ui->tick(hwnd);return 0;
+    case WM_ERASEBKGND:return 1;
+    case WM_MOVE:{
+        const auto monitor=MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST);
+        if(monitor!=ui->monitor){ui->monitor=monitor;ui->buffer.reset();}
+        return 0;
+    }
+    case WM_DISPLAYCHANGE:ui->buffer.reset();InvalidateRect(hwnd,nullptr,FALSE);return 0;
     case refresh:ui->update(hwnd);return 0;
     case WM_PAINT:{
         PAINTSTRUCT paint{};
         const auto dc=BeginPaint(hwnd,&paint);
-        RECT client{};
-        GetClientRect(hwnd,&client);
-        BITMAPINFO info{};
-        info.bmiHeader={sizeof(BITMAPINFOHEADER),320,-200,1,32,BI_RGB};
-        StretchDIBits(dc,0,0,client.right,client.bottom,0,0,320,200,ui->pixels.data(),&info,DIB_RGB_COLORS,SRCCOPY);
+        try{ui->paint(hwnd,dc);}
+        catch(...){ui->displayError=std::current_exception();PostMessageW(hwnd,WM_CLOSE,0,0);}
         EndPaint(hwnd,&paint);
-        if(!ui->ended)ui->painted();
+        if(!ui->ended&&!ui->displayError)ui->painted();
         return 0;
     }
     case finished:ui->finish(hwnd);return 0;
@@ -386,6 +468,7 @@ void reportLanSetup(const LanSession& session){
              <<fixture.superLeague<<" "<<session.setup().name(0)<<" / "<<session.setup().name(1)<<std::endl;
 }
 void runLanSetupWindow(LanSession& session,const NativeStartupData& game){
+    PresentationClock clock;
     Window ui(game,session);
     WNDCLASSW wc{};
     wc.lpfnWndProc=procedure;
@@ -400,19 +483,32 @@ void runLanSetupWindow(LanSession& session,const NativeStartupData& game){
     const auto hwnd=CreateWindowW(wc.lpszClassName,title,style,CW_USEDEFAULT,CW_USEDEFAULT,
         area.right-area.left,area.bottom-area.top,nullptr,nullptr,wc.hInstance,&ui);
     if(!hwnd)throw std::runtime_error("Could not create LAN setup window");
-    if(!SetTimer(hwnd,1,16,nullptr))throw std::runtime_error("Could not start LAN presentation clock");
     ShowWindow(hwnd,SW_SHOW);
     std::thread worker(&Window::run,&ui,hwnd,std::ref(session));
-    MSG message{};
-    while(GetMessageW(&message,nullptr,0,0)>0){
-        TranslateMessage(&message);
-        DispatchMessageW(&message);
-    }
+    try{
+        clock.arm();
+        bool done=false;
+        while(!done){
+            const auto wake=MsgWaitForMultipleObjectsEx(1,&clock.timer,INFINITE,QS_ALLINPUT,MWMO_INPUTAVAILABLE);
+            if(wake==WAIT_FAILED)throw std::runtime_error("LAN presentation wait failed");
+            MSG message{};
+            while(PeekMessageW(&message,nullptr,0,0,PM_REMOVE)){
+                if(message.message==WM_QUIT){done=true;break;}
+                TranslateMessage(&message);
+                DispatchMessageW(&message);
+            }
+            if(!done&&wake==WAIT_OBJECT_0){
+                ui.tick(hwnd);
+                clock.arm();
+            }
+        }
+    }catch(...){ui.displayError=std::current_exception();}
     {
         std::lock_guard<std::mutex> lock(ui.mutex);
         ui.closing=true;
     }
     worker.join();
+    if(ui.displayError)std::rethrow_exception(ui.displayError);
     if(ui.error)std::rethrow_exception(ui.error);
 }
 } // namespace scr::runtime

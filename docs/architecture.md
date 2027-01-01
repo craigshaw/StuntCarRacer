@@ -125,6 +125,11 @@ checks both cars after each step before publishing the local view. A rematch
 reuses the connection and starts a fresh race after both players vote.
 The [network playability checks](components/computer-link.md#stage-45--network-playability)
 cover delay, shared recovery pauses, aborted races and diagnostic checksums.
-The installed player does not start a listener or connect to a peer.
+[LanPlayer](../app/session/lan_player.cpp) owns a private startup image for
+the exhibition. Only Start Hosting opens a listener. Join Game searches
+on the selected interface and requires an explicit choice before connecting.
+The window consumes confirmed state, local sound and menus without waiting
+for peer input. The worker continues pause polls while the Game menu is open.
+No LAN session enters the career or turn-based save paths.
 Use [verification by change](development.md#choose-verification-by-change) before
 altering either boundary.

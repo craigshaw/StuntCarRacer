@@ -204,9 +204,9 @@ uses its original message without the separate division-winner award image.
 
 Choose **Multiplayer** on the opening screen, then choose how to play.
 **Turn Based** opens your saved championships. **Split Screen** lets two
-people drive at the same time. Computer Link - LAN and the Championship
-option under Split Screen are greyed out until those features are available.
-Esc or controller B goes back one menu at a time.
+people drive on one PC. **Computer Link - LAN** connects two PCs. Both
+simultaneous modes offer Single Race. Championship is still greyed out.
+Use Esc or controller B to go back.
 
 ### Split Screen
 
@@ -235,6 +235,41 @@ that driver when the original rules allow it.
 The result screen offers a rematch, setup or a return to Multiplayer. Both
 drivers join again for a rematch. Races use original Computer Link timing and
 scoring. They do not write championship saves, Hall records or ghosts.
+
+### Computer Link - LAN
+
+On both PCs, start the same version of the game with each PC's own imported
+assets. Choose **Multiplayer → Computer Link - LAN**. Use a trusted local
+network. Computer Link has no authentication or encryption.
+
+1. Check the local IP shown on each PC. With **Host Game** or **Join Game**
+   selected, use Left and Right to switch networks. **This PC** is only for
+   two installations on the same computer. Optionally select **Driver** and
+   type a name. Auto uses Player 1 for the host and Player 2 for the guest.
+2. P1 chooses **Host Game → Start Hosting**. The game waits up to two minutes.
+   Switch **Advertise** off first to allow direct joins only.
+3. P2 chooses **Join Game**. After a two-second search, choose the host by
+   its IP. Left and Right cycle through multiple games. If the game is missing,
+   choose **Enter IP Address**, type the host's IPv4 address and press Enter.
+   Hosting uses TCP port 28600. Optional discovery uses UDP port 28601.
+4. The host chooses **Single Race**, selects track and league with the arrow
+   keys or D-pad, then presses Enter or A to review. Each driver uses C or X
+   to toggle their own control preset. The game uses that PC's saved bindings.
+   The host can go back with Backspace or Y. Edits clear both Ready votes.
+5. Both press Enter or A to get ready. Press again to withdraw while waiting.
+   Esc or B leaves the connection during setup.
+
+Each driver sees their own cockpit and hears their own engine. Esc, P or
+Start opens the Game menu and pauses both cars. Losing focus or disconnecting
+a controller also pauses the race. If a network stall pauses both games,
+both drivers must resume. **Leave Race** or a broken link ends an unfinished
+race without scoring it. To retire and concede under the race rules, press
+controller Back/View or R if R is free in your driving bindings.
+
+On the results screen press Enter or A to vote for a rematch or withdraw
+your vote. Both votes start another race on the same settings. The host
+can change setup with Backspace or Y. Esc or B leaves. Like Split Screen,
+these races leave championship saves, Hall records and ghosts untouched.
 
 ### Turn-based championships
 

@@ -2,6 +2,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#include <iphlpapi.h>
 #include "platform/windows/lan_socket.h"
 #include <algorithm>
 #include <array>
@@ -81,6 +82,39 @@ LanSocket::LanSocket(std::uintptr_t handle):socket_(handle){
     }
 }
 LanSocket::~LanSocket(){closesocket(socket_);}
+std::vector<std::string> LanSocket::localAddresses(){
+    // Prefer an active interface with a gateway, then a direct cable.
+    // Loopback stays available for two installations on a single machine.
+    std::vector<std::pair<unsigned,std::string>> addresses;
+    ULONG bytes=15000;
+    for(unsigned attempt=0;attempt<3;++attempt){
+        std::vector<std::uint8_t> storage(bytes);
+        auto* first=reinterpret_cast<IP_ADAPTER_ADDRESSES*>(storage.data());
+        const auto status=GetAdaptersAddresses(AF_INET,GAA_FLAG_INCLUDE_GATEWAYS|GAA_FLAG_SKIP_DNS_SERVER|
+            GAA_FLAG_SKIP_ANYCAST|GAA_FLAG_SKIP_MULTICAST,nullptr,first,&bytes);
+        if(status==ERROR_BUFFER_OVERFLOW)continue;
+        if(status!=NO_ERROR)break;
+        for(auto* adapter=first;adapter;adapter=adapter->Next){
+            if(adapter->OperStatus!=IfOperStatusUp||adapter->IfType==IF_TYPE_SOFTWARE_LOOPBACK||
+               adapter->IfType==IF_TYPE_TUNNEL)continue;
+            for(auto* entry=adapter->FirstUnicastAddress;entry;entry=entry->Next){
+                if(!entry->Address.lpSockaddr||entry->Address.lpSockaddr->sa_family!=AF_INET||
+                   entry->DadState!=IpDadStatePreferred)continue;
+                auto ip=reinterpret_cast<const sockaddr_in*>(entry->Address.lpSockaddr)->sin_addr;
+                char text[INET_ADDRSTRLEN]{};
+                if(!ip.s_addr||loopback(ip)||!InetNtopA(AF_INET,&ip,text,sizeof(text)))continue;
+                const unsigned priority=adapter->FirstGatewayAddress?0:0x80000000u;
+                addresses.emplace_back(priority|adapter->Ipv4Metric,text);
+            }
+        }
+        break;
+    }
+    std::sort(addresses.begin(),addresses.end());
+    std::vector<std::string> result;
+    for(const auto& address:addresses)result.push_back(address.second);
+    result.emplace_back("127.0.0.1");
+    return result;
+}
 LanSocket::Ptr LanSocket::listen(const std::string& address,std::uint16_t port){
     const auto local=endpoint(address,port);
     Ptr listener(new LanSocket(socket(AF_INET,SOCK_STREAM,IPPROTO_TCP)));
@@ -95,9 +129,11 @@ std::uint16_t LanSocket::port()const{
     if(getsockname(socket_,reinterpret_cast<sockaddr*>(&local),&size))failed("Reading host address");
     return ntohs(local.sin_port);
 }
-LanSocket::Ptr LanSocket::accept(Deadline deadline)const{
-    ready(socket_,false,deadline,onWait_);
+LanSocket::Ptr LanSocket::accept(Deadline deadline,std::function<void()> onWait)const{
+    if(onWait)ready(socket_,false,deadline,[&]{onWait();if(onWait_)onWait_();});
+    else ready(socket_,false,deadline,onWait_);
     Ptr peer(new LanSocket(::accept(socket_,nullptr,nullptr)));
+    peer->onWait(std::move(onWait));
     option(peer->socket_,IPPROTO_TCP,TCP_NODELAY);
     return peer;
 }
@@ -127,7 +163,7 @@ void LanSocket::advertise(std::uint32_t protocol){
                reinterpret_cast<const sockaddr*>(&destination),sizeof(destination));
     };
 }
-LanSocket::Hosts LanSocket::find(const std::string& address,std::uint32_t protocol,Deadline deadline){
+LanSocket::Hosts LanSocket::find(const std::string& address,std::uint32_t protocol,Deadline deadline,const std::function<void()>& onWait){
     auto local=endpoint(address,discoveryPort);
     const auto adapter=local.sin_addr;
     LanSocket receiver(socket(AF_INET,SOCK_DGRAM,IPPROTO_UDP));
@@ -144,6 +180,7 @@ LanSocket::Hosts LanSocket::find(const std::string& address,std::uint32_t protoc
     Hosts hosts;
     const auto expected=beacon(protocol,0);
     while(hosts.size()<32&&std::chrono::steady_clock::now()<deadline){
+        if(onWait)onWait();
         sockaddr_in from{};
         int size=sizeof(from);
         Beacon data{};
@@ -163,14 +200,15 @@ LanSocket::Hosts LanSocket::find(const std::string& address,std::uint32_t protoc
     }
     return hosts;
 }
-LanSocket::Ptr LanSocket::connect(const std::string& address,std::uint16_t port,Deadline deadline){
+LanSocket::Ptr LanSocket::connect(const std::string& address,std::uint16_t port,Deadline deadline,std::function<void()> onWait){
     if(!port)throw std::invalid_argument("Expected a nonzero host port");
     const auto remote=endpoint(address,port);
     Ptr peer(new LanSocket(socket(AF_INET,SOCK_STREAM,IPPROTO_TCP)));
     if(::connect(peer->socket_,reinterpret_cast<const sockaddr*>(&remote),sizeof(remote))){
         if(WSAGetLastError()!=WSAEWOULDBLOCK)failed("Connecting to host");
-        ready(peer->socket_,true,deadline);
+        ready(peer->socket_,true,deadline,onWait);
     }
+    peer->onWait(std::move(onWait));
     option(peer->socket_,IPPROTO_TCP,TCP_NODELAY);
     return peer;
 }

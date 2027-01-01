@@ -31,7 +31,9 @@ existing failure handling. The Hall and simulation/RNG isolation from
 Native multiplayer autosave/Resume retain complete competition state. New Game
 selects every division and Normal/Super League independently of careers/access
 files, using the original two-track championships, scoring and turn rules.
-Single-player progression remains unchanged; Computer Link stays deferred.
+Single-player progression remains unchanged. Computer Link was deferred
+from this storage decision. Its [Single Race mode](../components/computer-link.md#stage-46--player-integration)
+has no persistent competition state.
 
 [The implementation plan](../components/portable-player-data.md) records the completed
 implementation and acceptance for the simplified design.

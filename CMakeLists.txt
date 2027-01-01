@@ -171,9 +171,9 @@ if(WIN32)
   target_link_libraries(scr_runtime PUBLIC scr_render scr_audio scr_state scr_records bcrypt)
   target_compile_features(scr_runtime PUBLIC cxx_std_17)
   include(cmake/AssetSources.cmake)
-  add_library(scr_lan STATIC EXCLUDE_FROM_ALL app/session/lan_session.cpp app/session/lan_setup.cpp app/session/lan_race.cpp
+  add_library(scr_lan STATIC app/session/lan_session.cpp app/session/lan_setup.cpp
     app/platform/windows/lan_socket.cpp)
-  target_link_libraries(scr_lan PUBLIC scr_game PRIVATE ws2_32 bcrypt)
+  target_link_libraries(scr_lan PUBLIC scr_runtime PRIVATE ws2_32 bcrypt iphlpapi)
   target_compile_features(scr_lan PUBLIC cxx_std_17)
   if(MSVC)
     target_compile_options(scr_lan PRIVATE /W4 /WX /utf-8 /permissive-)
@@ -188,6 +188,8 @@ if(WIN32)
     app/session/native_multiplayer_checkpoint_session.cpp
     app/session/native_multiplayer_session.cpp
     app/session/split_screen_session.cpp
+    app/session/lan_race.cpp
+    app/session/lan_player.cpp
     app/persistence/native_career_store.cpp
     app/persistence/saved_game_folders.cpp
     app/persistence/native_multiplayer_store.cpp
@@ -208,7 +210,7 @@ if(WIN32)
     app/audio/game_audio.cpp
   )
   target_include_directories(scr_game PUBLIC app)
-  target_link_libraries(scr_game PUBLIC scr_runtime scr_hall_storage scr_player_data)
+  target_link_libraries(scr_game PUBLIC scr_runtime scr_hall_storage scr_player_data scr_lan)
   target_compile_features(scr_game PUBLIC cxx_std_17)
   add_library(scr_host_ui STATIC
     app/launcher/native_display_settings.cpp

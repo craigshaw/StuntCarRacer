@@ -26,7 +26,9 @@ Based owns the named-game selector, and [Split Screen](computer-link.md#stage-3-
 starts a private exhibition from the shared Single Race setup. Leave Race
 discards it and returns both players to setup. Selecting a mode or starting a
 split race must preserve the retained championship, backups and last-used
-folder. Computer Link remains disabled under Multiplayer pending LAN support.
+folder. [Computer Link](computer-link.md#stage-46--player-integration) uses
+its own exhibition session and leaves the same data untouched. Leave Race
+closes the connection without a result.
 
 Restart Practice reloads the live scene from the session's prepared race-entry
 state. Each attempt starts a fresh clock and recording run, rebinds the current

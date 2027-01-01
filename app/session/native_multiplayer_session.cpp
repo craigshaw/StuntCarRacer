@@ -37,6 +37,7 @@ NativeMenuRenderState NativeGameSession::multiplayerMenuState()const{
     NativeMenuRenderState state;state.selected=multiplayerPanel_==MultiplayerPanel::List?multiplayerListChoice_%3:multiplayerChoice_;state.division=(*data_.memory)[0x1c9ce];
     switch(multiplayerPanel_){
     case MultiplayerPanel::Menu:return multiplayerMenu_.state();
+    case MultiplayerPanel::Lan:return lan_->menuState();
     case MultiplayerPanel::Select:state.count=unsigned(multiplayerActions_.size()-1);break;
     case MultiplayerPanel::Split:return split_->menuState();
     case MultiplayerPanel::Configuration:state.count=3;break;
@@ -50,6 +51,7 @@ NativeMenuImage NativeGameSession::multiplayerImage()const{
     std::string heading="Turn Based",detail;std::vector<std::string> rows;unsigned selected=multiplayerChoice_;
     switch(multiplayerPanel_){
     case MultiplayerPanel::Menu:return multiplayerMenu_.image(*data_.memory);
+    case MultiplayerPanel::Lan:return lan_->image(*data_.memory);
     case MultiplayerPanel::Split:return split_->image(*data_.memory);
     case MultiplayerPanel::Select:
         for(auto action:multiplayerActions_)rows.push_back(action==HomeAction::Continue?"Continue":action==HomeAction::NewCareer?"New Game":"Browse Saved Games");
@@ -136,6 +138,16 @@ void NativeGameSession::observeMultiplayerState(NativeMenuPage previous){
 bool NativeGameSession::updateMultiplayer(double elapsed,const NativeGameInput& held,NativeGameUpdate& result){
     if(!multiplayerStore_||careerPanel_!=CareerPanel::None)return false;
     const auto pulse=multiplayerClock_.sample(held.menu,elapsed);
+    if(multiplayerPanel_==MultiplayerPanel::Lan){
+        const auto page=lan_->page();
+        const auto revision=lan_->setup().revision();
+        if(!lan_->update(held,pulse,result)){
+            lan_.reset();
+            showMultiplayerPanel(MultiplayerPanel::Menu);
+            releaseInput(held.menu);
+        }else if(page!=lan_->page()||revision!=lan_->setup().revision())multiplayerClock_.enterScreen(held.menu);
+        return true;
+    }
     if(multiplayerPanel_==MultiplayerPanel::Split){
         const auto previous=split_->phase();
         const auto action=split_->update(elapsed,held,pulse,data_.payload,result);
@@ -155,6 +167,10 @@ bool NativeGameSession::updateMultiplayer(double elapsed,const NativeGameInput& 
             switch(action){
             case MultiplayerMenu::Action::Back:(void)depart(Departure::Mode);break;
             case MultiplayerMenu::Action::TurnBased:showMultiplayerPanel(MultiplayerPanel::Select);break;
+            case MultiplayerMenu::Action::ComputerLink:
+                lan_=std::make_unique<LanPlayer>(data_.payload);
+                showMultiplayerPanel(MultiplayerPanel::Lan);
+                break;
             case MultiplayerMenu::Action::StartRace:
                 split_=std::make_unique<SplitScreenSession>(multiplayerMenu_.fixture());
                 showMultiplayerPanel(MultiplayerPanel::Split);

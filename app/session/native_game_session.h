@@ -18,6 +18,7 @@
 #include "menus/hall_browser.h"
 #include "menus/multiplayer_menu.h"
 #include "session/split_screen_session.h"
+#include "session/lan_player.h"
 #include <optional>
 
 namespace scr::runtime {
@@ -30,6 +31,8 @@ struct NativeGameInput {
     // Host Game menu command; independent of the original keyboard quit gates.
     bool leaveRace{},restartPractice{};
     SplitDevices split;
+    char lanChar{};
+    bool lanPreset{},lanEdit{};
 };
 enum class NativeGameUnavailable { none,menuRoute };
 enum class NativeGameStart { OriginalOpening,EstablishedMenu };
@@ -38,6 +41,8 @@ struct NativeGameUpdate {
     NativeGameUnavailable unavailable{};
     std::vector<GameAudioFrame> audio;
     std::vector<SplitScreenRace::AudioPair> splitAudio;
+    std::shared_ptr<const GameAudioSeed> lanSeed;
+    bool lanPause{};
 };
 // Original opening -> names -> roster -> menu -> selection -> race -> menu.
 // The memory belongs to the session; leaving a race retains the recovered RNG,
@@ -67,11 +72,14 @@ public:
     bool closePending()const noexcept{return departure_==Departure::Close;}
     bool multiplayer()const noexcept{return (*data_.memory)[0x5eb76]!=0;}
     const SplitScreenSession* splitScreen()const noexcept{return split_.get();}
+    const LanPlayer* lanPlayer()const noexcept{return lan_.get();}
+    void suspendLan(){if(lan_)lan_->suspend();}
+    bool lanRacing()const noexcept{return lan_&&lan_->racing();}
     bool splitScreenMode()const noexcept{
         return split_||(multiplayerMenu()&&multiplayerMenu_.page()!=MultiplayerMenu::Page::Modes);
     }
     bool splitRacing()const noexcept{return split_&&split_->phase()==SplitScreenSession::Phase::Racing;}
-    bool competitive()const noexcept{return splitRacing()||(menu_&&menu_->competitive());}
+    bool competitive()const noexcept{return lanRacing()||splitRacing()||(menu_&&menu_->competitive());}
     bool singleRace()const noexcept{return menu_&&menu_->singleRace();}
     std::string saveStatus()const;
     bool careerHome()const noexcept{return careerPanel_==CareerPanel::Home;}
@@ -81,7 +89,7 @@ public:
     const std::vector<std::uint32_t>& render(bool interpolate=false,bool paused=false,NativeView view=NativeView::Original,unsigned seat=0);
     NativeMenuPage page()const noexcept{
         if(careerPanel_!=CareerPanel::None)return NativeMenuPage::Opening;
-        if(splitRacing())return NativeMenuPage::Race;
+        if(splitRacing()||lanRacing())return NativeMenuPage::Race;
         if(multiplayerPanel_!=MultiplayerPanel::None)return NativeMenuPage::Opening;
         if(finishPending_)return NativeMenuPage::Race;
         if(openingActive())return NativeMenuPage::Opening;
@@ -110,7 +118,7 @@ public:
     bool openingActive()const noexcept{return careerPanel_==CareerPanel::None&&multiplayerPanel_==MultiplayerPanel::None&&opening_&&!opening_->complete();}
     NativeOpeningPage openingPage()const noexcept{return opening_?opening_->page():NativeOpeningPage::Complete;}
     bool enteringName()const noexcept{return openingActive()&&opening_->page()==NativeOpeningPage::Name;}
-    bool editingName()const noexcept{return enteringName()||multiplayerPanel_==MultiplayerPanel::Title||savePhase()==NativeSaveMenuPhase::SaveName;}
+    bool editingName()const noexcept{return (lan_&&lan_->editing())||enteringName()||multiplayerPanel_==MultiplayerPanel::Title||savePhase()==NativeSaveMenuPhase::SaveName;}
     bool usingTextInput()const noexcept{return editingName()||bool(saveMenu_);}
     std::optional<NativeSaveMenuPhase> savePhase()const noexcept{return saveMenu_?std::optional{saveMenu_->phase()}:std::nullopt;}
     const NativeMemory& memory()const noexcept{return *data_.memory;}
@@ -135,7 +143,7 @@ public:
     EnhancedHallRead enhancedHall()const;
     bool flushRecords();
     const HallBrowser* hallBrowser()const noexcept{return hallBrowserActive_?&hallBrowser_:nullptr;}
-    bool raceEnded()const noexcept{return !splitRacing()&&page()==NativeMenuPage::Race&&(finishPending_||race_.liveTerminal());}
+    bool raceEnded()const noexcept{return !lanRacing()&&!splitRacing()&&page()==NativeMenuPage::Race&&(finishPending_||race_.liveTerminal());}
     bool canRestartPractice()const noexcept{return page()==NativeMenuPage::Race&&!transitioning()&&!competitive()&&!raceEnded();}
     bool transitioning()const noexcept{return transition_!=Transition::None;}
     void releaseInput(const NativeMenuInput& held={})noexcept;
@@ -153,8 +161,9 @@ private:
     unsigned draftNameLength_{};
     std::unique_ptr<NativeCareerStore> careerStore_;
     std::unique_ptr<NativeMultiplayerStore> multiplayerStore_;
-    enum class MultiplayerPanel {None,Menu,Select,Home,List,Title,Configuration,CreateError,Notice,Split};
+    enum class MultiplayerPanel {None,Menu,Select,Home,List,Title,Configuration,CreateError,Notice,Split,Lan};
     MultiplayerMenu multiplayerMenu_;
+    std::unique_ptr<LanPlayer> lan_;
     std::unique_ptr<SplitScreenSession> split_;
     bool translucent_{true};
     MultiplayerPanel multiplayerPanel_{MultiplayerPanel::None};

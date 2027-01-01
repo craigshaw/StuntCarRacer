@@ -32,11 +32,11 @@
 - [Simultaneous multiplayer](components/computer-link.md) covers the headless
   two-driver simulation, local split-screen, shared gameplay menus,
   [two-process verification](components/computer-link.md#reproduce-stage-41)
-  and [LAN setup, racing and rematches](components/computer-link.md#try-shared-setup).
+  and [Computer Link in the player](components/computer-link.md#stage-46--player-integration).
   [Computer Link research](research/computer-link.md)
   documents the original exchange, setup, competition and paired 68000 tests.
-  The [two-PC trial](components/computer-link.md#two-pc-trial) uses a separate
-  development build while Computer Link remains reserved under Multiplayer.
+  See [how to host or join](playing.md#computer-link---lan) and the
+  [two-PC diagnostic trial](components/computer-link.md#two-pc-trial).
 - [Portable player data and multiplayer saves](components/portable-player-data.md):
   agreed ownership and folder structure, native multiplayer autosave/Resume,
   copying, recovery and the staged implementation plan. Portable defaults,

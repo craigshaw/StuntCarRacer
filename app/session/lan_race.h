@@ -39,7 +39,7 @@ public:
     GameAudioFrame audioFrame()const;
     // Render on the window thread. A negative fraction uses the local clock.
     bool draw(std::vector<std::uint32_t>& pixels,bool smooth,NativeView view=NativeView::Original,
-              double fraction=-1,LanFrameTimes* times=nullptr);
+              double fraction=-1,LanFrameTimes* times=nullptr,bool translucent=true);
 private:
     const NativeMemory& fresh_;
     const std::uint64_t session_;

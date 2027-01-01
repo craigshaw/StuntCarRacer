@@ -23,7 +23,7 @@ struct LanResults {
 class LanSession {
 public:
     static LanSession join(const std::string& address,std::uint16_t port,const NativeMemory& fresh,
-                           DriveControlPreset local);
+                           DriveControlPreset local,std::function<void()> onWait={});
     std::uint64_t id()const noexcept{return id_;}
     unsigned seat()const noexcept{return seat_;}
     const std::array<DriveControlPreset,2>& presets()const noexcept{return presets_;}
@@ -59,10 +59,10 @@ class LanHost {
 public:
     LanHost(const std::string& address,std::uint16_t port);
     void advertise();
-    static LanSocket::Hosts find(const std::string& address);
+    static LanSocket::Hosts find(const std::string& address,const std::function<void()>& onWait={});
     std::uint16_t port()const;
     LanSession accept(const NativeMemory& fresh,DriveControlPreset local,
-                      std::chrono::milliseconds wait=std::chrono::seconds(120));
+                      std::chrono::milliseconds wait=std::chrono::seconds(120),std::function<void()> onWait={});
 private:
     LanSocket::Ptr listener_;
 };

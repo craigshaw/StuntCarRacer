@@ -9,7 +9,7 @@ namespace scr::runtime {
 class MultiplayerMenu {
 public:
     enum class Page { Modes, Gameplay, SingleRace };
-    enum class Action { None, Back, TurnBased, StartRace };
+    enum class Action { None, Back, TurnBased, ComputerLink, StartRace };
 
     Page page()const noexcept{return page_;}
     const LinkedFixture& fixture()const noexcept{return fixture_;}

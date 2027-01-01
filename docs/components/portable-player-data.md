@@ -153,7 +153,8 @@ for their verification tests; they do not require a player-facing compatibility
 feature. The original race rules, multiplayer turn order, pace car, scoring and
 reset behaviour stay authoritative. Open division/league selection is a deliberate
 change to multiplayer content access; single-player progression is unchanged.
-Computer Link remains deferred.
+Split Screen and [Computer Link](computer-link.md#stage-46--player-integration)
+Single Race sessions do not write multiplayer saves.
 
 ## Storage and host boundaries
 

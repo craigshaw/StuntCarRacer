@@ -23,7 +23,8 @@ disk image. No emulator required.
 - **[Multiplayer](docs/playing.md#multiplayer).** Choose Turn Based for saved
   championships with 2–8 drivers or Split Screen → Single Race for two people
   racing at once with two controllers, a controller and keyboard, or a shared
-  keyboard.
+  keyboard. This branch also adds [Computer Link - LAN](docs/playing.md#computer-link---lan)
+  for head-to-head races on two PCs. Both players need the updated build.
 - **Widescreen and ultrawide.** Original and Extended 4:3, 16:9, 21:9, 32:9
   and Auto (Native) views keep the original car artwork at the same scale.
   The Display tab previews each aspect ratio and lets you switch between a
@@ -35,7 +36,7 @@ disk image. No emulator required.
 - **Original sights and sounds.** Cockpit instruments, animated wheels, engine
   audio and sound effects.
 
-Computer Link (LAN) and split-screen championships are planned.
+Championships for Split Screen and Computer Link are planned.
 
 ### Enhanced timing
 

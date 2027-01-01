@@ -202,7 +202,7 @@ private:
         return canLeaveRace()?NativeRaceMenu::Competitive:NativeRaceMenu::None;
     }
     NativeQuitContext quitContext()const{
-        if(game_->splitScreenMode())return NativeQuitContext::General;
+        if(game_->splitScreenMode()||game_->lanPlayer())return NativeQuitContext::General;
         if(game_->singleRace())return NativeQuitContext::Career;
         if(game_->multiplayer())return NativeQuitContext::Multiplayer;
         if(game_->activeCareer())return canLeaveRace()&&game_->competitive()?NativeQuitContext::CareerRace:NativeQuitContext::Career;
@@ -222,7 +222,7 @@ private:
         while(settings_.blocksGame())settings_.back();
         clearGameInput();syncDisplay(window);
     }
-    NativeGameInput input()const{
+    NativeGameInput input(unsigned pressed=0)const{
         NativeGameInput value;
         value.leaveRace=pendingRaceAction_==NativeDisplayAction::LeaveRace;
         value.restartPractice=pendingRaceAction_==NativeDisplayAction::RestartPractice;
@@ -244,6 +244,27 @@ private:
         value.rawKeys=rawKeys_;
         const auto& p=pad_.pad;
         value.menu.back=keys_[VK_ESCAPE]||(p.connected&&(p.buttons&0x2000));
+        if(const auto* lan=game_->lanPlayer()){
+            if(lan->editing()){
+                if((pressed>='0'&&pressed<='9')||(pressed>='A'&&pressed<='Z')||pressed==VK_SPACE||pressed==VK_BACK)
+                    value.lanChar=char(pressed);
+                else if(pressed>=VK_NUMPAD0&&pressed<=VK_NUMPAD9)value.lanChar=char('0'+pressed-VK_NUMPAD0);
+                else if(pressed==VK_OEM_PERIOD||pressed==VK_DECIMAL)value.lanChar='.';
+                else if(pressed==VK_OEM_MINUS||pressed==VK_SUBTRACT)value.lanChar='-';
+                if(keys_[VK_RETURN]||(p.connected&&(p.buttons&0x1000)))value.menu.controls=16;
+                return value;
+            }
+            value.lanPreset=keys_['C']||(p.connected&&(p.buttons&0x4000));
+            value.lanEdit=keys_[VK_BACK]||(p.connected&&(p.buttons&0x8000));
+            if(lan->racing()){
+                const auto& bindings=settings_.preferences().bindings[unsigned(lan->preset())];
+                value.driveControls=mapBoundDriveControls(keys_,p,bindings);
+                const auto& kb=bindings.keyboard;
+                value.quit=(p.connected&&(p.buttons&0x0020))||
+                    (keys_['R']&&std::find(kb.begin(),kb.end(),unsigned('R'))==kb.end());
+                return value;
+            }
+        }
         if(game_->usingTextInput()){
             // The original raw keyboard scanner owns name entry. Letters
             // such as WASD and M/I must reach it without host shortcuts.
@@ -267,11 +288,11 @@ private:
         for(unsigned n=0;n<4;++n)if(keys_['1'+n]||keys_[VK_NUMPAD1+n])value.menu.numberedKeys|=std::uint8_t(1u<<n);
         value.quit=(p.connected&&(p.buttons&0x0020));return value;
     }
-    void update(HWND window,double elapsed){
+    void update(HWND window,double elapsed,unsigned pressed=0){
         if(!focused_||settings_.blocksGame())return;
         game_->setNavigation(settings_.preferences().navigation);
         game_->setTimingCategory(settings_.preferences().timing);
-        const auto changes=game_->update(elapsed,input());
+        const auto changes=game_->update(elapsed,input(pressed));
         splitDevices_.disconnected=0;
         pendingRaceAction_=NativeDisplayAction::None;
         if(game_->closeReady()){DestroyWindow(window);return;}
@@ -279,7 +300,7 @@ private:
         rawKeys_.clear();
         if(changes.raceStarted){
             const auto split=game_->splitRacing()?game_->splitScreen()->race():nullptr;
-            const auto first=split?split->scene(0).audioSeed():game_->race().audioSeed();
+            const auto first=changes.lanSeed?*changes.lanSeed:split?split->scene(0).audioSeed():game_->race().audioSeed();
             const auto second=split?std::optional{split->scene(1).audioSeed()}:std::nullopt;
             if(audio_)audio_->reset(first,second?&*second:nullptr);
             else audio_=std::make_unique<WindowsAudioOutput>(first,second?&*second:nullptr);
@@ -288,7 +309,13 @@ private:
         if(audio_){
             for(const auto& frame:changes.audio)audio_->submit(frame);
             for(const auto& pair:changes.splitAudio)audio_->submitPair(pair);
-            audio_->setPlaying(game_->page()==NativeMenuPage::Race&&!game_->raceEnded()&&!game_->transitioning());
+            audio_->setPlaying(game_->page()==NativeMenuPage::Race&&!game_->raceEnded()&&!game_->transitioning()&&
+                !(game_->lanPlayer()&&game_->lanPlayer()->paused()));
+        }
+        if(changes.lanPause){
+            settings_.suspendRace(navigation(),raceMenu(),quitContext());
+            clearGameInput();
+            syncDisplay(window);
         }
         if(changes.unavailable!=NativeGameUnavailable::none){
             clearGameInput();
@@ -305,6 +332,11 @@ private:
             return;
         }
         if(freshGame_){elapsed=0;freshGame_=false;}
+        // A closed link cannot be resumed. Leave the settings editor alone,
+        // but dismiss a stale Pause menu so the player sees the reason.
+        if(focused_&&settings_.page()==NativeDisplayPage::Pause&&game_->lanPlayer()&&game_->lanPlayer()->disconnected()){
+            settings_.back();clearGameInput();syncDisplay(window);
+        }
         const bool wasBlocked=settings_.blocksGame();
         const bool wasConnected=pad_.pad.connected;
         if(game_->splitScreenMode()){
@@ -344,11 +376,15 @@ private:
             std::wostringstream title;title<<L"Stunt Car Racer";
             if(!displayEditing_)title<<L"  |  "<<std::fixed<<std::setprecision(1)<<fps_<<L" FPS";
             if(settings_.blocksGame())title<<L"  |  Paused";
+            if(const auto* lan=game_->lanPlayer()){
+                const auto status=lan->status();
+                title<<L"  |  Computer Link  |  "<<std::wstring(status.begin(),status.end());
+            }
             if(settings_.preferences().interpolate)title<<L"  |  Interpolation";
             const bool escapeMenu=game_->page()==NativeMenuPage::Race||(game_->openingActive()&&game_->openingPage()==NativeOpeningPage::Mode);
             title<<(escapeMenu?L"  |  Esc / Start Game menu":L"  |  P / Start Game menu")<<L"  |  F10 Settings";
             if(!settingsError_.empty())title<<L"  |  Settings not saved";
-            if(game_->page()!=NativeMenuPage::Race||settings_.blocksGame()){
+            if(!game_->lanPlayer()&&(game_->page()!=NativeMenuPage::Race||settings_.blocksGame())){
                 const auto status=game_->saveStatus();title<<L"  |  "<<std::wstring(status.begin(),status.end());
             }
             SetWindowTextW(window,title.str().c_str());
@@ -367,6 +403,7 @@ private:
         for(unsigned n=0;n<keys_.size();++n)blockedKeys_[n]=blockedKeys_[n]||keys_[n];
         keys_.fill(false);rawKeys_.clear();
         if(game_)game_->releaseInput({std::uint8_t(held&31),0,bool(held&32)});
+        if(game_&&(!focused_||settings_.blocksGame()))game_->suspendLan();
         suppressInput_=!responsiveMenu();
         if(audio_)audio_->setPlaying(false);
     }
@@ -525,7 +562,7 @@ private:
             }
             // Latch racing input immediately; the presentation timer owns the
             // next repaint. Key repeats must not insert duplicate race frames.
-            update(window,0);if(!inRace())InvalidateRect(window,nullptr,FALSE);return 0;
+            update(window,0,(data&0x40000000)?0:unsigned(key));if(!inRace())InvalidateRect(window,nullptr,FALSE);return 0;
         case WM_KEYUP:
             if(!game_){launcherView_.navigate(0,launcher_);return 0;}
             if(key<keys_.size())keys_[key]=false;

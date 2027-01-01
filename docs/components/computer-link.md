@@ -2,10 +2,11 @@
 
 **Stages 1–3.5** cover the original protocol, the native two-driver simulation,
 [local split-screen](../playing.md#split-screen) and a common multiplayer
-entry point. **Stages 4.1–4.5** add two-process verification and playable
-[LAN Single Race](#try-shared-setup) with shared results and rematches in
-the development tool. The player's Computer Link row remains disabled
-pending the [two-PC trial](#two-pc-trial).
+entry point. **Stages 4.1–4.5** verify two-process racing and exercise
+delay, failure and recovery in a diagnostic player. **[Stage 4.6](#stage-46--player-integration)**
+brings [LAN Single Race](../playing.md#computer-link---lan), results and
+rematches into the installed game on the feature branch. Championships for
+both simultaneous modes remain in Stage 5.
 
 Read the [race findings and original-code tests](../research/computer-link.md),
 [setup protocol](../research/computer-link-setup.md) and
@@ -141,7 +142,7 @@ input bounds and the RAM used as the checkpoint baseline are unchanged.
 | --- | --- |
 | Turn Based | Continue, New Game and Browse Saved Games according to availability. An open game retains its championship, Practice and saved-game actions. |
 | Split Screen → Single Race | Choose a track, league and both presets, then assign local seats. Change setup returns to the same choices. A rematch repeats the fixture with new seat assignments. |
-| Computer Link - LAN | Disabled until Stage 4. Connect first, then use the same gameplay and setup screens. |
+| Computer Link - LAN | Host or join, then use the shared gameplay and setup screens. Both drivers review and confirm. |
 | Championship under simultaneous modes | Disabled until Stage 5. Use the same championship rules and save format for local and LAN sessions. |
 
 [MultiplayerMenu](../../app/menus/multiplayer_menu.cpp) owns the mode chooser,
@@ -152,7 +153,7 @@ key bindings, connection details, draw settings and audio stay local. Back
 unwinds one menu at a time. Held input must be released across transitions.
 
 Turn Based keeps its version-1 checkpoint, folder selection, recovery files,
-writer and departure checks. A split race has no access to that writer.
+writer and departure checks. Neither exhibition has access to that writer.
 Switching modes must preserve a suspended matchup or report, including RNG,
 damage, driver order and unacknowledged results. Explicitly loading a named
 game still updates its normal last-played metadata.
@@ -169,7 +170,7 @@ untouched. See [development checks](../development.md#choose-verification-by-cha
 
 ## Stage 4 — LAN through Computer Link
 
-The planned player route is **Multiplayer → Computer Link - LAN → Host or Join**. After pairing,
+The player route is **Multiplayer → Computer Link - LAN → Host Game or Join Game**. After pairing,
 the host controls the shared gameplay menu and Single Race setup. The guest
 sees the same selections. Both players confirm their own controls and readiness.
 Each PC uses its own verified assets, cockpit and audio. Treat the original serial routines as the rules
@@ -180,9 +181,12 @@ and disconnection handling.
 2. **Complete.** Implement Host and Join by address, compatibility checks and session identity.
 3. **Complete.** Connect the common gameplay menu and confirm the same fixture on both peers.
 4. **Complete.** Run races with local presentation, shared results and a rematch handshake.
-5. **In progress.** Local delay, pause, disconnect, divergence and discovery
-   checks are implemented. Enable the LAN row only after the two-PC trial
-   passes the decision gate below.
+5. **Complete on the feature branch.** Exercise delay, pause, loss, divergence
+   and discovery. Check playability on two Windows PCs and correct the
+   host's presentation pacing.
+6. **Integrated on the feature branch.** Connect the installed game's menus,
+   settings, devices, display and audio to the verified session. Repeat
+   [physical play checks](#verify-stage-46) on this build before release.
 
 ### Stage 4.1 — Two-process replay
 
@@ -272,7 +276,7 @@ message type, body length (four bytes each) and session ID (eight bytes).
 Each phase has an exact body size, at most 120 bytes. Bump the protocol
 for incompatible framing or message order, and the rules revision for
 simulation or scoring changes. The ID identifies a session. There is no
-authentication or encryption. Use this prototype on a trusted LAN.
+authentication or encryption. Use Computer Link on a trusted LAN.
 
 ### Try Host and Join
 
@@ -416,7 +420,7 @@ deadline to avoid a burst of catch-up physics.
 
 ### Play a LAN race
 
-Use [Host and Join with `--setup`](#try-shared-setup) on two PCs for
+For the **diagnostic tool** use [Host and Join with `--setup`](#try-shared-setup) on two PCs for
 independent controls. Loopback works for testing, but switching windows
 during a race pauses the one losing focus.
 
@@ -531,14 +535,79 @@ or disconnecting during play logs `partial` timing data without a result.
 | Waiting | Continue presenting the last complete state while waiting for required input. Never guess a finish or substitute AI. Pause both on a sustained stall, focus loss or device loss. Offer resume by agreement or abandon without a scored result after connection loss. |
 | Finish | Confirm the host result and fixture identity once. Treat deliberate retirement separately from transport loss. Rematches start a fresh fixture and discard old input. |
 
-**Decision gate.** Keep the Stage 4.1 checks passing. Measure input to
-display delay, missed steps and stalls on loopback and two real PCs. Smoothing
-already adds a gameplay tick. Try same-step input deadlines before introducing
-a fixed extra tick. Test delayed traffic, loss, disconnect, mismatched versions,
-divergent state and duplicate result delivery. If the copies cannot stay in
-agreement or stalls make steering poor, evaluate a host simulation sending
-authoritative seat snapshots against the same recordings and latency measures.
-Do not expose LAN until the selected approach passes.
+**Trial outcome.** Keep same-step lockstep for the player. On two Windows
+PCs the diagnostic host recorded a confirmed Little Ramp finish after 1,562
+exchanges (0–3). The 1,560 driving steps averaged 6 ms per exchange, peaked
+at 22 ms and had no missed steps or stalls. After buffering cockpit paints,
+the host driver reported the shimmer gone. A separate partial run of 807
+steps had no misses or stalls, with 5,818 presentation intervals averaging
+16 ms and peaking at 21 ms. These are host measurements from the trial
+tool. They do not establish guest latency or whole-race timing in the
+installed player. Retain the fault relay and two-process checks for changes
+to transport, pacing, simulation or scoring.
+
+### Stage 4.6 — Player integration
+
+[LanPlayer](../../app/session/lan_player.cpp) runs inside the native
+[multiplayer session](../../app/session/native_multiplayer_session.cpp).
+The player needs no trial executable, command line, or separate asset copy.
+The original opening's serial path stays unused. See the
+[player instructions](../playing.md#computer-link---lan) for controls.
+
+- Enumerate active local IPv4 addresses. Prefer an interface with a gateway
+  and allow explicit selection, including loopback. **Start Hosting** binds
+  the chosen address on TCP 28600 and advertises by default while listening.
+  Turning advertising off, or failing to start it, leaves direct IP available.
+  **Join Game** searches the selected network for two seconds. The guest
+  explicitly chooses a candidate or types a host IP. Discovery never joins
+  on its own. Back cancels a search, connection attempt or wait.
+- A worker owns the socket, protocol 4 session, private simulation and
+  120 ms clock. It publishes agreed setup revisions, the local cockpit,
+  confirmed audio and results. The window keeps rendering from completed
+  frames. Each driver uses the bindings for the agreed preset and their own
+  view, smoothing, cage and audio settings. No binding data crosses the link.
+- The Game menu, focus loss and controller loss suspend driving while the
+  worker exchanges holds. After a sustained stall each PC must resume.
+  Disagreement or loss stops the session. Leave Race abandons the match.
+  A deliberate retirement follows the original scoring rules. Both votes
+  start a fresh rematch. The host can instead reopen setup. Returning to the
+  lobby or mode chooser leaves local careers, saved games and records alone.
+
+#### Verify Stage 4.6
+
+Run the [Stage 4.5 checks](#verify-stage-45) and the following from the
+repository root. The player test needs loopback TCP 28600 and UDP 28601
+free. Run it separately from other LAN trials.
+
+```powershell
+cmake --build --preset windows-release --target native_game native_lan_player_tests native_split_screen_tests native_multiplayer_saved_session_tests --parallel 1 -- /nr:false
+ctest --preset windows-release -R '^native_(lan_player|split_screen|multiplayer_saved_session)_tests$' --output-on-failure
+cmake --install build/windows --config Release
+. .\scripts\env.ps1
+& $AmigaPython tests/integration/lan_player.py --exe "dist/Stunt Car Racer.exe" --pack analysis/assets/stunt-car-racer.scr-assets --alternate analysis/assets/stunt-car-racer-woodpecker.scr-assets
+```
+
+The [integration test](../../tests/integration/native_lan_player_tests.cpp)
+drives two complete game sessions through the opening menu, cancellation,
+discovery, direct IP, name and preset selection, readiness and withdrawal,
+pause, resume, scored retirements, a rematch, setup changes and unscored
+departure. It captures screens in the preset's `native_lan_player_tests`
+output. The [full replay checks](#verify-stage-44) cover natural finishes
+and matching simulation digests through a rematch.
+
+The [installed player check](../../tests/integration/lan_player.py) starts
+two hidden copies in temporary data folders. Omit `--alternate` to reuse
+one pack. It drives the Windows menus, pause, results and rematch. It then
+rejoins by IP through a loopback relay, holds a partial message, checks
+that both drivers must resume and drops the link while the host is paused.
+It uses 127.0.0.1 and 127.0.0.2 on TCP 28600.
+
+**Before release**, repeat the two-PC test with the installed player on both
+machines. Complete a race and rematch, swap host and guest, try direct IP
+and discovery, interrupt a controller, pause via focus loss and disconnect
+during driving. Compare results and check both cockpits and steering feel.
+Use the diagnostic trial for detailed timing logs. The installed game does
+not create trial logs.
 
 ## Stage 5 — Championships and additional displays
 

@@ -74,6 +74,9 @@ if(WIN32)
     "${SCR_TEST_ASSET_PACK}" "${linked_inputs}" ${linked_alternate})
   scr_test(native_lan_setup_tests "native;assets;lan" "${SCR_TEST_ASSET_PACK}"
     "${SCR_TEST_ASSET_PACK}" "${test_output}/native_lan_setup_tests" ${linked_alternate})
+  scr_test(native_lan_player_tests "native;assets;lan;ui" "${SCR_TEST_ASSET_PACK}"
+    "${SCR_TEST_ASSET_PACK}" "${test_output}/native_lan_player_tests" ${linked_alternate})
+  set_tests_properties(native_lan_player_tests PROPERTIES RUN_SERIAL TRUE TIMEOUT 90)
   scr_test(little_ramp_draft_tests "native;assets;timing" "${SCR_TEST_ASSET_PACK}"
     "${SCR_TEST_ASSET_PACK}" "${PROJECT_SOURCE_DIR}/tools/replay/tracks/little-ramp-raised.txt"
     "${PROJECT_SOURCE_DIR}/tests/replays/laps/little-ramp-raised.csv" "${test_output}/little_ramp_draft_tests")

@@ -65,7 +65,7 @@ void image(NativeGameSession& game,const fs::path& path){fs::create_directories(
 std::unique_ptr<NativeMemory> baseline(const fs::path& pack){auto data=startNativeGame(pack);initializeNativeOpeningSession(*data.memory);NativeOpeningFlow opening(*data.memory);return std::move(data.memory);}
 std::vector<SavedGameEntry> entries(const fs::path& pack,const fs::path& root){const auto base=baseline(pack);NativeCareerStore actor(root);NativeMultiplayerStore games(actor,*base);return games.list();}
 std::vector<std::uint8_t> progression(const NativeMemory& m){std::vector<std::uint8_t> value(m.begin()+0x1c9c2,m.begin()+0x1ca42);value.insert(value.end(),m.begin()+0x625a2,m.begin()+0x625a7);value.insert(value.end(),m.begin()+0x636b8,m.begin()+0x636bc);return value;}
-// Leave a suspended championship in memory, play a real split race, and
+// Leave a suspended championship in memory, visit LAN, play a split race and
 // compare the entire save tree before Continue updates its last-played time.
 void splitDetour(NativeGameSession& game,const fs::path& folder){
     check(game.multiplayerHome()&&game.hasSuspendedChampionship(),"Expected suspended game");
@@ -75,6 +75,14 @@ void splitDetour(NativeGameSession& game,const fs::path& folder){
     back(game);check(game.multiplayerMenu()&&game.multiplayerMenu()->page()==MultiplayerMenu::Page::Modes,"Back missed modes");
     const auto saves=files(folder/L"multiplayer");
     const auto preferences=fileBytes(folder/L"settings.ini");
+    choose(game,2);press(game);
+    check(game.lanPlayer()&&game.lanPlayer()->page()==LanPlayer::Page::Lobby,"Computer Link lobby missing");
+    press(game);
+    check(game.lanPlayer()->page()==LanPlayer::Page::Host,"Missing LAN host options");
+    back(game);back(game);
+    check(game.multiplayerMenu()&&game.menuState().selected==2&&game.activeMultiplayer()&&
+          game.activeMultiplayer()->key()==key&&game.memory()==*memory&&files(folder/L"multiplayer")==saves&&
+          fileBytes(folder/L"settings.ini")==preferences,"Computer Link changed suspended game, files or preferences");
     choose(game,1);press(game);press(game);
     check(game.multiplayerMenu()&&game.multiplayerMenu()->page()==MultiplayerMenu::Page::SingleRace,
           "Split Screen did not reach shared setup");

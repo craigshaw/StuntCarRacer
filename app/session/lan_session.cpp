@@ -170,22 +170,22 @@ void LanHost::advertise(){
     if(!listener_)throw std::logic_error("Host already paired");
     listener_->advertise(protocol);
 }
-LanSocket::Hosts LanHost::find(const std::string& address){
-    return LanSocket::find(address,protocol,Clock::now()+2s);
+LanSocket::Hosts LanHost::find(const std::string& address,const std::function<void()>& onWait){
+    return LanSocket::find(address,protocol,Clock::now()+2s,onWait);
 }
 std::uint16_t LanHost::port()const{
     if(!listener_)throw std::logic_error("Host already paired");
     return listener_->port();
 }
-LanSession LanHost::accept(const NativeMemory& fresh,DriveControlPreset local,std::chrono::milliseconds wait){
+LanSession LanHost::accept(const NativeMemory& fresh,DriveControlPreset local,std::chrono::milliseconds wait,std::function<void()> onWait){
     if(!listener_)throw std::logic_error("Host already paired");
-    LanSession session(listener_->accept(Clock::now()+wait),0,fresh,local);
+    LanSession session(listener_->accept(Clock::now()+wait,std::move(onWait)),0,fresh,local);
     listener_.reset();
     return session;
 }
 LanSession LanSession::join(const std::string& address,std::uint16_t port,const NativeMemory& fresh,
-                            DriveControlPreset local){
-    return LanSession(LanSocket::connect(address,port,Clock::now()+limit),1,fresh,local);
+                            DriveControlPreset local,std::function<void()> onWait){
+    return LanSession(LanSocket::connect(address,port,Clock::now()+limit,std::move(onWait)),1,fresh,local);
 }
 LanSession::LanSession(LanSocket::Ptr peer,unsigned seat,const NativeMemory& fresh,DriveControlPreset local)
     :peer_(std::move(peer)),seat_(seat){

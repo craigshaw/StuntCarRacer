@@ -34,11 +34,11 @@ GameAudioFrame LanRace::audioFrame()const{
     std::lock_guard<std::mutex> lock(mutex_);
     return pair_.scene(local_).frames().back().audio;
 }
-bool LanRace::draw(std::vector<std::uint32_t>& pixels,bool smooth,NativeView view,double fraction,LanFrameTimes* times){
+bool LanRace::draw(std::vector<std::uint32_t>& pixels,bool smooth,NativeView view,double fraction,LanFrameTimes* times,bool translucent){
     std::lock_guard<std::mutex> lock(mutex_);
     if(!drawable_)return false;
     if(fraction<0)fraction=std::clamp(std::chrono::duration<double>(Clock::now()-committed_).count()/gameplayTickSeconds,0.,1.);
-    pixels=pair_.render(local_,smooth?fraction:1.,smooth,view,view!=NativeView::Original);
+    pixels=pair_.render(local_,smooth?fraction:1.,smooth,view,translucent&&view!=NativeView::Original);
     if(times)*times=frameTimes_;
     return true;
 }

@@ -22,7 +22,7 @@ NativeMenuRenderState MultiplayerMenu::state()const noexcept{
     NativeMenuRenderState result;
     result.selected=choice_;
     switch(page_){
-    case Page::Modes:result.count=3;result.disabledRows=1u<<lan;break;
+    case Page::Modes:result.count=3;break;
     case Page::Gameplay:result.count=2;result.disabledRows=1u<<championship;break;
     case Page::SingleRace:
         result.count=3;
@@ -34,7 +34,8 @@ NativeMenuRenderState MultiplayerMenu::state()const noexcept{
 NativeMenuImage MultiplayerMenu::image(const NativeMemory& m)const{
     if(page_==Page::Modes){
         const auto detail=choice_==turnBased?"2-8 drivers take turns":
-                          choice_==splitScreen?"2 players on this PC":"Return to player selection";
+                          choice_==splitScreen?"2 players on this PC":
+                          choice_==lan?"Race on two PCs over LAN":"Return to player selection";
         return makeNativeChoiceImage(m,"Multiplayer",{"Turn Based","Split Screen","Computer Link - LAN","Back"},
                                      choice_,detail,{},false,state().disabledRows);
     }
@@ -70,6 +71,7 @@ MultiplayerMenu::Action MultiplayerMenu::update(NativeMenuInput pulse,DriveContr
     if(page_==Page::Modes){
         if(pulse.back||(confirm&&choice_==menu.count))return Action::Back;
         if(confirm&&choice_==turnBased)return Action::TurnBased;
+        if(confirm&&choice_==lan)return Action::ComputerLink;
         if(confirm&&choice_==splitScreen){
             fixture_={};
             for(auto& driver:fixture_.drivers)driver.preset=preset;

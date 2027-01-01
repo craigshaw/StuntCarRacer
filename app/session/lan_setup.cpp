@@ -5,9 +5,6 @@ namespace scr::runtime {
 using Command=LanCommand;
 using Page=MultiplayerMenu::Page;
 
-bool LanSetup::validName(const std::string& name){
-    return DriverNameEditor::valid(name);
-}
 bool LanSetup::allows(unsigned seat,Command command)const{
     if(started_||seat>1)return false;
     switch(command){
@@ -82,20 +79,13 @@ std::vector<std::uint8_t> LanSetup::snapshot()const{
 }
 NativeMenuImage LanSetup::image(const NativeMemory& m,unsigned local)const{
     if(!reviewing())return menu_.image(m,totals_);
-    const auto& fixture=menu_.fixture();
-    const auto track=m.begin()+0x1edaa+16*fixture.track;
-    const auto driver=[&](unsigned i){
-        const auto preset=fixture.drivers[i].preset==DriveControlPreset::Original?"Original":"Modern";
-        return (i?"P2 ":"P1 ")+names_[i]+"  "+preset;
-    };
     const auto status=[&](unsigned i){
         return std::string(i?"P2":"P1")+(ready_[i]?" Ready":" Waiting");
     };
     const auto help=started_?"Esc to close":ready_[local]?"Enter to withdraw":"Enter to get ready";
     const auto detail=status(0)+"    "+status(1)+"\n"+(local?"P2  ":"P1  ")+help;
     return makeNativeChoiceImage(m,started_?"Race confirmed":"Review single race",
-        {"Track   "+std::string(track,track+15),fixture.superLeague?"League  Super":"League  Normal",
-         driver(0),driver(1)},2+local,started_?detail:detail+"\n"+
+        menu_.raceRows(m,names_),2+local,started_?detail:detail+"\n"+
          (local?"Left / Right controls  Esc exit":"Left/Right controls  Bksp edit"),"",ready_[local]);
 }
 } // namespace scr::runtime

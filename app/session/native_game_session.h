@@ -31,7 +31,7 @@ struct NativeGameInput {
     // Host Game menu command; independent of the original keyboard quit gates.
     bool leaveRace{},restartPractice{};
     SplitDevices split;
-    char textChar{};
+    char addressChar{};
     bool lanPreset{},lanEdit{};
 };
 enum class NativeGameUnavailable { none,menuRoute };
@@ -118,9 +118,8 @@ public:
     bool openingActive()const noexcept{return careerPanel_==CareerPanel::None&&multiplayerPanel_==MultiplayerPanel::None&&opening_&&!opening_->complete();}
     NativeOpeningPage openingPage()const noexcept{return opening_?opening_->page():NativeOpeningPage::Complete;}
     bool enteringName()const noexcept{return openingActive()&&opening_->page()==NativeOpeningPage::Name;}
-    bool choosingRosterDriver()const noexcept{return multiplayerDraft_&&enteringName()&&rosterProfiles_.has_value();}
-    bool editingMultiplayerText()const noexcept{return (lan_&&lan_->editing())||(split_&&split_->editing());}
-    bool editingName()const noexcept{return editingMultiplayerText()||enteringName()||multiplayerPanel_==MultiplayerPanel::Title||savePhase()==NativeSaveMenuPhase::SaveName;}
+    bool choosingRosterDriver()const noexcept{return multiplayerDraft_&&enteringName()&&!rosterProfiles_.empty();}
+    bool editingName()const noexcept{return (lan_&&lan_->editing())||enteringName()||multiplayerPanel_==MultiplayerPanel::Title||savePhase()==NativeSaveMenuPhase::SaveName;}
     bool usingTextInput()const noexcept{return editingName()||bool(saveMenu_);}
     std::optional<NativeSaveMenuPhase> savePhase()const noexcept{return saveMenu_?std::optional{saveMenu_->phase()}:std::nullopt;}
     const NativeMemory& memory()const noexcept{return *data_.memory;}
@@ -165,8 +164,7 @@ private:
     std::unique_ptr<NativeMultiplayerStore> multiplayerStore_;
     enum class MultiplayerPanel {None,Menu,Select,Home,List,Title,Configuration,CreateError,Notice,Split,Lan};
     MultiplayerMenu multiplayerMenu_;
-    std::vector<std::string> driverProfiles();
-    std::optional<DriverNameEditor> rosterProfiles_;
+    std::vector<std::string> rosterProfiles_;
     SplitSeries splitSeries_;
     std::unique_ptr<LanPlayer> lan_;
     std::unique_ptr<SplitScreenSession> split_;

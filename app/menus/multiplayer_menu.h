@@ -6,26 +6,17 @@
 namespace scr::runtime {
 struct LinkedResult;
 using SingleRaceTotals=std::array<std::uint32_t,2>;
-std::string pointsSummary(const SingleRaceTotals&);
+unsigned multiplayerChoice(const NativeMenuRenderState&,NativeMenuInput pulse);
+
+enum class ResultAction { None, Again, End };
+constexpr unsigned raceAgainRow=2;
+NativeMenuRenderState resultMenuState(unsigned selected);
+ResultAction updateResultMenu(unsigned& selected,NativeMenuInput pulse);
 NativeMenuImage singleRaceResults(const NativeMemory&,const LinkedResult&,
     const std::array<std::string,2>& names,const SingleRaceTotals&,
-    const std::vector<std::string>& actions,unsigned selected,const std::string& help={},bool confirmed=false);
+    unsigned selected,const std::string& help,bool voted=false);
 
-// The picker takes a snapshot of display names only. Empty means the
-// default Player 1/2 label. A cancelled edit never changes the seat.
-class DriverNameEditor {
-public:
-    explicit DriverNameEditor(std::vector<std::string> profiles);
-    static bool valid(const std::string&);
-    const std::string& nextName(const std::string& current,bool previous)const;
-    void open(const std::string&);
-    bool update(NativeMenuInput pulse,char typed,std::string& accepted);
-    NativeMenuImage image(const NativeMemory&,const std::string& heading)const;
-private:
-    std::vector<std::string> choices_;
-    std::string draft_;
-    bool fresh_{},invalid_{};
-};
+bool validDriverName(const std::string&);
 
 // The host owns navigation. A confirmed fixture contains gameplay settings
 // only. Device assignment and transport belong to the selected session.
@@ -38,10 +29,10 @@ public:
     const LinkedFixture& fixture()const noexcept{return fixture_;}
     NativeMenuRenderState state()const noexcept;
     NativeMenuImage image(const NativeMemory&,const SingleRaceTotals& totals={})const;
+    std::vector<std::string> raceRows(const NativeMemory&,const std::array<std::string,2>& labels)const;
     Action update(NativeMenuInput pulse,DriveControlPreset preset);
     void returnFromRace()noexcept;
     void selectTrack()noexcept{select(Page::SingleRace);}
-    void resumeSplit(const LinkedFixture& fixture)noexcept{fixture_=fixture;selectTrack();}
     void beginLan(const std::array<DriveControlPreset,2>& presets);
     void togglePreset(unsigned seat);
 private:

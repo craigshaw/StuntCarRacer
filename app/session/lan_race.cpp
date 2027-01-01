@@ -43,11 +43,10 @@ bool LanRace::draw(std::vector<std::uint32_t>& pixels,bool smooth,NativeView vie
     return true;
 }
 
-NativeMenuImage LanResults::image(const NativeMemory& fresh,const LanSetup& setup,unsigned local)const{
+NativeMenuImage LanResults::image(const NativeMemory& fresh,const LanSetup& setup,unsigned local,unsigned selected)const{
     const auto status=[](bool yes){return yes?"Yes":"Waiting";};
     const auto votesLine=std::string("P1 ")+status(votes[0])+"    P2 "+status(votes[1]);
     return singleRaceResults(fresh,score,{setup.name(0),setup.name(1)},setup.totals(),
-        {votes[local]?"Withdraw rematch vote":"Vote for rematch"},2,
-        votesLine+"\nEnter to vote   Esc to leave"+(local?"":"\nBackspace to change setup"),votes[local]);
+        selected,votesLine,votes[local]);
 }
 } // namespace scr::runtime

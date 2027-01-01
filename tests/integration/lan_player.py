@@ -130,9 +130,10 @@ def main():
         expect("P1 Host", "P2 Guest")
         key(host, ord("R"))
         expect("Results")
-        key(host, 8)
-        expect("Single Race")
-        key(guest, escape)
+        key(guest, down)
+        key(guest, enter)  # End Session
+        expect("Peer left", "Host or join")
+        key(host, enter)
         expect("Host or join")
         # Reconnect by typing an address. Delay a partial TCP message at
         # the relay without changing firewall rules or networking settings.

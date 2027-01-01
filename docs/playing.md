@@ -208,31 +208,26 @@ people drive on one PC. **Computer Link - LAN** connects two PCs. Both
 simultaneous modes offer Single Race. Championship is still greyed out.
 Use Esc or controller B to go back.
 
-In both Single Race modes, choose a saved driver with Left or Right in the
-name editor, or type a name of up to 12 characters. Enter or A accepts it.
-An empty name uses Player 1 or Player 2. Only the display name is copied.
-The career, controls and personal bests stay separate.
+Both modes use **Player 1** and **Player 2**. You can start without choosing
+a career or entering names. Results show each player's total points followed
+by **+** the points earned in that race. A win is worth two points and the
+fastest lap earns one.
 
-Results show total points for each seat followed by **+** the points earned
-in that race. A win is worth two points and the fastest lap earns one.
-The totals also appear on track selection. Rematches keep them across track
-and league changes.
-Leaving Single Race clears them. Split Screen and LAN use original Computer
-Link scoring and do not submit Hall of Fame records or ghosts. Human laps
-in Turn Based remain eligible.
+**Race Again** returns to track selection. Keep the current track or try a
+different track or league. Points, devices and control presets carry over.
+**End Session** or leaving Single Race clears the scores. Split Screen and LAN
+do not submit Hall of Fame records or ghosts. Human laps in Turn Based remain
+eligible.
 
 ### Split Screen
 
 Choose **Multiplayer → Split Screen → Single Race** for a two-player exhibition on this PC.
 Use Up and Down to select a row, then Left and Right to change the track,
-league or either driver's control preset. Press Enter or controller A to
-open **Driver setup**. Select **Driver 1** or **Driver 2** and press Enter
-or A to choose a local profile or type a name. Left and Right on a driver
-row switch their control preset.
+league or either player's control preset. Press Enter or controller A to start.
 
-Select **Choose seats** to assign the keyboard or controllers. P1 is at
-the top or left. Use Up or Down to select a seat, or join in order starting
-with P1. Esc or B returns to Driver setup.
+The first time, **Choose seats** asks each player to join. P1 is at the top
+or left. Use Up or Down to select a seat, or join in order starting with P1.
+Esc or B returns to track selection.
 
 | Devices | Joining and driving |
 | --- | --- |
@@ -253,8 +248,9 @@ keyboard to fill the vacant seat, then release the controls. **Leave Race**
 abandons the exhibition and returns to setup. Controller Back/View retires just
 that driver when the original rules allow it.
 
-Choose **Rematch** to return to the track selector with the last settings
-and driver names. Both drivers join again. **Multiplayer** ends the series.
+After **Race Again**, press Enter or A on the settings screen and release
+the controls to start. Only a player whose controller disconnected needs to
+join again.
 
 ### Computer Link - LAN
 
@@ -264,9 +260,8 @@ network. Computer Link has no authentication or encryption.
 
 1. Check the local IP shown on each PC. With **Host Game** or **Join Game**
    selected, use Left and Right to switch networks. **This PC** is only for
-   two installations on the same computer. Optionally select **Driver** to
-   choose a local profile or type a name. Auto uses Player 1 for the host
-   and Player 2 for the guest.
+   two installations on the same computer. The host is Player 1 and the
+   guest is Player 2.
 2. P1 chooses **Host Game → Start Hosting**. The game waits up to two minutes.
    Switch **Advertise** off first to allow direct joins only.
 3. P2 chooses **Join Game**. After a two-second search, choose the host by
@@ -288,10 +283,11 @@ both drivers must resume. **Leave Race** or a broken link ends an unfinished
 race without scoring it. To retire and concede under the race rules, press
 controller Back/View or R if R is free in your driving bindings.
 
-On the results screen press Enter or A to vote for a rematch or withdraw
-your vote. Both votes return you to track selection on the same connection.
-The host can also reopen setup with Backspace or Y. Review the settings
-and ready up again to start. Esc or B leaves.
+Select **Race Again** to vote for another race. Select **Withdraw vote** to
+change your mind while waiting. Both votes return you to track selection on
+the same connection. The host can also reopen setup with Backspace or Y.
+Review the settings and ready up again to start. **End Session**, Esc or B
+closes the connection.
 
 ### Turn-based championships
 

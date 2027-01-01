@@ -80,6 +80,7 @@ struct Samples {
 struct Window {
     const NativeStartupData& game;
     const unsigned seat;
+    unsigned resultChoice{raceAgainRow};
     View displayed;
     std::vector<std::uint32_t> pixels;
     WindowsGameDisplay display;
@@ -154,6 +155,7 @@ struct Window {
             std::lock_guard<std::mutex> lock(mutex);
             displayed=latest;
         }
+        if(!displayed.results)resultChoice=raceAgainRow;
         if(previous!=displayed.race){keys.fill(false);pad={};drawn={};lastTick={};}
         std::wstring title=seat?L"Computer Link - P2 Guest":L"Computer Link - P1 Host";
         if(displayed.waiting){
@@ -170,7 +172,7 @@ struct Window {
             }
             draw();
         }else if(displayed.results){
-            packNativeMenuPixels(displayed.results->image(*game.memory,displayed.setup,seat),pixels);
+            packNativeMenuPixels(displayed.results->image(*game.memory,displayed.setup,seat,resultChoice),pixels);
         }else packNativeMenuPixels(displayed.setup.image(*game.memory,seat),pixels);
         SetWindowTextW(hwnd,title.c_str());
         InvalidateRect(hwnd,nullptr,FALSE);
@@ -223,7 +225,7 @@ struct Window {
         InvalidateRect(hwnd,nullptr,FALSE);
         UpdateWindow(hwnd);
     }
-    void press(WPARAM code,bool down){
+    void press(HWND hwnd,WPARAM code,bool down){
         if(ended||displayed.waiting)return;
         if(displayed.race){
             if(code<keys.size())keys[code]=down;
@@ -240,7 +242,13 @@ struct Window {
         std::lock_guard<std::mutex> lock(mutex);
         revision=displayed.setup.revision();
         if(displayed.results){
-            if(code==VK_RETURN)vote=displayed.results->votes[seat]?LanVote::withdraw:LanVote::rematch;
+            NativeMenuInput pulse;
+            if(code==VK_UP||code=='3')pulse.controls=1;
+            if(code==VK_DOWN||code=='4')pulse.controls=2;
+            if(code==VK_RETURN)pulse.controls=16;
+            const auto action=updateResultMenu(resultChoice,pulse);
+            if(action==ResultAction::End)PostMessageW(hwnd,WM_CLOSE,0,0);
+            if(action==ResultAction::Again)vote=displayed.results->votes[seat]?LanVote::withdraw:LanVote::rematch;
             if(code==VK_BACK&&!seat)vote=LanVote::edit;
         }else{
             const auto action=key(displayed.setup,seat,code);
@@ -426,11 +434,11 @@ LRESULT CALLBACK procedure(HWND hwnd,UINT message,WPARAM w,LPARAM l){
         if(l&(1L<<30))return 0; // Require release before a new Ready press.
         if(w==VK_ESCAPE||(ui->ended&&w==VK_RETURN))PostMessageW(hwnd,WM_CLOSE,0,0);
         else{
-            ui->press(w,true);
-            if(w=='F'&&ui->displayed.race)ui->update(hwnd);
+            ui->press(hwnd,w,true);
+            if((w=='F'&&ui->displayed.race)||ui->displayed.results)ui->update(hwnd);
         }
         return 0;
-    case WM_KEYUP:ui->press(w,false);return 0;
+    case WM_KEYUP:ui->press(hwnd,w,false);return 0;
     case WM_KILLFOCUS:
         if(ui->displayed.race){
             ui->keys.fill(false);

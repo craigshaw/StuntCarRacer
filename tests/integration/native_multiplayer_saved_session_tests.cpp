@@ -98,8 +98,7 @@ void splitDetour(NativeGameSession& game,const fs::path& folder){
     check(game.multiplayerMenu()&&game.multiplayerMenu()->page()==MultiplayerMenu::Page::SingleRace,
           "Split Screen did not reach shared setup");
     press(game);
-    check(game.splitScreen()&&game.splitScreen()->phase()==SplitScreenSession::Phase::Drivers,"Missing driver setup");
-    press(game);
+    check(game.splitScreen()&&game.splitScreen()->phase()==SplitScreenSession::Phase::Ready,"Missing seat selection");
     NativeGameInput join;join.split.keys[13]=true;
     for(unsigned i=0;i<2;++i){game.update(0,join);game.update(0,{});}
     check(game.splitRacing(),"Shared keyboard did not start");
@@ -249,18 +248,9 @@ void independentGames(const fs::path& pack,const fs::path& root,NativeMenuNaviga
     const auto careers=files(root/L"careers");
     game=open(pack,root,navigation);
     openModes(*game);choose(*game,1);press(*game);press(*game);press(*game);
-    check(game->splitScreen()&&game->splitScreen()->phase()==SplitScreenSession::Phase::Drivers,
-          "Cannot reach split driver setup from a saved profile");
-    choose(*game,0);press(*game);game->update(0,input(8));ready(*game);press(*game);
-    check(game->splitScreen()->series().name(0)=="career","Saved profile not selected in Split Screen");
-    choose(*game,1);press(*game);
-    for(char c:std::string("GUEST TWO")){NativeGameInput entry;entry.textChar=c;game->update(0,entry);}
-    press(*game);
-    check(game->splitScreen()->series().name(1)=="GUEST TWO","Guest name missing alongside profile");
-    back(*game);press(*game);
-    check(game->splitScreen()->series().name(0)=="career"&&game->splitScreen()->series().name(1)=="GUEST TWO",
-          "Driver selection lost on track edit");
-    check(game->requestClose()&&files(root/L"careers")==careers,"Driver setup altered career files");
+    check(game->splitScreen()&&game->splitScreen()->phase()==SplitScreenSession::Phase::Ready&&!game->usingTextInput(),
+          "A saved profile interrupted seat selection");
+    check(game->requestClose()&&files(root/L"careers")==careers,"Split Screen altered career files");
     game.reset();
     game=open(pack,root,navigation);create(*game,8,1,0,true,true);const auto second=game->activeMultiplayer()->id;press(*game);back(*game);check(second!=first&&game->requestClose(),"Second named game reused the first identity");game.reset();
     const auto list=entries(pack,root);unsigned row=0;for(unsigned n=0;n<list.size();++n)if(list[n].id==first)row=n;

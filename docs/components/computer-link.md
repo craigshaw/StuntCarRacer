@@ -89,21 +89,22 @@ The player still offers the existing local routes only.
 ## Stage 3 — Local split-screen
 
 [SplitScreenSession](../../app/session/split_screen_session.cpp) handles local
-seats and builds a private exhibition from the validated
-payload on every start. Rematch reopens track selection. Track, league,
-driver names, presets and per-seat totals survive until leaving Single Race.
-Neither the saved championship nor career memory supplies racing state.
-Driver setup exposes a profile or typed name and preset for each seat
-before joining devices. Both modes use the same score rows and track
-selection totals. The shared result reads the original outcome and points. There is no record
-submission, championship scoring or ghost capture.
+seats and builds a private exhibition from the validated payload on every
+start. The multiplayer menu owns the track, league and control presets.
+`SplitSeries` keeps the devices and points for Player 1 and Player 2 until
+leaving Single Race. Neither the saved championship nor career memory supplies
+racing state. Both simultaneous modes share score rows, **Race Again** and
+**End Session**. The result reads the original outcome and points. There is
+no record submission, championship scoring or ghost capture.
 
 - [Windows input](../../app/platform/windows/drive_input.cpp) polls all four
   XInput indices. Each fresh A or Enter press takes the highlighted vacant
   seat, falling back to the remaining one.
   Two keyboard joins use disjoint fixed layouts. Other assignments use the
-  bindings for each seat's preset. Ready and rematch require both seats and
-  release. Device loss freezes the pair until an explicit replacement joins.
+  bindings for each seat's preset. A rematch starts after track selection
+  and release of held controls. A disconnect during results or setup frees
+  only the affected seat, even if a new controller takes the same index.
+  During a race, device loss freezes the pair until a replacement joins.
   The host Game menu and focus suspension stop the clock for both seats and
   clear pending input. Resume advances immediately and masks each held
   action until its release, independently of the other driver. Back/View
@@ -147,7 +148,7 @@ input bounds and the RAM used as the checkpoint baseline are unchanged.
 | Route under Multiplayer | Behaviour |
 | --- | --- |
 | Turn Based | Continue, New Game and Browse Saved Games according to availability. An open game retains its championship, Practice and saved-game actions. |
-| Split Screen → Single Race | Choose a track and league, review both drivers and presets, then assign local seats. Rematch returns to track selection before new seat assignments. |
+| Split Screen → Single Race | Choose track, league and both presets. Assign local seats once. Race Again returns to track selection. |
 | Computer Link - LAN | Host or join, then use the shared gameplay and setup screens. Both drivers review and confirm. |
 | Championship under simultaneous modes | Disabled until Stage 5. Use the same championship rules and save format for local and LAN sessions. |
 
@@ -438,7 +439,7 @@ during a race pauses the one losing focus.
 | P or Start | Toggle your pause. Both cars wait until both players release their pauses. Focus or controller loss sets your pause. |
 | R or controller Back | Request retirement under the normal race rules. |
 | F or M | Toggle local smoothing or mute local audio. The title shows the current smoothing setting. |
-| Enter on results | Vote for a rematch or withdraw your vote. |
+| Up/Down, then Enter on results | Choose Race Again, withdraw a vote or end the session. |
 | Host Backspace on results | Return both players to track and league selection. |
 | Esc | Leave the session. An unfinished race gets no score. |
 
@@ -579,9 +580,9 @@ The original opening's serial path stays unused. See the
   A deliberate retirement follows the original scoring rules. Both votes
   or a host edit reopen track selection. Returning to the
   lobby or mode chooser leaves local careers, saved games and records alone.
-- The local picker copies unique names from valid or recovered careers.
-  Only the chosen display name crosses the link. No career state, identity
-  or device bindings enter the simulation or the score.
+- The player sends Player 1 for the host and Player 2 for the guest in the
+  existing protocol's name fields. The development tool still accepts test
+  names. Only Turn Based offers saved career names when creating a roster.
 
 #### Verify Stage 4.6
 
@@ -599,7 +600,7 @@ cmake --install build/windows --config Release
 
 The [integration test](../../tests/integration/native_lan_player_tests.cpp)
 drives two complete game sessions through the opening menu, cancellation,
-discovery, direct IP, name and preset selection, readiness and withdrawal,
+discovery, direct IP, player labels, preset selection, readiness and withdrawal,
 pause, resume, scored retirements, a rematch, setup changes and unscored
 departure. It captures screens in the preset's `native_lan_player_tests`
 output. The [full replay checks](#verify-stage-44) cover natural finishes
@@ -607,7 +608,7 @@ and matching simulation digests through a rematch.
 
 The [installed player check](../../tests/integration/lan_player.py) starts
 two hidden copies in temporary data folders. Omit `--alternate` to reuse
-one pack. It drives the Windows menus, pause, results and rematch. It then
+one pack. It drives the Windows menus, pause, Race Again and End Session. It then
 rejoins by IP through a loopback relay, holds a partial message, checks
 that both drivers must resume and drops the link while the host is paused.
 It uses 127.0.0.1 and 127.0.0.2 on TCP 28600.

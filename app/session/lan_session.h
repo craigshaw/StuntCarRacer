@@ -16,7 +16,7 @@ struct LanResults {
     LinkedResult score;
     std::array<bool,2> votes{};
     std::uint32_t round{};
-    NativeMenuImage image(const NativeMemory&,const LanSetup&,unsigned local)const;
+    NativeMenuImage image(const NativeMemory&,const LanSetup&,unsigned local,unsigned selected=raceAgainRow)const;
 };
 // One worker owns the connection. These calls wait for the other peer and
 // must stay off the window and audio threads.

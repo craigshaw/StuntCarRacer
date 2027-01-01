@@ -35,11 +35,6 @@ bool validAddress(const std::string& text){
     }
     return false;
 }
-void move(unsigned& choice,unsigned count,NativeMenuInput pulse){
-    if((pulse.controls&1)&&choice)--choice;
-    if((pulse.controls&2)&&choice<count)++choice;
-    for(unsigned n=0;n<=count;++n)if(pulse.numberedKeys&(1u<<n))choice=n;
-}
 void cycle(unsigned& index,std::size_t count,unsigned controls){
     if(count<2)return;
     if(controls&4)index=index?index-1:unsigned(count)-1;
@@ -63,7 +58,7 @@ struct LanPlayer::Search {
 struct LanPlayer::Connection {
     const NativeStartupData& game;
     const bool host;
-    const std::string ip,name;
+    const std::string ip;
     const std::uint16_t service;
     const DriveControlPreset initial;
     const bool advertise;
@@ -81,8 +76,8 @@ struct LanPlayer::Connection {
     std::thread worker;
 
     Connection(const NativeStartupData& data,bool hosting,const std::string& address,std::uint16_t number,
-               const std::string& driver,DriveControlPreset preset,bool announce)
-        :game(data),host(hosting),ip(address),name(driver),service(number),initial(preset),advertise(announce),
+               DriveControlPreset preset,bool announce)
+        :game(data),host(hosting),ip(address),service(number),initial(preset),advertise(announce),
          worker([this]{run();}){}
     ~Connection(){stop=true;worker.join();}
     void clear(){
@@ -158,7 +153,7 @@ struct LanPlayer::Connection {
         publish(session);
     }
     void connected(LanSession& session){
-        session.beginSetup(*game.memory,name);
+        session.beginSetup(*game.memory,host?"Player 1":"Player 2");
         session.onWait([this]{waiting();});
         publish(session);
         while(!stop){
@@ -204,8 +199,8 @@ struct LanPlayer::Connection {
     }
 };
 
-LanPlayer::LanPlayer(const std::vector<std::uint8_t>& payload,std::vector<std::string> profiles)
-    :game_{freshGameMemory(payload),payload},driver_(std::move(profiles)),interfaces_(LanSocket::localAddresses()){}
+LanPlayer::LanPlayer(const std::vector<std::uint8_t>& payload)
+    :game_{freshGameMemory(payload),payload},interfaces_(LanSocket::localAddresses()){}
 LanPlayer::~LanPlayer()=default;
 bool LanPlayer::disconnected()const noexcept{return link_&&link_->done;}
 void LanPlayer::show(Page page,unsigned choice){
@@ -224,8 +219,7 @@ void LanPlayer::connect(bool host,const std::string& ip,std::uint16_t number,Dri
     search_.reset();
     seat_=host?0:1;
     endpoint_=ip;
-    const auto driver=name_.empty()?(host?"Player 1":"Player 2"):name_;
-    link_=std::make_unique<Connection>(game_,host,ip,number,driver,preset,advertise_);
+    link_=std::make_unique<Connection>(game_,host,ip,number,preset,advertise_);
     show(Page::Connecting);
 }
 void LanPlayer::cancel(){
@@ -248,7 +242,6 @@ std::string LanPlayer::status()const{
     case Page::Lobby:return "Host or join";
     case Page::Host:return "Host Game";
     case Page::Join:return "Join Game";
-    case Page::Name:return "Driver name";
     case Page::Address:return "Host IP address";
     case Page::Connecting:return seat_?"Joining":"Hosting";
     case Page::Setup:
@@ -268,12 +261,13 @@ NativeMenuRenderState LanPlayer::menuState()const{
     NativeMenuRenderState state;
     state.selected=choice_;
     switch(page_){
-    case Page::Lobby:case Page::Host:break;
+    case Page::Lobby:state.count=2;break;
+    case Page::Host:break;
     case Page::Join:state.count=hosts_.empty()?2:3;break;
     case Page::Setup:
         if(!shown_.setup.reviewing())return shown_.setup.menu().state();
         state.selected=2+seat_;state.confirmed=shown_.setup.ready(seat_);break;
-    case Page::Results:state.count=2;state.selected=2;break;
+    case Page::Results:return resultMenuState(choice_);
     default:state.count=0;break;
     }
     return state;
@@ -285,9 +279,8 @@ NativeMenuImage LanPlayer::image(const NativeMemory& m)const{
     const std::string arrows=interfaces_.size()>1?"\nLeft / Right changes network":"";
     switch(page_){
     case Page::Lobby:
-        return makeNativeChoiceImage(m,"Computer Link",{"Host Game","Join Game","Driver   "+(name_.empty()?"Auto":name_),"Back"},
-            choice_,choice_==2?"Choose a profile or type a name\nAuto uses Player 1 or Player 2":
-                network+arrows+"\nUse a trusted LAN");
+        return makeNativeChoiceImage(m,"Computer Link",{"Host Game","Join Game","Back"},
+            choice_,network+arrows+"\nUse a trusted LAN");
     case Page::Host:
         return makeNativeChoiceImage(m,"Host Game",{"Start Hosting",std::string("Advertise   ")+(advertise_?"On":"Off"),
             "IP   "+address(),"Back"},choice_,"TCP port 28600\nLeft / Right changes options\nShare the IP with player 2");
@@ -302,7 +295,6 @@ NativeMenuImage LanPlayer::image(const NativeMemory& m)const{
         rows.insert(rows.end(),{"Enter IP Address","Search Again","Back"});
         return makeNativeChoiceImage(m,"Join Game",rows,choice_,info+"\n"+network);
     }
-    case Page::Name:return driver_.image(m,"Driver name");
     case Page::Address:{
         return makeNativeChoiceImage(m,"Host IP address",{text_+"_" },0,
             (detail_.empty()?"Enter IPv4 address":detail_)+
@@ -312,7 +304,7 @@ NativeMenuImage LanPlayer::image(const NativeMemory& m)const{
         return makeNativeChoiceImage(m,seat_?"Joining game":"Hosting game",{"Cancel"},0,
             detail_+"\n"+endpoint_+"\nEsc or B to cancel");
     case Page::Setup:return shown_.setup.image(m,seat_);
-    case Page::Results:return shown_.results->image(m,shown_.setup,seat_);
+    case Page::Results:return shown_.results->image(m,shown_.setup,seat_,choice_);
     case Page::Leaving:return makeNativeChoiceImage(m,"Computer Link",{"Leaving game"},0);
     case Page::Notice:return makeNativeChoiceImage(m,notice_,{"Back to Computer Link"},0,detail_);
     default:throw std::logic_error("Expected LAN menu");
@@ -369,7 +361,7 @@ bool LanPlayer::poll(const NativeGameInput& held,NativeMenuInput pulse,NativeGam
     const auto oldRace=shown_.race;
     shown_=link.latest;
     const auto next=shown_.race?Page::Race:shown_.results?Page::Results:Page::Setup;
-    if(page_!=next)show(next);
+    if(page_!=next)show(next,next==Page::Results?raceAgainRow:0);
     result.raceExited=oldRace&&!shown_.race;
     if(shown_.race&&oldRace!=shown_.race){
         result.raceStarted=true;
@@ -392,8 +384,10 @@ bool LanPlayer::poll(const NativeGameInput& held,NativeMenuInput pulse,NativeGam
     if(previous!=page_||revision!=shown_.setup.revision()||shown_.waiting)return true;
     link.revision=revision;
     if(shown_.results){
-        if(edit&&!seat_)link.vote=LanVote::edit;
-        else if(pulse.controls&16)link.vote=shown_.results->votes[seat_]?LanVote::withdraw:LanVote::rematch;
+        const auto action=updateResultMenu(choice_,pulse);
+        if(action==ResultAction::End)cancel();
+        else if(edit&&!seat_)link.vote=LanVote::edit;
+        else if(action==ResultAction::Again)link.vote=shown_.results->votes[seat_]?LanVote::withdraw:LanVote::rematch;
         return true;
     }
     auto command=LanCommand::idle;
@@ -416,16 +410,12 @@ bool LanPlayer::update(const NativeGameInput& held,NativeMenuInput pulse,NativeG
         if(page_==Page::Lobby)return false;
         search_.reset();
         if(page_==Page::Address)browse();
-        else show(Page::Lobby,page_==Page::Name?2:page_==Page::Join?1:0);
+        else show(Page::Lobby,page_==Page::Join?1:0);
         return true;
     }
     const bool confirm=pulse.controls&16;
-    if(page_==Page::Name){
-        if(driver_.update(pulse,held.textChar,name_))show(Page::Lobby,2);
-        return true;
-    }
     if(page_==Page::Address){
-        const char c=held.textChar;
+        const char c=held.addressChar;
         if(c){
             detail_.clear();
             if(c==8){if(!text_.empty())text_.pop_back();fresh_=false;}
@@ -448,14 +438,13 @@ bool LanPlayer::update(const NativeGameInput& held,NativeMenuInput pulse,NativeG
         // A late discovery must never redirect an in-flight confirmation.
         if(!hosts_.empty()&&(choice_||confirm))++choice_;
     }
-    move(choice_,menuState().count,pulse);
+    choice_=multiplayerChoice(menuState(),pulse);
     switch(page_){
     case Page::Lobby:
         if(choice_<2)cycle(adapter_,interfaces_.size(),pulse.controls);
         if(confirm){
             if(!choice_)show(Page::Host);
             else if(choice_==1)browse();
-            else if(choice_==2){driver_.open(name_);show(Page::Name);}
             else return false;
         }
         break;

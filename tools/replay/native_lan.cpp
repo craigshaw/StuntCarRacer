@@ -75,7 +75,7 @@ int wmain(int argc,wchar_t** argv)try{
     if(argc>=7&&std::wstring(argv[argc-2])==L"--setup"){
         const std::wstring value=argv[argc-1];
         for(auto c:value)driver.push_back(c<128?char(c):'?');
-        if(!LanSetup::validName(driver))throw std::invalid_argument("Use 1-12 letters, digits, spaces or hyphens for the driver name");
+        if(!validDriverName(driver))throw std::invalid_argument("Use 1-12 letters, digits, spaces or hyphens for the driver name");
         argc-=2;
     }
     if(argc<5||argc>6)throw std::invalid_argument(

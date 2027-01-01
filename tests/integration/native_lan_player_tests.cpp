@@ -81,7 +81,7 @@ struct Player {
         input.*key=true;tick(input);tick();
     }
     void type(const std::string& text){
-        for(char c:text){NativeGameInput input;input.textChar=c;tick(input);}
+        for(char c:text){NativeGameInput input;input.addressChar=c;tick(input);}
     }
     void back(){NativeGameInput input;input.menu.back=true;tick(input);tick();}
     void capture(const fs::path& path,NativeView view=NativeView::Original){
@@ -123,24 +123,21 @@ int main(int argc,char** argv)try{
         }
     };
     host.capture(out/"lobby.bmp");
-    host.press(2);host.press(2);host.press(16);host.press(8);
-    host.capture(out/"profile.bmp");
-    host.press(16);host.press(16);host.type("OTHER");host.back();
-    host.press(1);host.press(1);
+    check(host.game->menuState().count==2&&guest.game->menuState().count==2,"Expected Host, Join and Back");
     host.press(16);host.capture(out/"host.bmp");host.press(16);
     host.back();
     wait([&]{return both(Page::Lobby);},"Cannot cancel host");
-    guest.press(2);guest.press(2);guest.press(16);
-    check(guest.game->usingTextInput(),"Name entry shortcuts active");
-    guest.type("DRIVER TWO");guest.press(16);guest.press(1);
+    guest.press(2);
     host.press(16);host.press(16);
     guest.press(16);
     wait([&]{return guest.on(Page::Join)&&guest.game->menuState().count==3;},"No loopback advertisement");
     guest.capture(out/"join.bmp");
     guest.press(16);
     wait([&]{return both(Page::Setup);},"Unable to pair players");
-    check(host.lan().setup().name(1)=="DRIVER TWO","Lost guest name");
-    check(guest.lan().setup().name(0)=="craig"&&!host.game->activeCareer(),"Profile selection or cancellation failed");
+    for(const auto* player:{&host,&guest}){
+        check(player->lan().setup().name(0)=="Player 1"&&player->lan().setup().name(1)=="Player 2"&&
+              !player->game->activeCareer(),"LAN did not use fixed player labels");
+    }
     host.press(16);
     wait([&]{return guest.lan().setup().menu().page()==MultiplayerMenu::Page::SingleRace&&
                      host.lan().setup().menu().page()==MultiplayerMenu::Page::SingleRace;},"Missing Single Race");
@@ -175,13 +172,21 @@ int main(int argc,char** argv)try{
     guest.button(&NativeGameInput::quit);
     wait([&]{return both(Page::Results);},"Retirement did not reach results");
     host.capture(out/"result.bmp");
+    check(host.game->menuState().selected==2&&guest.game->menuState().selected==2&&
+          host.game->menuState().disabledRows==3,"Expected Race Again below both scores");
+    host.press(2);check(host.game->menuState().selected==3,"Missing End Session");host.press(1);
     check(host.lan().results()->score.points==guest.lan().results()->score.points&&
           host.lan().results()->score.points[0]==3&&host.exits==1&&guest.exits==1,"Incorrect result");
     host.press(16);
     wait([&]{return guest.lan().results()&&guest.lan().results()->votes[0];},"Single vote skipped results");
-    guest.press(16);
+    host.press(16);
+    wait([&]{return host.lan().results()&&guest.lan().results()&&!host.lan().results()->votes[0]&&
+                    !guest.lan().results()->votes[0];},"Could not withdraw Race Again");
+    host.press(16);guest.press(16);
     wait([&]{return both(Page::Setup)&&!host.lan().setup().reviewing()&&!guest.lan().setup().reviewing();},
          "Rematch bypassed track selection");
+    check(host.lan().preset()!=originalHostPreset&&guest.lan().preset()!=preset&&
+          !host.lan().setup().ready(0)&&!guest.lan().setup().ready(1),"Rematch reset controls or retained ready flags");
     host.press(8);
     wait([&]{return host.lan().setup().menu().fixture().track==1&&guest.lan().setup().menu().fixture().track==1;},
          "Rematch track did not change");
@@ -227,7 +232,7 @@ int main(int argc,char** argv)try{
     host.press(16);host.back();guest.back();
     check(!host.game->lanPlayer()&&!guest.game->lanPlayer()&&host.game->menuState().selected==2,"Failed to return to modes");
     check(host.game->memory()==*originalHost&&guest.game->memory()==*originalGuest,"LAN changed the local games");
-    check(before==savedData(out/"host"),"Using a profile changed saved player data");
+    check(before==savedData(out/"host"),"LAN changed saved player data");
     std::cout<<"Computer Link discovery, direct join, setup, racing, pause, rematch and departure passed\n";
     return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}

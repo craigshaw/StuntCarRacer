@@ -9,13 +9,13 @@ struct NativeGameUpdate;
 // The worker owns the socket, both simulations and the 120 ms race clock.
 class LanPlayer {
 public:
-    enum class Page {Lobby,Host,Join,Address,Name,Connecting,Setup,Race,Results,Leaving,Notice};
-    explicit LanPlayer(const std::vector<std::uint8_t>& payload,std::vector<std::string> profiles={});
+    enum class Page {Lobby,Host,Join,Address,Connecting,Setup,Race,Results,Leaving,Notice};
+    explicit LanPlayer(const std::vector<std::uint8_t>& payload);
     ~LanPlayer();
     Page page()const noexcept{return page_;}
     bool racing()const noexcept{return page_==Page::Race;}
     bool disconnected()const noexcept;
-    bool editing()const noexcept{return page_==Page::Address||page_==Page::Name;}
+    bool editing()const noexcept{return page_==Page::Address;}
     bool paused()const noexcept{return shown_.paused||shown_.waiting;}
     DriveControlPreset preset()const noexcept{return shown_.setup.menu().fixture().drivers[seat_].preset;}
     const LanSetup& setup()const noexcept{return shown_.setup;}
@@ -39,7 +39,6 @@ private:
     struct Connection;
     struct Search;
     NativeStartupData game_;
-    DriverNameEditor driver_;
     std::unique_ptr<Connection> link_;
     std::unique_ptr<Search> search_;
     View shown_;
@@ -47,7 +46,7 @@ private:
     unsigned choice_{},adapter_{},seat_{},hostIndex_{};
     std::vector<std::string> interfaces_;
     std::vector<std::pair<std::string,std::uint16_t>> hosts_;
-    std::string name_,ip_,text_,detail_,notice_,endpoint_;
+    std::string ip_,text_,detail_,notice_,endpoint_;
     bool advertise_{true},fresh_{},toggleHeld_{},editHeld_{},retireHeld_{};
     void show(Page,unsigned choice=0);
     void browse();

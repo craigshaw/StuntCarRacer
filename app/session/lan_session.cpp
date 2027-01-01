@@ -239,7 +239,7 @@ void LanSession::leave(){
 }
 void LanSession::beginSetup(const NativeMemory& fresh,const std::string& name){
     if(!peer_||setup_)throw std::logic_error("Expected a new LAN session");
-    if(!LanSetup::validName(name))throw std::invalid_argument("Invalid LAN driver name");
+    if(!validDriverName(name))throw std::invalid_argument("Invalid LAN driver name");
     const auto until=Clock::now()+limit;
     auto peer=std::move(peer_);
     try{
@@ -257,7 +257,7 @@ void LanSession::beginSetup(const NativeMemory& fresh,const std::string& name){
         if(r.u32()!=1-seat_||r.u32()!=setup.seed_)throw Mismatch(Reason::driver);
         std::string other(frame.data.begin()+r.position,frame.data.end());
         while(!other.empty()&&!other.back())other.pop_back();
-        if(!LanSetup::validName(other))throw Mismatch(Reason::driver);
+        if(!validDriverName(other))throw Mismatch(Reason::driver);
         setup.names_[1-seat_]=other;
         const auto initial=setup.snapshot();
         sendFrame(*peer,until,Kind::settings,id_,initial);

@@ -9,7 +9,6 @@ enum class LanCommand : std::uint32_t {idle,up,down,left,right,select,back,prese
 
 class LanSetup {
 public:
-    static bool validName(const std::string&);
     const MultiplayerMenu& menu()const noexcept{return menu_;}
     const std::string& name(unsigned seat)const{return names_.at(seat);}
     const auto& totals()const noexcept{return totals_;}
@@ -23,7 +22,7 @@ private:
     friend class LanSession;
     MultiplayerMenu menu_;
     std::array<std::string,2> names_;
-    std::array<std::uint32_t,2> totals_{};
+    SingleRaceTotals totals_{};
     std::array<bool,2> ready_{};
     std::uint32_t revision_{1},round_{},seed_{};
     std::optional<LinkedDigest> grid_;

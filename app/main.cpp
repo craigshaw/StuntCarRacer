@@ -228,19 +228,6 @@ private:
         value.leaveRace=pendingRaceAction_==NativeDisplayAction::LeaveRace;
         value.restartPractice=pendingRaceAction_==NativeDisplayAction::RestartPractice;
         value.drivePreset=settings_.preferences().controls;
-        if(game_->editingMultiplayerText()){
-            if(suppressInput_)return value;
-            if((pressed>='0'&&pressed<='9')||(pressed>='A'&&pressed<='Z')||pressed==VK_SPACE||pressed==VK_BACK)
-                value.textChar=char(pressed);
-            else if(pressed>=VK_NUMPAD0&&pressed<=VK_NUMPAD9)value.textChar=char('0'+pressed-VK_NUMPAD0);
-            else if(pressed==VK_OEM_PERIOD||pressed==VK_DECIMAL)value.textChar='.';
-            else if(pressed==VK_OEM_MINUS||pressed==VK_SUBTRACT)value.textChar='-';
-            // Space and WASD are characters here. Accept with Enter or A.
-            const auto actions=padNavigation();
-            value.menu.controls=std::uint8_t((actions&28)|(keys_[VK_LEFT]?4:0)|(keys_[VK_RIGHT]?8:0)|(keys_[VK_RETURN]?16:0));
-            value.menu.back=keys_[VK_ESCAPE]||(actions&32);
-            return value;
-        }
         if(game_->splitScreenMode()){
             value.split=splitDevices_;
             value.split.keys=keys_;
@@ -260,6 +247,13 @@ private:
         const auto& p=pad_.pad;
         value.menu.back=keys_[VK_ESCAPE]||(p.connected&&(p.buttons&0x2000));
         if(const auto* lan=game_->lanPlayer()){
+            if(lan->editing()){
+                if((pressed>='0'&&pressed<='9')||pressed==VK_BACK)value.addressChar=char(pressed);
+                else if(pressed>=VK_NUMPAD0&&pressed<=VK_NUMPAD9)value.addressChar=char('0'+pressed-VK_NUMPAD0);
+                else if(pressed==VK_OEM_PERIOD||pressed==VK_DECIMAL)value.addressChar='.';
+                value.menu.controls=std::uint8_t((displayPadNavigation(p)&16)|(keys_[VK_RETURN]?16:0));
+                return value;
+            }
             value.lanPreset=keys_['C']||(p.connected&&(p.buttons&0x4000));
             value.lanEdit=keys_[VK_BACK]||(p.connected&&(p.buttons&0x8000));
             if(lan->racing()){
@@ -401,13 +395,10 @@ private:
     }
     bool inRace()const{return game_&&game_->page()==NativeMenuPage::Race&&!game_->transitioning();}
     bool responsiveMenu()const{return game_&&!inRace()&&settings_.preferences().navigation==NativeMenuNavigation::Responsive;}
-    unsigned padNavigation()const{
+    unsigned navigation()const{
         auto buttons=displayPadNavigation(pad_.pad);
         if(game_&&game_->splitScreenMode())for(const auto& p:splitDevices_.pads)buttons|=displayPadNavigation(p);
-        return buttons;
-    }
-    unsigned navigation()const{
-        return padNavigation()|(keys_[VK_UP]?1u:0u)|(keys_[VK_DOWN]?2u:0u)|
+        return buttons|(keys_[VK_UP]?1u:0u)|(keys_[VK_DOWN]?2u:0u)|
             (keys_[VK_LEFT]?4u:0u)|(keys_[VK_RIGHT]?8u:0u)|((keys_[VK_RETURN]||keys_[VK_SPACE])?16u:0u)|(keys_[VK_ESCAPE]?32u:0u);
     }
     void clearGameInput(){

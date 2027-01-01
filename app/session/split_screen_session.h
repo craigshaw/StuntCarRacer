@@ -22,21 +22,23 @@ struct SplitDevices {
     }
 };
 
-// Names and totals follow the two seats across track changes. Device
-// assignments still belong to a single start.
+// A seat keeps its points and input device until the series ends.
+// Losing a controller frees just that seat for a new join.
 struct SplitSeries {
-    std::array<std::string,2> names{};
+    static constexpr unsigned keyboard=4,empty=5;
+    std::array<unsigned,2> devices{empty,empty};
     SingleRaceTotals totals{};
-    std::string name(unsigned i)const{return names[i].empty()?"Player "+std::to_string(i+1):names[i];}
+    bool detachMissing(const SplitDevices&)noexcept;
+    bool full()const noexcept{return devices[0]!=empty&&devices[1]!=empty;}
+    unsigned openSeat()const noexcept{return devices[0]==empty?0:1;}
 };
 class SplitScreenSession {
 public:
-    enum class Phase { Drivers, Name, Ready, Racing, Reconnect, Results };
+    enum class Phase { Ready, Racing, Reconnect, Results };
     enum class Action { None, Setup, Multiplayer };
-    explicit SplitScreenSession(const LinkedFixture& fixture,SplitSeries series={},std::vector<std::string> profiles={})
-        :fixture_(fixture),series_(std::move(series)),driver_(std::move(profiles)){}
+    SplitScreenSession(const LinkedFixture& fixture,SplitSeries& series)
+        :fixture_(fixture),series_(series),choice_(series.openSeat()){}
     const SplitSeries& series()const noexcept{return series_;}
-    bool editing()const noexcept{return phase_==Phase::Name;}
     Phase phase()const noexcept{return phase_;}
     const SplitScreenRace* race()const noexcept{return race_.get();}
     const LinkedFixture& fixture()const noexcept{return fixture_;}
@@ -49,13 +51,10 @@ public:
         return race_->render(seat,smooth,view,translucent);
     }
 private:
-    static constexpr unsigned keyboard=4,empty=5;
-    std::array<unsigned,2> devices_{empty,empty};
-    LinkedFixture fixture_;
-    SplitSeries series_;
-    DriverNameEditor driver_;
-    Phase phase_{Phase::Drivers};
-    unsigned choice_{2},previousJoin_{};
+    const LinkedFixture fixture_;
+    SplitSeries& series_;
+    Phase phase_{Phase::Ready};
+    unsigned choice_,previousJoin_{};
     bool waitRelease_{true};
     std::array<LinkedInput,2> blockedInputs_{};
     std::unique_ptr<SplitScreenRace> race_;
